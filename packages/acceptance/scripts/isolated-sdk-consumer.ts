@@ -43,8 +43,6 @@ type AcceptanceOptions = {
   readonly artifactRoot: string;
 };
 
-const defaultLightweightBaseImage =
-  "ghcr.io/boringparts/binny-runtime-lightweight:0.5.0";
 const defaultSubnet = "10.253.81.0/24";
 
 function run(
@@ -216,6 +214,7 @@ async function verifyInstalledSdkPackage(
   ) as {
     readonly name?: unknown;
     readonly version?: unknown;
+    readonly exports?: unknown;
     readonly dependencies?: Readonly<Record<string, string>>;
     readonly devDependencies?: Readonly<Record<string, string>>;
     readonly optionalDependencies?: Readonly<Record<string, string>>;
@@ -224,6 +223,12 @@ async function verifyInstalledSdkPackage(
 
   assert.equal(sdkManifest.name, "@boringparts/binny-sdk");
   assert.equal(sdkManifest.version, "0.5.0");
+  assert.deepEqual(sdkManifest.exports, {
+    ".": {
+      types: "./dist/index.d.ts",
+      default: "./dist/index.js",
+    },
+  });
   assert.deepEqual(
     Object.keys(sdkManifest.dependencies ?? {}).sort(),
     ["hono", "parse5", "unpdf"],
@@ -478,10 +483,11 @@ async function verifySubpathRejection(
 
 async function ensureLightweightBaseImage(
   artifactRoot: string,
-): Promise<string> {
+  temporaryRuntimeTag: string,
+): Promise<{ readonly image: string; readonly owned: boolean }> {
   const configured = process.env.BINNY_RUNTIME_LIGHTWEIGHT_IMAGE;
   if (configured !== undefined && configured.trim() !== "") {
-    return configured.trim();
+    return { image: configured.trim(), owned: false };
   }
   const bakeContexts = resolveBakeComposeContexts(artifactRoot);
   await runChecked(
@@ -505,14 +511,10 @@ async function ensureLightweightBaseImage(
   );
   await runChecked(
     "docker",
-    [
-      "tag",
-      "binny/source-adapter-runtime:lightweight-v1",
-      defaultLightweightBaseImage,
-    ],
+    ["tag", "binny/source-adapter-runtime:lightweight-v1", temporaryRuntimeTag],
     artifactRoot,
   );
-  return defaultLightweightBaseImage;
+  return { image: temporaryRuntimeTag, owned: true };
 }
 
 async function resolveServerImage(
@@ -557,10 +559,13 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
   const cliConsumerDir = path.join(tempRoot, "cli-consumer");
   const projectName = `binny-ext-sdk-${process.pid.toString(10)}`;
   const externalAdapterImage = `${projectName}:external-adapter`;
+  const tempRuntimeTag = `${projectName}:runtime-lightweight`;
   const tempServerTag = `${projectName}:server`;
   const subnet = process.env.BINNY_EXTERNAL_ADAPTER_SUBNET ?? defaultSubnet;
   validateSubnet(subnet);
 
+  let runtimeImageOwned = false;
+  let lightweightBaseImage = tempRuntimeTag;
   let serverImageOwned = false;
   let serverImage = tempServerTag;
   let composeStarted = false;
@@ -682,11 +687,28 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
     );
     assert.equal(runtimeLoadCheck.code, 0);
 
-    // Install the packed @boringparts/binny CLI outside the repo to drive the Compose lifecycle.
-    const cliTarball = await packPackage(
-      path.join(artifactRoot, "apps/cli"),
-      artifactDir,
+    const sourceConditionLoadCheck = await runChecked(
+      process.execPath,
+      [
+        "--conditions=source",
+        "--input-type=module",
+        "-e",
+        [
+          'import assert from "node:assert/strict";',
+          'import { defineSourceAdapter } from "@boringparts/binny-sdk";',
+          'assert.equal(typeof defineSourceAdapter, "function");',
+        ].join("\n"),
+      ],
+      externalProjectDir,
     );
+    assert.equal(sourceConditionLoadCheck.code, 0);
+
+    // Install the packed @boringparts/binny CLI outside the repo to drive the Compose lifecycle.
+    const configuredCliTarball = process.env.BINNY_CLI_TARBALL_PATH;
+    const cliTarball =
+      configuredCliTarball !== undefined && configuredCliTarball.trim() !== ""
+        ? path.resolve(configuredCliTarball.trim())
+        : await packPackage(path.join(artifactRoot, "apps/cli"), artifactDir);
     await writeFile(
       path.join(cliConsumerDir, "package.json"),
       JSON.stringify(
@@ -710,7 +732,12 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
     );
     const cliBin = path.join(cliConsumerDir, "node_modules", ".bin", "binny");
 
-    const lightweightBaseImage = await ensureLightweightBaseImage(artifactRoot);
+    const resolvedRuntime = await ensureLightweightBaseImage(
+      artifactRoot,
+      tempRuntimeTag,
+    );
+    lightweightBaseImage = resolvedRuntime.image;
+    runtimeImageOwned = resolvedRuntime.owned;
     const resolvedServer = await resolveServerImage(
       artifactRoot,
       tempServerTag,
@@ -1282,6 +1309,13 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
       await run(
         "docker",
         ["image", "rm", "--force", externalAdapterImage],
+        tempRoot,
+      ).catch(() => undefined);
+    }
+    if (runtimeImageOwned) {
+      await run(
+        "docker",
+        ["image", "rm", "--force", lightweightBaseImage],
         tempRoot,
       ).catch(() => undefined);
     }

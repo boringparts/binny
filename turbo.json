@@ -68,7 +68,8 @@
         "BINNY_E2E_CAPACITY_PHASE",
         "BINNY_E2E_SUBNET",
         "BINNY_E2E_RUNTIME_SUBNET",
-        "BINNY_E2E_CONNECTIONS_SUBNET"
+        "BINNY_E2E_CONNECTIONS_SUBNET",
+        "BINNY_CLI_TARBALL_PATH"
       ],
       "inputs": [
         "package.json",
@@ -229,6 +230,84 @@
         "packages/contracts/src/**",
         "packages/core/src/**",
         "packages/core/package.json",
+        "packages/db/**",
+        "packages/server/package.json",
+        "packages/server/src/**",
+        "packages/tooling-config/**"
+      ],
+      "outputs": [],
+      "cache": false,
+      "tags": ["quality:heavy"]
+    },
+    "//#test:isolated-consumer": {
+      "dependsOn": [
+        "@boringparts/binny#build",
+        "@binny/api#build",
+        "@binny/contracts#build",
+        "@binny/acceptance#typecheck"
+      ],
+      "passThroughEnv": ["BINNY_CLI_TARBALL_PATH"],
+      "inputs": [
+        "package.json",
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml",
+        "scripts/run-acceptance-test.ts",
+        "scripts/test-isolated-consumer.ts",
+        "packages/acceptance/package.json",
+        "packages/acceptance/scripts/isolated-consumer.ts",
+        "packages/acceptance/scripts/isolated-consumer.test.ts",
+        "apps/cli/package.json",
+        "apps/cli/src/**",
+        "packages/api/package.json",
+        "packages/api/src/**",
+        "packages/api/scripts/**",
+        "packages/api/test-consumer/**",
+        "packages/contracts/package.json",
+        "packages/contracts/src/**",
+        "packages/tooling-config/**"
+      ],
+      "outputs": [],
+      "cache": false,
+      "tags": ["quality:heavy"]
+    },
+    "//#test:isolated-sdk-consumer": {
+      "dependsOn": [
+        "@boringparts/binny#build",
+        "@boringparts/binny-sdk#build",
+        "@binny/api#build",
+        "@binny/contracts#build",
+        "@binny/acceptance#typecheck"
+      ],
+      "passThroughEnv": [
+        "BINNY_CLI_TARBALL_PATH",
+        "BINNY_SDK_TARBALL_PATH",
+        "BINNY_IMAGE",
+        "BINNY_RUNTIME_LIGHTWEIGHT_IMAGE",
+        "BINNY_EXTERNAL_ADAPTER_SUBNET",
+        "BINNY_RUNTIME_PUBLISHED_HOST"
+      ],
+      "inputs": [
+        "package.json",
+        "pnpm-workspace.yaml",
+        "pnpm-lock.yaml",
+        "Dockerfile",
+        "docker-bake.hcl",
+        ".dockerignore",
+        "scripts/run-acceptance-test.ts",
+        "scripts/test-isolated-sdk-consumer.ts",
+        "packages/acceptance/package.json",
+        "packages/acceptance/scripts/isolated-sdk-consumer.ts",
+        "packages/acceptance/scripts/isolated-sdk-consumer.test.ts",
+        "apps/cli/package.json",
+        "apps/cli/src/**",
+        "packages/source-adapter-sdk/**",
+        "packages/source-adapter-runtime/Dockerfile.lightweight",
+        "packages/source-adapter-runtime/package.json",
+        "packages/source-adapter-runtime/src/**",
+        "packages/api/**",
+        "packages/contracts/**",
+        "packages/core/package.json",
+        "packages/core/src/**",
         "packages/db/**",
         "packages/server/package.json",
         "packages/server/src/**",

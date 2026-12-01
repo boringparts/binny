@@ -26,44 +26,6 @@
       "cache": false,
       "tags": ["work:repair"]
     },
-    "test:isolated-consumer": {
-      "dependsOn": [
-        "@boringparts/binny#build",
-        "@binny/api#build",
-        "@binny/contracts#build"
-      ],
-      "inputs": [
-        "package.json",
-        "scripts/isolated-consumer.ts",
-        "scripts/isolated-consumer.test.ts"
-      ],
-      "outputs": [],
-      "cache": false,
-      "tags": ["quality:heavy"]
-    },
-    "test:isolated-sdk-consumer": {
-      "dependsOn": [
-        "@boringparts/binny#build",
-        "@boringparts/binny-sdk#build",
-        "@binny/api#build",
-        "@binny/contracts#build"
-      ],
-      "passThroughEnv": [
-        "BINNY_IMAGE",
-        "BINNY_RUNTIME_LIGHTWEIGHT_IMAGE",
-        "BINNY_SDK_TARBALL_PATH",
-        "BINNY_EXTERNAL_ADAPTER_SUBNET",
-        "BINNY_RUNTIME_PUBLISHED_HOST"
-      ],
-      "inputs": [
-        "package.json",
-        "scripts/isolated-sdk-consumer.ts",
-        "scripts/isolated-sdk-consumer.test.ts"
-      ],
-      "outputs": [],
-      "cache": false,
-      "tags": ["quality:heavy"]
-    },
     "typecheck": {
       "inputs": [],
       "outputs": [],

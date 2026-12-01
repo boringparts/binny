@@ -237,11 +237,20 @@ export async function createIsolatedCliConsumer({
       "@binny/api": path.join(artifactRoot, "packages/api"),
       "@binny/contracts": path.join(artifactRoot, "packages/contracts"),
     };
+    const configuredCliTarball = process.env.BINNY_CLI_TARBALL_PATH;
     const packageArtifacts = {} as Record<
       keyof typeof packageDirectories,
       string
     >;
     for (const [name, directory] of Object.entries(packageDirectories)) {
+      if (
+        name === "@boringparts/binny" &&
+        configuredCliTarball !== undefined &&
+        configuredCliTarball.trim() !== ""
+      ) {
+        packageArtifacts[name] = path.resolve(configuredCliTarball.trim());
+        continue;
+      }
       packageArtifacts[name as keyof typeof packageDirectories] =
         await packPackage(
           artifactRoot,

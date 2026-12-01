@@ -24,7 +24,7 @@ concurrency:
 jobs:
   pack:
     name: Check and pack
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.publish_npm != false || inputs.publish_ghcr != false)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -63,11 +63,6 @@ jobs:
             fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${cli.version}\n`);
           '
 
-      - name: Run full verification gate
-        run: node --conditions=source scripts/task-gates.ts check:full
-        env:
-          BINNY_E2E_CAPACITY_PROFILE: smoke
-
       - name: Build packages in dependency order
         run: pnpm exec turbo run build
 
@@ -84,7 +79,20 @@ jobs:
           (cd "$PACK_DIR" && sha256sum *.tgz > SHA256SUMS)
           cat "${PACK_DIR}/SHA256SUMS"
 
+      - name: Run full verification gate
+        run: node --conditions=source scripts/task-gates.ts check:full
+        env:
+          BINNY_E2E_CAPACITY_PROFILE: smoke
+          BINNY_CLI_TARBALL_PATH: ${{ runner.temp }}/npm-pack/boringparts-binny-${{ steps.version.outputs.version }}.tgz
+          BINNY_SDK_TARBALL_PATH: ${{ runner.temp }}/npm-pack/boringparts-binny-sdk-${{ steps.version.outputs.version }}.tgz
+
+      - name: Verify packed tarballs unchanged after verification
+        run: |
+          cd "${{ runner.temp }}/npm-pack"
+          sha256sum --check SHA256SUMS
+
       - name: Upload packed npm artifact
+        if: inputs.publish_npm != false
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: npm-pack-${{ github.sha }}

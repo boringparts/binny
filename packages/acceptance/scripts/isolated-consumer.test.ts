@@ -3,7 +3,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   archiveQueryContractVersion,
@@ -12,10 +11,14 @@ import {
 
 import { createIsolatedCliConsumer } from "./isolated-consumer.ts";
 
-const artifactRoot = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../..",
-);
+const artifactRoot = (() => {
+  const value = process.env.BINNY_ACCEPTANCE_BUILD_CONTEXT;
+  assert.ok(
+    value !== undefined && value.trim() !== "",
+    "BINNY_ACCEPTANCE_BUILD_CONTEXT must be set to the repository root.",
+  );
+  return value;
+})();
 
 async function startMockService(): Promise<{
   readonly url: string;
