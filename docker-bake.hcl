@@ -51,6 +51,18 @@ variable "BINNY_GITHUB_RELEASES_IMAGE" {
   default = "binny/github-releases:local"
 }
 
+variable "BINNY_PUBLIC_REGISTRY" {
+  default = "ghcr.io/boringparts"
+}
+
+variable "BINNY_PUBLIC_VERSION" {
+  default = "0.5.0"
+}
+
+variable "BINNY_PUBLIC_LATEST" {
+  default = false
+}
+
 function "node_version" {
   params = []
   result = devEngines.runtime.version
@@ -59,6 +71,16 @@ function "node_version" {
 function "pnpm_version" {
   params = []
   result = split("+", trimprefix(packageManager, "pnpm@"))[0]
+}
+
+function "public_tags" {
+  params = [image]
+  result = BINNY_PUBLIC_LATEST ? [
+    "${BINNY_PUBLIC_REGISTRY}/${image}:${BINNY_PUBLIC_VERSION}",
+    "${BINNY_PUBLIC_REGISTRY}/${image}:latest",
+  ] : [
+    "${BINNY_PUBLIC_REGISTRY}/${image}:${BINNY_PUBLIC_VERSION}",
+  ]
 }
 
 group "default" {
@@ -76,6 +98,17 @@ group "default" {
     "adapter-rss",
     "adapter-arxiv",
     "adapter-github-releases",
+  ]
+}
+
+group "public" {
+  targets = [
+    "public-server",
+    "public-runtime-lightweight",
+    "public-runtime-browser",
+    "public-adapter-rss",
+    "public-adapter-github-releases",
+    "public-adapter-arxiv",
   ]
 }
 
@@ -152,17 +185,101 @@ target "adapter-browser-session-fixture" {
 target "adapter-rss" {
   inherits   = ["_common"]
   dockerfile = "source-adapters/rss/Dockerfile"
-  tags       = [BINNY_RSS_IMAGE]
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:runtime-lightweight"
+  }
+  tags = [BINNY_RSS_IMAGE]
 }
 
 target "adapter-arxiv" {
   inherits   = ["_common"]
   dockerfile = "source-adapters/arxiv/Dockerfile"
-  tags       = [BINNY_ARXIV_IMAGE]
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:runtime-lightweight"
+  }
+  tags = [BINNY_ARXIV_IMAGE]
 }
 
 target "adapter-github-releases" {
   inherits   = ["_common"]
   dockerfile = "source-adapters/github-releases/Dockerfile"
-  tags       = [BINNY_GITHUB_RELEASES_IMAGE]
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:runtime-lightweight"
+  }
+  tags = [BINNY_GITHUB_RELEASES_IMAGE]
+}
+
+target "public-server" {
+  inherits  = ["server"]
+  platforms = ["linux/amd64"]
+  tags      = public_tags("binny-server")
+}
+
+target "public-runtime-lightweight" {
+  inherits  = ["runtime-lightweight"]
+  platforms = ["linux/amd64"]
+  tags      = public_tags("binny-runtime-lightweight")
+}
+
+target "public-runtime-browser" {
+  inherits  = ["runtime-browser"]
+  platforms = ["linux/amd64"]
+  tags      = public_tags("binny-runtime-browser")
+}
+
+target "public-adapter-rss" {
+  inherits  = ["adapter-rss"]
+  platforms = ["linux/amd64"]
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:public-runtime-lightweight"
+  }
+  tags = public_tags("binny-adapter-rss")
+}
+
+target "public-adapter-github-releases" {
+  inherits  = ["adapter-github-releases"]
+  platforms = ["linux/amd64"]
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:public-runtime-lightweight"
+  }
+  tags = public_tags("binny-adapter-github-releases")
+}
+
+target "public-adapter-arxiv" {
+  inherits  = ["adapter-arxiv"]
+  platforms = ["linux/amd64"]
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:public-runtime-lightweight"
+  }
+  tags = public_tags("binny-adapter-arxiv")
 }

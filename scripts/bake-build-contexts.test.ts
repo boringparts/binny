@@ -13,7 +13,7 @@ const repositoryRoot = path.resolve(
   "..",
 );
 
-const expectedTargets = [
+const expectedDefaultTargets = [
   "server",
   "runtime-lightweight",
   "runtime-browser",
@@ -27,6 +27,20 @@ const expectedTargets = [
   "adapter-rss",
   "adapter-arxiv",
   "adapter-github-releases",
+] as const;
+
+const expectedPublicTargets = [
+  "public-server",
+  "public-runtime-lightweight",
+  "public-runtime-browser",
+  "public-adapter-rss",
+  "public-adapter-github-releases",
+  "public-adapter-arxiv",
+] as const;
+
+const expectedAllTargets = [
+  ...expectedDefaultTargets,
+  ...expectedPublicTargets,
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,7 +73,7 @@ void describe("Buildx Bake base image contexts", () => {
     });
   });
 
-  void it("propagates updated root package.json versions to all 13 Bake targets", async () => {
+  void it("propagates updated root package.json versions to all default and public Bake targets", async () => {
     const tempDirectory = await mkdtemp(
       path.join(tmpdir(), "binny-bake-contexts-"),
     );
@@ -102,6 +116,8 @@ void describe("Buildx Bake base image contexts", () => {
           "--file",
           path.join(tempDirectory, "docker-bake.hcl"),
           "--print",
+          "default",
+          "public",
         ],
         { cwd: tempDirectory, encoding: "utf8" },
       );
@@ -117,17 +133,32 @@ void describe("Buildx Bake base image contexts", () => {
       assert.ok(isRecord(targets));
       assert.deepEqual(
         Object.keys(targets).toSorted(),
-        [...expectedTargets].toSorted(),
+        [...expectedAllTargets].toSorted(),
       );
 
-      for (const targetName of expectedTargets) {
+      const expectedBaseContexts = {
+        "node-bookworm-slim": "docker-image://node:26.99.0-bookworm-slim",
+        "pnpm-release": "docker-image://ghcr.io/pnpm/pnpm:12.99.0",
+      };
+
+      for (const targetName of expectedAllTargets) {
         const target: unknown = targets[targetName];
         assert.ok(isRecord(target));
+        const extraContexts: Record<string, string> =
+          targetName === "adapter-rss" ||
+          targetName === "adapter-arxiv" ||
+          targetName === "adapter-github-releases"
+            ? { "runtime-lightweight": "target:runtime-lightweight" }
+            : targetName === "public-adapter-rss" ||
+                targetName === "public-adapter-arxiv" ||
+                targetName === "public-adapter-github-releases"
+              ? { "runtime-lightweight": "target:public-runtime-lightweight" }
+              : {};
         assert.deepEqual(
           target.contexts,
           {
-            "node-bookworm-slim": "docker-image://node:26.99.0-bookworm-slim",
-            "pnpm-release": "docker-image://ghcr.io/pnpm/pnpm:12.99.0",
+            ...expectedBaseContexts,
+            ...extraContexts,
           },
           `Target ${targetName} must inherit the updated base image contexts.`,
         );
@@ -136,10 +167,60 @@ void describe("Buildx Bake base image contexts", () => {
       for (const amd64Target of [
         "runtime-browser",
         "adapter-browser-session-fixture",
+        ...expectedPublicTargets,
       ]) {
         const target: unknown = targets[amd64Target];
         assert.ok(isRecord(target));
         assert.deepEqual(target.platforms, ["linux/amd64"]);
+      }
+
+      const publicPrintResult = spawnSync(
+        "docker",
+        [
+          "buildx",
+          "bake",
+          "--file",
+          path.join(tempDirectory, "package.json"),
+          "--file",
+          path.join(tempDirectory, "docker-bake.hcl"),
+          "--print",
+          "public",
+        ],
+        {
+          cwd: tempDirectory,
+          env: {
+            ...process.env,
+            BINNY_PUBLIC_VERSION: "0.5.0",
+            BINNY_PUBLIC_LATEST: "true",
+          },
+          encoding: "utf8",
+        },
+      );
+      assert.equal(
+        publicPrintResult.status,
+        0,
+        `docker buildx bake --print public failed: ${publicPrintResult.stderr}`,
+      );
+      const publicPrinted: unknown = JSON.parse(publicPrintResult.stdout);
+      assert.ok(isRecord(publicPrinted));
+      assert.ok(isRecord(publicPrinted.target));
+      const expectedPublicImageNames = {
+        "public-server": "binny-server",
+        "public-runtime-lightweight": "binny-runtime-lightweight",
+        "public-runtime-browser": "binny-runtime-browser",
+        "public-adapter-rss": "binny-adapter-rss",
+        "public-adapter-github-releases": "binny-adapter-github-releases",
+        "public-adapter-arxiv": "binny-adapter-arxiv",
+      } as const;
+      for (const [targetName, imageName] of Object.entries(
+        expectedPublicImageNames,
+      )) {
+        const target: unknown = publicPrinted.target[targetName];
+        assert.ok(isRecord(target));
+        assert.deepEqual(target.tags, [
+          `ghcr.io/boringparts/${imageName}:0.5.0`,
+          `ghcr.io/boringparts/${imageName}:latest`,
+        ]);
       }
     } finally {
       await rm(tempDirectory, { recursive: true, force: true });
@@ -178,6 +259,29 @@ void describe("Buildx Bake base image contexts", () => {
       validResult.status,
       0,
       `docker compose config failed: ${validResult.stderr}`,
+    );
+  });
+
+  void it("validates public compose.yaml out of the box with a dummy postgres password", () => {
+    const composeFile = path.join(repositoryRoot, "compose.yaml");
+    const result = spawnSync(
+      "docker",
+      ["compose", "--file", composeFile, "config", "--quiet"],
+      {
+        cwd: repositoryRoot,
+        env: {
+          ...process.env,
+          BINNY_APPDATA_DIRECTORY: "/srv/binny/appdata",
+          BINNY_ARCHIVE_DIRECTORY: "/srv/binny/resources",
+          BINNY_POSTGRES_PASSWORD: "test-password",
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(
+      result.status,
+      0,
+      `docker compose config on compose.yaml failed: ${result.stderr}`,
     );
   });
 });

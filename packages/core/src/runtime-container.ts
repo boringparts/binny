@@ -294,9 +294,14 @@ export function createRuntimeContainerCoordinator(
 
   function track<T>(promise: Promise<T>): Promise<T> {
     trackedOperations.add(promise);
-    void promise.finally(() => {
-      trackedOperations.delete(promise);
-    });
+    void promise.then(
+      () => {
+        trackedOperations.delete(promise);
+      },
+      () => {
+        trackedOperations.delete(promise);
+      },
+    );
     return promise;
   }
 

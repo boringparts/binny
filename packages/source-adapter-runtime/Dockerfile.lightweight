@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7
+
 FROM node-bookworm-slim AS build
 
 # Install the same native pnpm release that packageManager declares.
@@ -8,7 +10,9 @@ COPY . .
 RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
   pnpm install --frozen-lockfile --store-dir=/pnpm/store \
     --filter @binny/source-adapter-runtime... --filter '!binny'
-RUN pnpm --filter @binny/source-adapter-runtime... build \
+RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
+  PNPM_CONFIG_STORE_DIR=/pnpm/store \
+  pnpm --filter @binny/source-adapter-runtime... build \
   && pnpm --filter @binny/source-adapter-runtime --prod deploy /runtime-deploy
 
 FROM node-bookworm-slim AS lightweight

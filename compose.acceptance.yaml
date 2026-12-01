@@ -7,6 +7,7 @@ x-binny-image: &binny-image
   build:
     context: .
     dockerfile: Dockerfile
+    target: acceptance
     additional_contexts: *binny-build-contexts
 
 x-binny-runtime-watch: &binny-runtime-watch

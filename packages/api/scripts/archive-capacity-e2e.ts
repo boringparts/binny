@@ -28,7 +28,7 @@ type CapacityShape = {
   readonly itemCount: number;
   readonly cascadeCount: number;
   readonly multiBinItemCount: number;
-  readonly linuxdoTrafficPostCount: number;
+  readonly rssTrafficPostCount: number;
   readonly mediaFileCount: number;
   readonly mediaBytesEach: number;
   readonly sharedBytes: number;
@@ -55,6 +55,8 @@ type CapacityManifest = {
   readonly historicalAsOf: string;
   readonly deletedSharedOwnerItemId: string;
   readonly survivingSharedOwnerItemId: string;
+  readonly baselineRssCertainItems: number;
+  readonly baselineRssUndeterminedItems: number;
   readonly cascadeDeletionMilliseconds?: number;
   readonly resources: readonly CapacityResource[];
   readonly retainedOwnerItemIds: readonly string[];
@@ -101,18 +103,18 @@ type CapacityReport = {
 
 const binId = "binny-runs-one";
 const secondBinId = "binny-runs-two";
-const linuxdoBinId = "binny-integration-linuxdo";
+const rssBinId = "binny-rss-one";
 const sourceAdapterId = "binny-runs.manual-run-fixture";
-const linuxdoSourceAdapterId = "binny.source-adapter-linuxdo";
+const rssSourceAdapterId = "rss-atom";
 const sourceBins = [binId, secondBinId] as const;
 const sourceNamespace = "capacity26";
 const wideNamespace = "capacity26-wide";
-const linuxdoTrafficNamespace = "capacity26-linuxdo";
-const linuxdoTrafficDate = "2026-02-15";
-const linuxdoTrafficUntilDate = "2026-02-16";
-const linuxdoTrafficTimeZone = "Asia/Shanghai";
+const rssTrafficNamespace = "capacity26-rss";
+const rssTrafficDate = "2026-02-15";
+const rssTrafficUntilDate = "2026-02-16";
+const rssTrafficTimeZone = "Asia/Shanghai";
 const wideUltraItemCount = 4;
-const linuxdoOutOfWindowCount = 2;
+const rssOutOfWindowCount = 2;
 const capacityLabel = "capacity26";
 const sectionGroupCount = 100;
 const multiBinOrdinals = [0, 1, 2] as const;
@@ -126,7 +128,7 @@ function shapeFor(profile: CapacityProfile): CapacityShape {
         itemCount: 100_000,
         cascadeCount: 10_000,
         multiBinItemCount: multiBinOrdinals.length,
-        linuxdoTrafficPostCount: 2_000,
+        rssTrafficPostCount: 2_000,
         mediaFileCount: 1_000,
         mediaBytesEach: 100_000_000,
         sharedBytes: sharedPayload.byteLength,
@@ -135,21 +137,55 @@ function shapeFor(profile: CapacityProfile): CapacityShape {
         itemCount: 250,
         cascadeCount: 10,
         multiBinItemCount: multiBinOrdinals.length,
-        linuxdoTrafficPostCount: 40,
+        rssTrafficPostCount: 40,
         mediaFileCount: 4,
         mediaBytesEach: 1_048_576,
         sharedBytes: sharedPayload.byteLength,
       };
 }
 
-function linuxdoTrafficTagsFor(ordinal: number): string[] {
-  const tags = ["linuxdo-daily", ordinal % 2 === 0 ? "ai" : "dev"];
-  if (ordinal % 4 === 0) tags.push("featured");
-  if (ordinal % 5 === 0) tags.push("weekly");
-  return tags;
+function rssTrafficCategoriesFor(ordinal: number): string[] {
+  const categories = ["rss-daily", ordinal % 2 === 0 ? "ai" : "dev"];
+  if (ordinal % 4 === 0) categories.push("featured");
+  if (ordinal % 5 === 0) categories.push("weekly");
+  return categories;
 }
 
-function expectedLinuxdoTrafficTagGroups(postCount: number) {
+function rssTrafficExtensions(
+  categories: readonly string[],
+): Record<string, unknown> {
+  return {
+    feed: {
+      id: "capacity-feed",
+      url: "https://example.test/capacity-feed.xml",
+      title: "Capacity Feed",
+      description: null,
+      link: null,
+      language: null,
+      format: { type: "rss", version: "2.0" },
+      generator: null,
+    },
+    authors: [],
+    categories: [...categories],
+    item: {
+      id: null,
+      url: null,
+      bodyType: "text/plain",
+      bodySource: "content",
+      authors: [],
+      categories: categories.map((term) => ({
+        label: null,
+        term,
+        url: null,
+      })),
+      image: null,
+    },
+    media: [],
+    feedId: "capacity-feed",
+  };
+}
+
+function expectedRssTrafficCategoryGroups(postCount: number) {
   return [
     {
       kind: "extension" as const,
@@ -168,7 +204,7 @@ function expectedLinuxdoTrafficTagGroups(postCount: number) {
     },
     {
       kind: "extension" as const,
-      value: "linuxdo-daily",
+      value: "rss-daily",
       itemCount: String(postCount),
     },
     {
@@ -565,36 +601,51 @@ async function seedCapacity(
     items: [sharedUltraItem],
     relations: [],
   });
+  const baselineRssTimeRead = await readSearchPage(
+    client,
+    {
+      bins: [rssBinId],
+      timeWindow: {
+        field: "sourcePublishedAt",
+        from: rssTrafficDate,
+        until: rssTrafficUntilDate,
+        timeZone: rssTrafficTimeZone,
+      },
+      includeCandidates: false,
+      distribution: {
+        by: "extension",
+        sourceAdapterId: rssSourceAdapterId,
+        field: "categories",
+        limit: 100,
+      },
+    },
+    "baseline rss timeWindow",
+  );
+  const baselineRssCertainItems = Number(
+    baselineRssTimeRead.page.timeSummary?.certainItems ?? "0",
+  );
+  const baselineRssUndeterminedItems = Number(
+    baselineRssTimeRead.page.timeSummary?.undeterminedItems ?? "0",
+  );
+
   await submitArchive(client, {
-    requestId: "capacity26:" + profile + ":wide-ultra:linuxdo",
-    binId: linuxdoBinId,
+    requestId: "capacity26:" + profile + ":wide-ultra:rss",
+    binId: rssBinId,
     observedAt: "2025-02-01T13:00:00Z",
     items: [
       {
-        sourceKey: { namespace: wideNamespace, key: "ultra-linuxdo" },
-        title: "Linux.do Ultra wide search sample",
+        sourceKey: { namespace: wideNamespace, key: "ultra-rss" },
+        title: "RSS Ultra wide search sample",
         sourcePublishedAt: {
           precision: "instant",
           value: "2026-02-14T11:00:00.000Z",
           timeZone: "UTC",
         },
         sourceModifiedAt: null,
-        extensions: {
-          topicId: 900001,
-          postNumber: 1,
-          categoryId: 42,
-          tags: ["wide-ultra"],
-          authorUsername: "capacity-ultra",
-          authorName: "Capacity Ultra",
-          media: [],
-          topic: {
-            slug: "linuxdo-ultra-sample",
-            createdAt: "2026-02-14T11:00:00.000Z",
-          },
-        },
+        extensions: rssTrafficExtensions(["wide-ultra"]),
         body: {
-          text: "Linux.do post discussing Ultra archive search.",
-          searchText: "Linux.do post discussing Ultra archive search.",
+          text: "RSS entry discussing Ultra archive search.",
+          searchText: "RSS entry discussing Ultra archive search.",
         },
         capture: {
           scope: { benchmark: "archive-capacity-wide-ultra" },
@@ -607,76 +658,52 @@ async function seedCapacity(
   });
 
   await submitArchive(client, {
-    requestId: "capacity26:" + profile + ":linuxdo-traffic:out-of-window",
-    binId: linuxdoBinId,
+    requestId: "capacity26:" + profile + ":rss-traffic:out-of-window",
+    binId: rssBinId,
     observedAt: "2025-02-01T14:00:00Z",
     items: [
       {
         sourceKey: {
-          namespace: linuxdoTrafficNamespace,
+          namespace: rssTrafficNamespace,
           key: "traffic-out-0",
         },
-        title: "Linux.do post before high-traffic day",
+        title: "RSS entry before high-traffic day",
         sourcePublishedAt: {
           precision: "instant",
           value: "2026-02-14T15:59:59.000Z",
           timeZone: "UTC",
         },
         sourceModifiedAt: null,
-        extensions: {
-          topicId: 900002,
-          postNumber: 1,
-          categoryId: 42,
-          tags: ["linuxdo-daily", "out-of-window"],
-          authorUsername: "capacity-linuxdo",
-          authorName: "Capacity Linux.do",
-          media: [],
-          topic: {
-            slug: "linuxdo-traffic-before",
-            createdAt: "2026-02-14T15:59:59.000Z",
-          },
-        },
+        extensions: rssTrafficExtensions(["rss-daily", "out-of-window"]),
         body: {
-          text: "Out-of-window post before Shanghai midnight.",
-          searchText: "Out-of-window post before Shanghai midnight.",
+          text: "Out-of-window entry before Shanghai midnight.",
+          searchText: "Out-of-window entry before Shanghai midnight.",
         },
         capture: {
-          scope: { benchmark: "archive-capacity-linuxdo-traffic" },
+          scope: { benchmark: "archive-capacity-rss-traffic" },
           completeness: "complete",
           missing: [],
         },
       },
       {
         sourceKey: {
-          namespace: linuxdoTrafficNamespace,
+          namespace: rssTrafficNamespace,
           key: "traffic-out-1",
         },
-        title: "Linux.do post at exclusive upper boundary",
+        title: "RSS entry at exclusive upper boundary",
         sourcePublishedAt: {
           precision: "instant",
           value: "2026-02-15T16:00:00.000Z",
           timeZone: "UTC",
         },
         sourceModifiedAt: null,
-        extensions: {
-          topicId: 900003,
-          postNumber: 1,
-          categoryId: 42,
-          tags: ["linuxdo-daily", "out-of-window"],
-          authorUsername: "capacity-linuxdo",
-          authorName: "Capacity Linux.do",
-          media: [],
-          topic: {
-            slug: "linuxdo-traffic-after",
-            createdAt: "2026-02-15T16:00:00.000Z",
-          },
-        },
+        extensions: rssTrafficExtensions(["rss-daily", "out-of-window"]),
         body: {
-          text: "Out-of-window post at exclusive next-day boundary.",
-          searchText: "Out-of-window post at exclusive next-day boundary.",
+          text: "Out-of-window entry at exclusive next-day boundary.",
+          searchText: "Out-of-window entry at exclusive next-day boundary.",
         },
         capture: {
-          scope: { benchmark: "archive-capacity-linuxdo-traffic" },
+          scope: { benchmark: "archive-capacity-rss-traffic" },
           completeness: "complete",
           missing: [],
         },
@@ -684,8 +711,8 @@ async function seedCapacity(
     ],
     relations: [],
   });
-  for (let offset = 0; offset < shape.linuxdoTrafficPostCount; offset += 100) {
-    const end = Math.min(shape.linuxdoTrafficPostCount, offset + 100);
+  for (let offset = 0; offset < shape.rssTrafficPostCount; offset += 100) {
+    const end = Math.min(shape.rssTrafficPostCount, offset + 100);
     const items: ArchiveSubmissionInput["items"] = Array.from(
       { length: end - offset },
       (_, index) => {
@@ -695,35 +722,23 @@ async function seedCapacity(
         ).toISOString();
         return {
           sourceKey: {
-            namespace: linuxdoTrafficNamespace,
+            namespace: rssTrafficNamespace,
             key: "traffic-post-" + String(ordinal).padStart(6, "0"),
           },
-          title: "Linux.do high-traffic post " + String(ordinal),
+          title: "RSS high-traffic entry " + String(ordinal),
           sourcePublishedAt: {
             precision: "instant",
             value: publishedIso,
             timeZone: "UTC",
           },
           sourceModifiedAt: null,
-          extensions: {
-            topicId: 910_000 + Math.floor(ordinal / 10),
-            postNumber: (ordinal % 10) + 1,
-            categoryId: 42,
-            tags: linuxdoTrafficTagsFor(ordinal),
-            authorUsername: "capacity-linuxdo",
-            authorName: "Capacity Linux.do",
-            media: [],
-            topic: {
-              slug: "linuxdo-traffic-" + String(Math.floor(ordinal / 10)),
-              createdAt: publishedIso,
-            },
-          },
+          extensions: rssTrafficExtensions(rssTrafficCategoriesFor(ordinal)),
           body: {
-            text: "Linux.do daily sample post " + String(ordinal),
-            searchText: "Linux.do daily sample post " + String(ordinal),
+            text: "RSS daily sample entry " + String(ordinal),
+            searchText: "RSS daily sample entry " + String(ordinal),
           },
           capture: {
-            scope: { benchmark: "archive-capacity-linuxdo-traffic" },
+            scope: { benchmark: "archive-capacity-rss-traffic" },
             completeness: "complete",
             missing: [],
           },
@@ -731,8 +746,8 @@ async function seedCapacity(
       },
     );
     const commit = await submitArchive(client, {
-      requestId: "capacity26:" + profile + ":linuxdo-traffic:" + String(offset),
-      binId: linuxdoBinId,
+      requestId: "capacity26:" + profile + ":rss-traffic:" + String(offset),
+      binId: rssBinId,
       observedAt: "2025-02-01T15:00:00Z",
       items,
       relations: [],
@@ -860,6 +875,8 @@ async function seedCapacity(
     historicalAsOf,
     deletedSharedOwnerItemId: firstMediaOwnerId,
     survivingSharedOwnerItemId,
+    baselineRssCertainItems,
+    baselineRssUndeterminedItems,
     resources: media,
     retainedOwnerItemIds,
   };
@@ -969,6 +986,7 @@ function assertDescendingSourceTimes(
 async function runSearchMatrix(
   client: ArchiveClient,
   shape: CapacityShape,
+  manifest: CapacityManifest,
 ): Promise<readonly QueryMeasurement[]> {
   const measurements: QueryMeasurement[] = [];
   const capacityExtensions: NonNullable<ArchiveSearchRequest["extensions"]> = {
@@ -1395,7 +1413,7 @@ async function runSearchMatrix(
   assert.deepEqual(
     wideUltraRead.page.results.map(({ sourceKey }) => sourceKey),
     [
-      { namespace: wideNamespace, key: "ultra-linuxdo" },
+      { namespace: wideNamespace, key: "ultra-rss" },
       { namespace: wideNamespace, key: "ultra-shared" },
       { namespace: wideNamespace, key: "ultra-body-only" },
       { namespace: wideNamespace, key: "ultra-title-only" },
@@ -1411,49 +1429,52 @@ async function runSearchMatrix(
   );
   measurements.push(wideUltraRead.measurement);
 
-  const linuxdoTagsRead = await measureSearch(
+  const rssCategoriesRead = await measureSearch(
     client,
-    "linuxdo high-traffic day tags distribution",
-    `bin ${linuxdoBinId}, sourcePublishedAt ${linuxdoTrafficDate}..${linuxdoTrafficUntilDate} ${linuxdoTrafficTimeZone}, multi-value tags distribution`,
+    "rss high-traffic day categories distribution",
+    `bin ${rssBinId}, sourcePublishedAt ${rssTrafficDate}..${rssTrafficUntilDate} ${rssTrafficTimeZone}, multi-value categories distribution`,
     {
-      bins: [linuxdoBinId],
+      bins: [rssBinId],
       timeWindow: {
         field: "sourcePublishedAt",
-        from: linuxdoTrafficDate,
-        until: linuxdoTrafficUntilDate,
-        timeZone: linuxdoTrafficTimeZone,
+        from: rssTrafficDate,
+        until: rssTrafficUntilDate,
+        timeZone: rssTrafficTimeZone,
       },
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: linuxdoSourceAdapterId,
-        field: "tags",
+        sourceAdapterId: rssSourceAdapterId,
+        field: "categories",
         limit: 100,
       },
     },
   );
-  assert.equal(linuxdoTagsRead.page.candidatesIncluded, false);
-  assert.deepEqual(linuxdoTagsRead.page.results, []);
+  assert.equal(rssCategoriesRead.page.candidatesIncluded, false);
+  assert.deepEqual(rssCategoriesRead.page.results, []);
   assert.equal(
-    linuxdoTagsRead.page.timeSummary?.certainItems,
-    String(shape.linuxdoTrafficPostCount),
+    rssCategoriesRead.page.timeSummary?.certainItems,
+    String(manifest.baselineRssCertainItems + shape.rssTrafficPostCount),
   );
-  assert.equal(linuxdoTagsRead.page.timeSummary?.undeterminedItems, "0");
-  if (linuxdoTagsRead.page.distribution?.by !== "extension") {
-    throw new Error("Expected a Linux.do tags extension distribution page.");
+  assert.equal(
+    rssCategoriesRead.page.timeSummary?.undeterminedItems,
+    String(manifest.baselineRssUndeterminedItems),
+  );
+  if (rssCategoriesRead.page.distribution?.by !== "extension") {
+    throw new Error("Expected an RSS categories extension distribution page.");
   }
   assert.equal(
-    linuxdoTagsRead.page.distribution.totalItems,
-    String(shape.linuxdoTrafficPostCount),
+    rssCategoriesRead.page.distribution.totalItems,
+    String(shape.rssTrafficPostCount),
   );
-  assert.equal(linuxdoTagsRead.page.distribution.hasMore, false);
+  assert.equal(rssCategoriesRead.page.distribution.hasMore, false);
   assert.deepEqual(
-    linuxdoTagsRead.page.distribution.groups,
-    expectedLinuxdoTrafficTagGroups(shape.linuxdoTrafficPostCount),
+    rssCategoriesRead.page.distribution.groups,
+    expectedRssTrafficCategoryGroups(shape.rssTrafficPostCount),
   );
   measurements.push({
-    ...linuxdoTagsRead.measurement,
-    groupCount: linuxdoTagsRead.page.distribution.groups.length,
+    ...rssCategoriesRead.measurement,
+    groupCount: rssCategoriesRead.page.distribution.groups.length,
   });
 
   return measurements;
@@ -1670,7 +1691,7 @@ export async function runArchiveCapacityE2E(
   const client = createApiClient(baseUrl);
   await ensureCapacityBin(client, phase, binId);
   await ensureCapacityBin(client, phase, secondBinId);
-  await ensureCapacityBin(client, phase, linuxdoBinId);
+  await ensureCapacityBin(client, phase, rssBinId);
   const measurements: QueryMeasurement[] = [];
   let manifest: CapacityManifest;
   let itemIds: ReadonlyMap<number, string> | undefined;
@@ -1696,7 +1717,7 @@ export async function runArchiveCapacityE2E(
   }
 
   if (phase === "all" || phase === "verify") {
-    measurements.push(...(await runSearchMatrix(client, shape)));
+    measurements.push(...(await runSearchMatrix(client, shape, manifest)));
   }
   if (phase === "all" || phase === "delete") {
     deletionResult = await verifyCascadeAndSharedResources(
@@ -1723,10 +1744,10 @@ export async function runArchiveCapacityE2E(
     (total, resource) => total + resource.size,
     0,
   );
-  const linuxdoTrafficTotalSeededItems =
-    shape.linuxdoTrafficPostCount + linuxdoOutOfWindowCount;
+  const rssTrafficTotalSeededItems =
+    shape.rssTrafficPostCount + rssOutOfWindowCount;
   const seededItemCount =
-    shape.itemCount + wideUltraItemCount + linuxdoTrafficTotalSeededItems;
+    shape.itemCount + wideUltraItemCount + rssTrafficTotalSeededItems;
   const deletedItemCount =
     deletionResult.deletedCascadeItems + deletionResult.deletedSharedOwnerItems;
   const retainedItemCount = seededItemCount - deletedItemCount;
@@ -1734,7 +1755,7 @@ export async function runArchiveCapacityE2E(
     shape.itemCount * 2 +
     shape.mediaFileCount * 2 +
     wideUltraItemCount +
-    linuxdoTrafficTotalSeededItems;
+    rssTrafficTotalSeededItems;
   const retainedRevisionCount =
     submittedRevisionCount -
     deletionResult.deletedCascadeItems * 2 -

@@ -1,12 +1,23 @@
-name: Publish npm packages
+name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: "Publish unpublished npm packages (@boringparts/binny and @boringparts/binny-sdk)"
+        type: boolean
+        required: false
+        default: true
+      publish_ghcr:
+        description: "Build, push, and attest the 6 public GHCR images"
+        type: boolean
+        required: false
+        default: true
 
 permissions: {}
 
 concurrency:
-  group: npm-publication-${{ github.repository }}
+  group: release-${{ github.repository }}
   cancel-in-progress: false
   queue: max
 
@@ -19,36 +30,74 @@ jobs:
     permissions:
       contents: read
     outputs:
-      pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           node-version-file: false
           install: false
           cache: true
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Check source
+
+      - name: Verify synchronized package versions
+        id: version
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cli = JSON.parse(fs.readFileSync("apps/cli/package.json", "utf8"));
+            const sdk = JSON.parse(fs.readFileSync("packages/source-adapter-sdk/package.json", "utf8"));
+            if (cli.name !== "@boringparts/binny" || sdk.name !== "@boringparts/binny-sdk") {
+              throw new Error(`Unexpected public package names: cli=${cli.name} sdk=${sdk.name}`);
+            }
+            if (typeof cli.version !== "string" || cli.version.length === 0 || cli.version !== sdk.version) {
+              throw new Error(`Synchronized package version mismatch: cli=${cli.version} sdk=${sdk.version}`);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${cli.version}\n`);
+          '
+
+      - name: Run full verification gate
         run: node --conditions=source scripts/task-gates.ts check:full
         env:
           BINNY_E2E_CAPACITY_PROFILE: smoke
+
       - name: Build packages in dependency order
         run: pnpm exec turbo run build
-      - name: Pack unpublished versions
-        id: pack
-        uses: changesets/action/pack@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
 
-  publish:
-    name: Publish npm packages and GitHub Release
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      - name: Pack npm tarballs and compute checksums
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          PACK_DIR="${{ runner.temp }}/npm-pack"
+          rm -rf "$PACK_DIR"
+          mkdir -p "$PACK_DIR"
+          pnpm --filter @boringparts/binny pack --pack-destination "$PACK_DIR"
+          pnpm --filter @boringparts/binny-sdk pack --pack-destination "$PACK_DIR"
+          test -f "${PACK_DIR}/boringparts-binny-${VERSION}.tgz"
+          test -f "${PACK_DIR}/boringparts-binny-sdk-${VERSION}.tgz"
+          (cd "$PACK_DIR" && sha256sum *.tgz > SHA256SUMS)
+          cat "${PACK_DIR}/SHA256SUMS"
+
+      - name: Upload packed npm artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: npm-pack-${{ github.sha }}
+          path: ${{ runner.temp }}/npm-pack
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-npm:
+    name: Publish npm packages
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.publish_npm != false
     needs: pack
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     environment: npm
     permissions:
       contents: write
@@ -58,15 +107,251 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - name: Set up pnpm and Node.js
         uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           node-version-file: false
           install: false
           cache: false
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Publish packed versions
-        uses: changesets/action/publish@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+
+      - name: Download packed npm artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
+          name: npm-pack-${{ github.sha }}
+          path: ${{ runner.temp }}/npm-pack
+
+      - name: Verify tarball checksums
+        run: |
+          cd "${{ runner.temp }}/npm-pack"
+          sha256sum --check SHA256SUMS
+
+      - name: Publish unpublished packages via npm Trusted Publisher
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          PACK_DIR="${{ runner.temp }}/npm-pack"
+          unset NODE_AUTH_TOKEN NPM_TOKEN
+          for spec in \
+            "@boringparts/binny:boringparts-binny-${VERSION}.tgz" \
+            "@boringparts/binny-sdk:boringparts-binny-sdk-${VERSION}.tgz"
+          do
+            name="${spec%%:*}"
+            tgz="${PACK_DIR}/${spec#*:}"
+            test -f "$tgz"
+            if npm view "${name}@${VERSION}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+              echo "${name}@${VERSION} is already published on npm; skipping."
+            else
+              npm publish "$tgz" --provenance --access public --registry=https://registry.npmjs.org
+            fi
+          done
+
+      - name: Create GitHub Releases idempotently
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          for name in "@boringparts/binny" "@boringparts/binny-sdk"; do
+            tag="${name}@${VERSION}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "GitHub Release ${tag} already exists; skipping."
+            else
+              gh release create "$tag" \
+                --target "${{ github.sha }}" \
+                --title "$tag" \
+                --notes "Published ${tag} from commit ${{ github.sha }}."
+            fi
+          done
+
+  publish-ghcr:
+    name: Build, push, and attest GHCR images
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.publish_ghcr != false
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify synchronized package version matches pack job
+        env:
+          EXPECTED_VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cli = JSON.parse(fs.readFileSync("apps/cli/package.json", "utf8"));
+            const sdk = JSON.parse(fs.readFileSync("packages/source-adapter-sdk/package.json", "utf8"));
+            if (cli.version !== sdk.version || cli.version !== process.env.EXPECTED_VERSION) {
+              throw new Error(`Version mismatch: expected=${process.env.EXPECTED_VERSION} cli=${cli.version} sdk=${sdk.version}`);
+            }
+          '
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check remote tags and build/push missing public images
+        id: publish
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+          BINNY_PUBLIC_REGISTRY: ghcr.io/boringparts
+          BINNY_PUBLIC_VERSION: ${{ needs.pack.outputs.version }}
+          BINNY_PUBLIC_LATEST: "true"
+        run: |
+          set -euo pipefail
+          declare -A TARGET_IMAGES=(
+            ["public-server"]="binny-server"
+            ["public-runtime-lightweight"]="binny-runtime-lightweight"
+            ["public-runtime-browser"]="binny-runtime-browser"
+            ["public-adapter-rss"]="binny-adapter-rss"
+            ["public-adapter-github-releases"]="binny-adapter-github-releases"
+            ["public-adapter-arxiv"]="binny-adapter-arxiv"
+          )
+          declare -A TARGET_OUTPUT_KEYS=(
+            ["public-server"]="server_digest"
+            ["public-runtime-lightweight"]="runtime_lightweight_digest"
+            ["public-runtime-browser"]="runtime_browser_digest"
+            ["public-adapter-rss"]="adapter_rss_digest"
+            ["public-adapter-github-releases"]="adapter_github_releases_digest"
+            ["public-adapter-arxiv"]="adapter_arxiv_digest"
+          )
+          declare -A DIGESTS=()
+          MISSING_TARGETS=()
+
+          for target in \
+            public-server \
+            public-runtime-lightweight \
+            public-runtime-browser \
+            public-adapter-rss \
+            public-adapter-github-releases \
+            public-adapter-arxiv
+          do
+            image="${TARGET_IMAGES[$target]}"
+            version_ref="${BINNY_PUBLIC_REGISTRY}/${image}:${VERSION}"
+            latest_ref="${BINNY_PUBLIC_REGISTRY}/${image}:latest"
+            if existing_digest=$(docker buildx imagetools inspect "$version_ref" --format '{{.Manifest.Digest}}' 2>/dev/null) && [[ "$existing_digest" == sha256:* ]]; then
+              echo "${version_ref} already exists on GHCR (${existing_digest}); skipping rebuild."
+              DIGESTS["$target"]="$existing_digest"
+              latest_digest=$(docker buildx imagetools inspect "$latest_ref" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
+              if [[ "$latest_digest" != "$existing_digest" ]]; then
+                echo "Updating ${latest_ref} -> ${existing_digest}"
+                docker buildx imagetools create -t "$latest_ref" "${BINNY_PUBLIC_REGISTRY}/${image}@${existing_digest}"
+              fi
+            else
+              MISSING_TARGETS+=("$target")
+            fi
+          done
+
+          if (( ${#MISSING_TARGETS[@]} > 0 )); then
+            EXTRA_SET_ARGS=()
+            if [[ -n "${DIGESTS[public-runtime-lightweight]:-}" ]]; then
+              runtime_ref="docker-image://${BINNY_PUBLIC_REGISTRY}/binny-runtime-lightweight@${DIGESTS[public-runtime-lightweight]}"
+              for adapter_target in public-adapter-rss public-adapter-github-releases public-adapter-arxiv; do
+                EXTRA_SET_ARGS+=(--set "${adapter_target}.contexts.runtime-lightweight=${runtime_ref}")
+              done
+            fi
+            METADATA_FILE="${{ runner.temp }}/bake-metadata.json"
+            docker buildx bake \
+              --file package.json \
+              --file docker-bake.hcl \
+              --push \
+              --provenance=false \
+              --metadata-file "$METADATA_FILE" \
+              "${EXTRA_SET_ARGS[@]}" \
+              "${MISSING_TARGETS[@]}"
+
+            for target in "${MISSING_TARGETS[@]}"; do
+              digest=$(node -e '
+                const fs = require("node:fs");
+                const meta = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                const target = meta[process.argv[2]];
+                const d = target && target["containerimage.digest"];
+                if (typeof d !== "string" || !d.startsWith("sha256:")) {
+                  throw new Error(`Missing containerimage.digest for ${process.argv[2]}`);
+                }
+                process.stdout.write(d);
+              ' "$METADATA_FILE" "$target")
+              DIGESTS["$target"]="$digest"
+            done
+          fi
+
+          {
+            echo "### Published GHCR Images (${VERSION})"
+            echo ""
+            echo "| Image | Digest |"
+            echo "| --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for target in \
+            public-server \
+            public-runtime-lightweight \
+            public-runtime-browser \
+            public-adapter-rss \
+            public-adapter-github-releases \
+            public-adapter-arxiv
+          do
+            image="${TARGET_IMAGES[$target]}"
+            key="${TARGET_OUTPUT_KEYS[$target]}"
+            digest="${DIGESTS[$target]}"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "Invalid digest for ${target}: ${digest}" >&2
+              exit 1
+            fi
+            echo "${key}=${digest}" >> "$GITHUB_OUTPUT"
+            echo "| \`${BINNY_PUBLIC_REGISTRY}/${image}:${VERSION}\` | \`${digest}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Attest build provenance for binny-server
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/boringparts/binny-server
+          subject-digest: ${{ steps.publish.outputs.server_digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance for binny-runtime-lightweight
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/boringparts/binny-runtime-lightweight
+          subject-digest: ${{ steps.publish.outputs.runtime_lightweight_digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance for binny-runtime-browser
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/boringparts/binny-runtime-browser
+          subject-digest: ${{ steps.publish.outputs.runtime_browser_digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance for binny-adapter-rss
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/boringparts/binny-adapter-rss
+          subject-digest: ${{ steps.publish.outputs.adapter_rss_digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance for binny-adapter-github-releases
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/boringparts/binny-adapter-github-releases
+          subject-digest: ${{ steps.publish.outputs.adapter_github_releases_digest }}
+          push-to-registry: true
+
+      - name: Attest build provenance for binny-adapter-arxiv
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/boringparts/binny-adapter-arxiv
+          subject-digest: ${{ steps.publish.outputs.adapter_arxiv_digest }}
+          push-to-registry: true

@@ -4348,8 +4348,6 @@ type RssControlState = {
   readonly requests: readonly RssRequestRecord[];
   readonly photoBytes: string;
   readonly audioBytes: string;
-  readonly articleVersion: number;
-  readonly documentVersion: number;
   readonly builtinVersion: number;
   readonly heldFeedPath?: string;
 };
@@ -4363,14 +4361,7 @@ type RssControlSource = {
   }>;
   readonly setRssVersion: (version: number) => Promise<void>;
   readonly setAtomVersion: (version: number) => Promise<void>;
-  readonly setArticleVersion: (version: 1 | 2) => Promise<void>;
-  readonly setArticleFeedScenario: (
-    scenario: "standard" | "gap-discovery" | "gap-fingerprint-updated",
-  ) => Promise<void>;
-  readonly setBrokenArticleAvailable: (available: boolean) => Promise<void>;
-  readonly setDocumentVersion: (version: 1 | 2) => Promise<void>;
   readonly setBuiltinVersion: (version: 1 | 2) => Promise<void>;
-  readonly setCrossBinPaperVersion: (version: 1 | 2) => Promise<void>;
   readonly setAtomTextMode: (mode: "text" | "html") => Promise<void>;
   readonly setTemporaryAvailable: (available: boolean) => Promise<void>;
   readonly setPhotoAvailable: (available: boolean) => Promise<void>;
@@ -4447,23 +4438,8 @@ async function createRssControlSource(port: number): Promise<RssControlSource> {
     async setAtomVersion(version) {
       await updateState({ atomVersion: version });
     },
-    async setArticleVersion(version) {
-      await updateState({ articleVersion: version });
-    },
-    async setArticleFeedScenario(scenario) {
-      await updateState({ articleFeedScenario: scenario });
-    },
-    async setBrokenArticleAvailable(available) {
-      await updateState({ brokenArticleAvailable: available });
-    },
-    async setDocumentVersion(version) {
-      await updateState({ documentVersion: version });
-    },
     async setBuiltinVersion(version) {
       await updateState({ builtinVersion: version });
-    },
-    async setCrossBinPaperVersion(version) {
-      await updateState({ crossBinPaperVersion: version });
     },
     async setAtomTextMode(mode) {
       await updateState({ atomTextMode: mode });
