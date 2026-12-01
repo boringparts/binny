@@ -504,6 +504,44 @@ export function sourceAdapterActionError(
   return new SourceAdapterActionError(failure, completedScopes);
 }
 
+/**
+ * Validates that the browser runtime provided a Playwright connection matching
+ * the adapter's expected Playwright protocol version, throwing a locatable
+ * `SourceAdapterActionError` when missing or mismatched.
+ */
+export function requirePlaywrightBrowserConnection(
+  connection: SourceAdapterBrowserConnection | undefined,
+  expectedPlaywrightVersion: string,
+): SourceAdapterBrowserConnection {
+  if (expectedPlaywrightVersion.trim().length === 0) {
+    throw new Error(
+      "Expected Playwright protocol version must be a non-empty string.",
+    );
+  }
+  if (connection === undefined || connection.protocol !== "playwright") {
+    throw sourceAdapterActionError({
+      code: "browser_connection_unavailable",
+      message: "The browser runtime did not provide a Playwright connection.",
+      impact: "This action did not connect to the browser runtime.",
+      path: ["browser"],
+      stage: "connecting-browser",
+      requiresHuman: false,
+    });
+  }
+  if (connection.playwrightVersion !== expectedPlaywrightVersion) {
+    throw sourceAdapterActionError({
+      code: "browser_playwright_version_mismatch",
+      message: `Browser runtime Playwright protocol version mismatch: runtime advertised "${connection.playwrightVersion}", but this source adapter expects "${expectedPlaywrightVersion}".`,
+      impact:
+        "This action did not connect to the browser runtime because the Playwright protocol versions differ.",
+      path: ["browser", "playwrightVersion"],
+      stage: "connecting-browser",
+      requiresHuman: false,
+    });
+  }
+  return connection;
+}
+
 /** Provides actions with formal API archive submission capabilities bound to run/bin/version. */
 export function createSourceAdapterContext<
   TConfig,

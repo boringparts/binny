@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { access, chmod, mkdir, rm, unlink } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +13,30 @@ import {
 } from "@binny/contracts";
 import type { SourceAdapterBrowserConnection } from "@binny/source-adapter-sdk";
 import { chromium, type Browser, type BrowserContext } from "patchright-core";
+
+const runtimeRequire = createRequire(import.meta.url);
+let cachedInstalledPlaywrightVersion: string | undefined;
+
+/** Reads the installed `patchright-core` version so advertised protocol versions never drift. */
+export function resolveInstalledPlaywrightVersion(): string {
+  if (cachedInstalledPlaywrightVersion !== undefined) {
+    return cachedInstalledPlaywrightVersion;
+  }
+  const packageJsonPath = runtimeRequire.resolve(
+    "patchright-core/package.json",
+  );
+  const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
+    readonly version?: unknown;
+  };
+  if (
+    typeof manifest.version !== "string" ||
+    manifest.version.trim().length === 0
+  ) {
+    throw new Error(`Invalid patchright-core version in ${packageJsonPath}.`);
+  }
+  cachedInstalledPlaywrightVersion = manifest.version;
+  return cachedInstalledPlaywrightVersion;
+}
 
 type BrowserOptions = {
   readonly apiUrl?: string;
@@ -322,7 +348,7 @@ export class BrowserLifecycle {
     return {
       protocol: "playwright",
       endpoint: bound.endpoint,
-      playwrightVersion: "1.64.2",
+      playwrightVersion: resolveInstalledPlaywrightVersion(),
     };
   }
 

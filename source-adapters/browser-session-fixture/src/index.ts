@@ -1,11 +1,32 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+
 import {
   sourceAdapterActionError,
   defineSourceAdapter,
   defineSourceAdapterAction,
+  requirePlaywrightBrowserConnection,
   type SourceAdapterContext,
 } from "@binny/source-adapter-sdk";
 import { chromium, type Page } from "patchright-core";
 import { z } from "zod";
+
+const adapterRequire = createRequire(import.meta.url);
+const installedPatchrightVersion = (() => {
+  const packageJsonPath = adapterRequire.resolve(
+    "patchright-core/package.json",
+  );
+  const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as {
+    readonly version?: unknown;
+  };
+  if (
+    typeof manifest.version !== "string" ||
+    manifest.version.trim().length === 0
+  ) {
+    throw new Error(`Invalid patchright-core version in ${packageJsonPath}.`);
+  }
+  return manifest.version;
+})();
 
 const configSchema = z.object({ baseUrl: z.url() });
 const extensionsSchema = z.object({}).strict();
@@ -34,17 +55,10 @@ async function withSharedPage<T>(
   callback: (page: Page) => Promise<T>,
   closePageOnReturn = true,
 ): Promise<T> {
-  const connection = context.browser;
-  if (connection === undefined || connection.protocol !== "playwright") {
-    throw new Error(
-      "The browser runtime did not provide a Playwright connection.",
-    );
-  }
-  if (connection.playwrightVersion !== "1.64.2") {
-    throw new Error(
-      "The source adapter and browser runtime use different Playwright versions.",
-    );
-  }
+  const connection = requirePlaywrightBrowserConnection(
+    context.browser,
+    installedPatchrightVersion,
+  );
 
   const connectedBrowser = await chromium.connect(connection.endpoint);
   try {

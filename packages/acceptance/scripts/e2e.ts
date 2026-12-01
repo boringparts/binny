@@ -13,26 +13,15 @@ import {
   type ArchiveSubmissionInput,
 } from "@binny/contracts";
 import {
-  closeLinuxdoHumanSession,
-  linuxdoUserJourney,
-  openLinuxdoHumanSession,
-  startLinuxdoViewerBrowser,
-  triggerLinuxdoRun,
-  type LinuxdoViewerBrowser,
-  type LinuxdoUserJourney,
-} from "@binny/source-adapter-linuxdo/acceptance";
-import {
   resolveBakeComposeContexts,
   type BakeComposeContexts,
 } from "@binny/tooling-config/bake-compose-contexts";
 
-import { runArticleAdaptersJourney } from "./article-adapters-journey.ts";
 import {
   copyImageBuildContext,
   setBuildContextSourceAdapterVersion,
 } from "./build-context.ts";
 import { runBuiltinAdaptersJourney } from "./builtin-adapters-journey.ts";
-import { runDocumentAdaptersJourney } from "./document-adapters-journey.ts";
 import {
   createIsolatedCliConsumer,
   type IsolatedCliConsumer,
@@ -110,13 +99,6 @@ type RssImageUpdate = {
   readonly buildContextDirectory: string;
 };
 
-type LinuxdoImageUpdate = {
-  readonly baselineImageId: string;
-  readonly baselineVersion: string;
-  readonly candidateImageId: string;
-  readonly candidateVersion: string;
-};
-
 type RssAcceptanceResult = {
   readonly binIds: readonly ["binny-rss-one", "binny-rss-two"];
   readonly itemId: string;
@@ -160,28 +142,18 @@ const scheduledRunsOnly = internalStep === "scheduled-runs";
 const scheduleOverlapOnly = internalStep === "schedule-overlap";
 const archiveModelOnly = internalStep === "archive-model";
 const archiveSearchOnly = internalStep === "archive-search";
-const rssLinuxdoOnly = internalStep === "rss-linuxdo";
 const rssAdapterOnly = internalStep === "rss-adapter";
 const archiveModelJourney = archiveModelOnly || archiveSearchOnly;
-const articleAdaptersOnly = internalStep === "article-adapters";
-const documentAdaptersOnly = internalStep === "document-adapters";
 const builtinAdaptersOnly = internalStep === "builtin-adapters";
-const qoderAdapterOnly = internalStep === "qoder-adapter";
 const archiveLockHoldMs = 10_500;
 const archiveCancellationTimeoutMs = 3_000;
 const manualRunsOnly =
-  scheduleOnly ||
-  archiveModelJourney ||
-  articleAdaptersOnly ||
-  documentAdaptersOnly ||
-  builtinAdaptersOnly ||
-  qoderAdapterOnly;
+  scheduleOnly || archiveModelJourney || builtinAdaptersOnly;
 const capacityPhaseOnly =
   isFullCapacityRun &&
   (capacityPhase === "verify" || capacityPhase === "delete");
 const useHeartbeatProxy =
   (!manualRunsOnly || scheduledRunsOnly) &&
-  !rssLinuxdoOnly &&
   !rssAdapterOnly &&
   !capacityPhaseOnly;
 const preserveCapacityProject =
@@ -195,47 +167,17 @@ const schemaVariantRuntimeImageName =
   projectName + "-schema-two-lightweight:local";
 const rssRuntimeImageName = projectName + "-rss:local";
 const rssCandidateRuntimeImageName = projectName + "-rss-candidate:local";
-const linuxdoRuntimeImageName = projectName + "-linuxdo:local";
-const vncViewerImageName = projectName + "-vnc-viewer:local";
 const rssBaselineRuntimeImageName = projectName + "-rss-baseline:local";
-const linuxdoBaselineRuntimeImageName = projectName + "-linuxdo-baseline:local";
-const articleAdapterRuntimeImageNames = {
-  openai: projectName + "-article-openai:local",
-  anthropic: projectName + "-article-anthropic:local",
-  google: projectName + "-article-google:local",
-  huggingface: projectName + "-article-huggingface:local",
-  mistral: projectName + "-article-mistral:local",
-} as const;
-const documentAdapterRuntimeImageNames = {
-  deepseek: projectName + "-document-deepseek:local",
-  qwen: projectName + "-document-qwen:local",
-  kimi: projectName + "-document-kimi:local",
-  minimax: projectName + "-document-minimax:local",
-  qoder: projectName + "-document-qoder:local",
-} as const;
 const builtinAdapterRuntimeImageNames = {
-  ithome: projectName + "-builtin-ithome:local",
-  kr36: projectName + "-builtin-36kr:local",
-  cnbeta: projectName + "-builtin-cnbeta:local",
-  sinaTech: projectName + "-builtin-sina-tech:local",
-  cnbcTech: projectName + "-builtin-cnbc-tech:local",
-  meta: projectName + "-builtin-meta:local",
   arxiv: projectName + "-builtin-arxiv:local",
   githubReleases: projectName + "-builtin-github-releases:local",
-  secEdgar: projectName + "-builtin-sec-edgar:local",
-  bis: projectName + "-builtin-bis:local",
-  euAiAct: projectName + "-builtin-eu-ai-act:local",
-  cisaKev: projectName + "-builtin-cisa-kev:local",
 } as const;
 let activeServerImage = imageName;
 let activeRssRuntimeImage = rssRuntimeImageName;
-let activeLinuxdoRuntimeImage = linuxdoRuntimeImageName;
 let composeOverrideFile = "";
 let composeProjectDirectory = "";
 let composePort = 0;
 let manualRunSourcePort = 0;
-let linuxdoSourcePort = 0;
-let linuxdoViewerBrowser: LinuxdoViewerBrowser | undefined;
 let installedCliConsumer: IsolatedCliConsumer | undefined;
 const bakeContextsByDirectory = new Map<string, BakeComposeContexts>();
 
@@ -416,33 +358,9 @@ function composeEnvironment(): Readonly<Record<string, string>> {
     BINNY_TEST_RUNNER_SCHEMA_IMAGE: schemaVariantRuntimeImageName,
     BINNY_LIFECYCLE_STOP_GRACE_MS: "1500",
     BINNY_RSS_IMAGE: activeRssRuntimeImage,
-    BINNY_ARTICLE_OPENAI_IMAGE: articleAdapterRuntimeImageNames.openai,
-    BINNY_ARTICLE_ANTHROPIC_IMAGE: articleAdapterRuntimeImageNames.anthropic,
-    BINNY_ARTICLE_GOOGLE_IMAGE: articleAdapterRuntimeImageNames.google,
-    BINNY_ARTICLE_HUGGINGFACE_IMAGE:
-      articleAdapterRuntimeImageNames.huggingface,
-    BINNY_ARTICLE_MISTRAL_IMAGE: articleAdapterRuntimeImageNames.mistral,
-    BINNY_DOCUMENT_DEEPSEEK_IMAGE: documentAdapterRuntimeImageNames.deepseek,
-    BINNY_DOCUMENT_QWEN_IMAGE: documentAdapterRuntimeImageNames.qwen,
-    BINNY_DOCUMENT_KIMI_IMAGE: documentAdapterRuntimeImageNames.kimi,
-    BINNY_DOCUMENT_MINIMAX_IMAGE: documentAdapterRuntimeImageNames.minimax,
-    BINNY_DOCUMENT_QODER_IMAGE: documentAdapterRuntimeImageNames.qoder,
-    BINNY_BUILTIN_ITHOME_IMAGE: builtinAdapterRuntimeImageNames.ithome,
-    BINNY_BUILTIN_36KR_IMAGE: builtinAdapterRuntimeImageNames.kr36,
-    BINNY_BUILTIN_CNBETA_IMAGE: builtinAdapterRuntimeImageNames.cnbeta,
-    BINNY_BUILTIN_SINA_TECH_IMAGE: builtinAdapterRuntimeImageNames.sinaTech,
-    BINNY_BUILTIN_CNBC_TECH_IMAGE: builtinAdapterRuntimeImageNames.cnbcTech,
-    BINNY_BUILTIN_META_IMAGE: builtinAdapterRuntimeImageNames.meta,
     BINNY_BUILTIN_ARXIV_IMAGE: builtinAdapterRuntimeImageNames.arxiv,
     BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:
       builtinAdapterRuntimeImageNames.githubReleases,
-    BINNY_BUILTIN_SEC_EDGAR_IMAGE: builtinAdapterRuntimeImageNames.secEdgar,
-    BINNY_BUILTIN_BIS_IMAGE: builtinAdapterRuntimeImageNames.bis,
-    BINNY_BUILTIN_EU_AI_ACT_IMAGE: builtinAdapterRuntimeImageNames.euAiAct,
-    BINNY_BUILTIN_CISA_KEV_IMAGE: builtinAdapterRuntimeImageNames.cisaKev,
-    BINNY_LINUXDO_BIN_ID: "binny-integration-linuxdo",
-    BINNY_LINUXDO_BIN_ID_TWO: "binny-integration-linuxdo-two",
-    BINNY_LINUXDO_IMAGE: activeLinuxdoRuntimeImage,
     BINNY_RESOURCE_UNREFERENCED_AGE_MS: String(15 * 1000),
     BINNY_RESOURCE_CLEANUP_INTERVAL_MS: String(60 * 60 * 1000),
   };
@@ -3588,30 +3506,6 @@ async function containerStatus(containerId: string): Promise<string> {
   return result.stdout.trim();
 }
 
-async function containerVolume(
-  service: string,
-  destination: string,
-): Promise<string> {
-  const containerId = await serviceContainerId(service);
-  const result = await run(
-    "docker",
-    [
-      "inspect",
-      "--format",
-      `{{range .Mounts}}{{if eq .Destination "${destination}"}}{{.Name}}{{end}}{{end}}`,
-      containerId,
-    ],
-    { env: composeEnvironment() },
-  );
-  assert.equal(result.code, 0, result.stderr);
-  const name = result.stdout.trim();
-  assert.ok(
-    name.length > 0,
-    `${service} has no named volume at ${destination}.`,
-  );
-  return name;
-}
-
 async function networkSubnet(network: string): Promise<string> {
   const result = await run("docker", [
     "network",
@@ -4616,10 +4510,6 @@ type ManualActionOutput = {
   }[];
 };
 
-function runOutput(run: { readonly result?: { readonly output?: unknown } }) {
-  return run.result?.output as ManualActionOutput | undefined;
-}
-
 type RssManualRun = {
   readonly status: string;
   readonly runId: string;
@@ -4664,336 +4554,10 @@ async function createSourceAdapterManifest(
   return JSON.parse(result.stdout) as unknown;
 }
 
-async function linuxdoRuntimeManifest(
-  service = "runtime-linuxdo",
-): Promise<unknown> {
-  await waitForLinuxdoRuntimeHealth(service);
-  const result = await compose([
-    "exec",
-    "--no-TTY",
-    service,
-    "node",
-    "--input-type=module",
-    "-e",
-    'const response=await fetch("http://127.0.0.1:8080/manifest"); if(!response.ok)process.exit(1); const payload=await response.json(); if(!payload.sourceAdapter)process.exit(1); console.log(JSON.stringify(payload.sourceAdapter));',
-  ]);
-  return JSON.parse(result.stdout) as unknown;
-}
-
-async function waitForLinuxdoRuntimeHealth(
-  service = "runtime-linuxdo",
-): Promise<void> {
-  const deadline = Date.now() + 90_000;
-  let latest = "The Linux.do browser runtime is not ready.";
-  while (Date.now() < deadline) {
-    const result = await run(
-      "docker",
-      [
-        ...composePrefix(),
-        "exec",
-        "--no-TTY",
-        service,
-        "node",
-        "--input-type=module",
-        "-e",
-        'const response=await fetch("http://127.0.0.1:8080/health"); if(!response.ok)process.exit(1);',
-      ],
-      { env: composeEnvironment() },
-    );
-    if (result.code === 0) return;
-    latest = result.stderr + result.stdout;
-    await wait(250);
-  }
-  throw new Error(
-    `The production Linux.do browser runtime did not become ready.\n${latest}`,
-  );
-}
-
-async function createLinuxdoBin(
+async function verifyRssArchiveReadback(
   baseUrl: string,
-  binId = "binny-integration-linuxdo",
-  service = "runtime-linuxdo",
-  identityId = "binny-integration-profile",
-): Promise<void> {
-  const registered = await waitForBinRegistration(baseUrl, binId);
-  const configured = cliData<{ readonly id: string }>(
-    await cli(baseUrl, [
-      "bin",
-      "update",
-      binId,
-      "--identity",
-      identityId,
-      "--config",
-      JSON.stringify({ origin: "http://linuxdo-e2e-source:8081" }),
-    ]),
-    "updated",
-  );
-  assert.equal(configured.id, binId);
-  await waitForRuntime(baseUrl, binId);
-  const runtimeManifest = await linuxdoRuntimeManifest(service);
-  assert.equal(
-    registered.sourceAdapterVersion,
-    manifestVersion(runtimeManifest),
-  );
-
-  const summaries = await fetch(`${baseUrl}/bins`);
-  assert.equal(summaries.status, 200);
-  const list = (await summaries.json()) as {
-    readonly bins: readonly {
-      readonly id: string;
-      readonly sourceAdapterId: string;
-      readonly [key: string]: unknown;
-    }[];
-  };
-  const listed = list.bins.find((entry) => entry.id === binId);
-  assert.ok(listed !== undefined);
-  assert.equal(listed.sourceAdapterId, "binny.source-adapter-linuxdo");
-  assert.equal(Object.hasOwn(listed, "sourceAdapter"), false);
-  assert.equal(Object.hasOwn(listed, "configSchema"), false);
-  assert.equal(Object.hasOwn(listed, "actions"), false);
-
-  const details = cliData<{
-    readonly sourceAdapterId: string;
-    readonly execution: { readonly status: string };
-    readonly sourceStateSnapshot: { readonly freshness: string };
-    readonly [key: string]: unknown;
-  }>(await cli(baseUrl, ["bin", "get", binId]), "found");
-  assert.equal(details.sourceAdapterId, "binny.source-adapter-linuxdo");
-  assert.equal(Object.hasOwn(details, "sourceAdapter"), false);
-  assert.equal(Object.hasOwn(details, "persistentState"), false);
-  assert.equal(Object.hasOwn(details, "sync"), false);
-
-  const configuration = cliData<{
-    readonly sourceAdapterId: string;
-    readonly sourceAdapterVersion: string;
-    readonly configSchema: unknown;
-  }>(await cli(baseUrl, ["bin", "config-schema", binId]), "discovered");
-  assert.equal(configuration.sourceAdapterId, "binny.source-adapter-linuxdo");
-  assert.equal(
-    configuration.sourceAdapterVersion,
-    registered.sourceAdapterVersion,
-  );
-  assert.ok(JSON.stringify(configuration.configSchema).length > 500);
-
-  const actions = cliData<{
-    readonly actions: Readonly<
-      Record<string, { readonly description: string }>
-    >;
-  }>(await cli(baseUrl, ["bin", "actions", binId]), "discovered");
-  assert.ok("collect" in actions.actions);
-  assert.equal("params" in actions.actions.collect, false);
-  const collect = cliData<{
-    readonly actions: Readonly<
-      Record<
-        string,
-        {
-          readonly description: string;
-          readonly params: unknown;
-          readonly output: unknown;
-          readonly report?: unknown;
-        }
-      >
-    >;
-  }>(await cli(baseUrl, ["bin", "actions", binId, "collect"]), "discovered");
-  assert.ok(collect.actions.collect?.params !== undefined);
-  assert.ok(collect.actions.collect?.output !== undefined);
-  assert.ok(collect.actions.collect?.report !== undefined);
-  const collectText = await cli(baseUrl, [
-    "bin",
-    "actions",
-    binId,
-    "collect",
-    "--output",
-    "text",
-  ]);
-  assert.equal(collectText.code, 0, collectText.stderr);
-  assert.match(collectText.stdout, /Parameters:/u);
-  assert.match(collectText.stdout, /Output:/u);
-  assert.match(collectText.stdout, /Report:/u);
-}
-
-const linuxdoTargetDefinitions = {
-  latest: { id: "latest", kind: "latest" },
-  category: {
-    id: "category",
-    kind: "category",
-    categoryId: 42,
-    categorySlugPath: "controlled",
-  },
-  pinned: { id: "pinned", kind: "topic", topicId: 2401 },
-} as const;
-
-function linuxdoTargets(...ids: (keyof typeof linuxdoTargetDefinitions)[]) {
-  return ids.map((id) => linuxdoTargetDefinitions[id]);
-}
-
-async function collectLinuxdoOnSchedule(
-  baseUrl: string,
-  sourceControlUrl: string,
-  binId: string,
-  rootItemId: string,
-  previousRunId: string,
-): Promise<ManualRunCliState> {
-  const sourceTopicReadCount = async (): Promise<number> => {
-    const response = await fetch(sourceControlUrl, {
-      signal: AbortSignal.timeout(2_000),
-    });
-    assert.equal(response.status, 200);
-    const value = (await response.json()) as {
-      readonly events: readonly {
-        readonly action: string;
-        readonly path: string;
-        readonly authenticated?: boolean;
-      }[];
-    };
-    return value.events.filter(
-      (event) =>
-        event.action === "topic" &&
-        event.path === "/t/2401.json" &&
-        event.authenticated === true,
-    ).length;
-  };
-  const readsBefore = await sourceTopicReadCount();
-  const created = cliData<{
-    readonly scheduleId: string;
-    readonly nextDueAt: string;
-    readonly enabled: boolean;
-  }>(
-    await cli(baseUrl, [
-      "schedule",
-      "create",
-      binId,
-      "--expression",
-      "*/10 * * * * *",
-      "--time-zone",
-      "UTC",
-      "--action",
-      "collect",
-      "--params",
-      JSON.stringify({
-        topicId: 2401,
-        date: "2026-10-28",
-        timeZone: "UTC",
-      }),
-    ]),
-    "created",
-  );
-  assert.equal(created.enabled, true);
-  const scheduledFor = created.nextDueAt;
-  const dueTimestamp = Date.parse(scheduledFor);
-  assert.ok(dueTimestamp > Date.now());
-
-  const advanced = await waitFor(
-    async () =>
-      cliData<{ readonly nextDueAt: string }>(
-        await cli(baseUrl, ["schedule", "get", binId, created.scheduleId]),
-        "found",
-      ),
-    (schedule) => Date.parse(schedule.nextDueAt) > dueTimestamp,
-    "the Linux.do topic collection schedule to become due and advance",
-  );
-  assert.ok(Date.parse(advanced.nextDueAt) > dueTimestamp);
-  cliData(
-    await cli(baseUrl, ["schedule", "disable", binId, created.scheduleId]),
-    "disabled",
-  );
-
-  const currentRoot = await waitFor(
-    async () => {
-      const item = cliData<{
-        readonly views: readonly {
-          readonly binId: string;
-          readonly revisionId: string;
-          readonly runId?: string;
-          readonly state: {
-            readonly body?: {
-              readonly html?: string;
-              readonly markdown?: string;
-            };
-          };
-        }[];
-      }>(
-        await cli(baseUrl, ["archive", "item", rootItemId, "--bin", binId]),
-        "found",
-      );
-      return item.views.find((view) => view.binId === binId);
-    },
-    (view) =>
-      view?.runId !== undefined &&
-      view.runId !== previousRunId &&
-      (view.state.body?.markdown ?? "").includes("主题正文版本 2"),
-    "the scheduled collection to archive the Linux.do topic update",
-  );
-  assert.ok(currentRoot !== undefined);
-  const scheduledRunId = currentRoot.runId;
-  assert.ok(scheduledRunId !== undefined);
-  const scheduledRun = await waitFor(
-    async () =>
-      cliData<ManualRunCliState>(
-        await cli(baseUrl, ["run", "get", binId, scheduledRunId]),
-        "found",
-      ),
-    (runState) =>
-      runState.status === "completed" || runState.status === "failed",
-    "the scheduled Linux.do run to finish",
-  );
-  assert.equal(scheduledRun.status, "completed");
-  assert.equal(scheduledRun.action, "collect");
-  assert.equal(scheduledRun.trigger.kind, "schedule");
-  if (scheduledRun.trigger.kind === "schedule") {
-    assert.equal(scheduledRun.trigger.scheduleId, created.scheduleId);
-    assert.equal(scheduledRun.trigger.scheduledFor, scheduledFor);
-  }
-  assert.ok(
-    scheduledRun.result?.commits.some(({ items }) =>
-      items.some(({ itemId }) => itemId === rootItemId),
-    ),
-  );
-  assert.ok((await sourceTopicReadCount()) > readsBefore);
-  cliData(
-    await cli(baseUrl, ["schedule", "remove", binId, created.scheduleId]),
-    "removed",
-  );
-  return scheduledRun;
-}
-
-async function verifyLinuxdoArchiveJourney(
-  baseUrl: string,
-  sourceControlUrl: string,
-  journey: LinuxdoUserJourney,
   rss: RssAcceptanceResult,
-  imageUpdate: LinuxdoImageUpdate,
 ): Promise<void> {
-  const binId = "binny-integration-linuxdo";
-  const namespace = "linuxdo:linuxdo-e2e-source:8081";
-  const cliForLinuxdo = (args: readonly string[]) => cli(baseUrl, args);
-  assert.equal(journey.firstCollection.status, "completed");
-  assert.ok(
-    runOutput(journey.firstCollection)?.completedScopes?.includes("topic:2401"),
-  );
-
-  const readCollectedItem = async (sourceKey: string) => {
-    for (const itemId of journey.itemIds) {
-      const item = cliData<{
-        readonly itemId: string;
-        readonly sourceKey: {
-          readonly namespace: string;
-          readonly key: string;
-        };
-      }>(
-        await cliForLinuxdo(["archive", "item", itemId, "--bin", binId]),
-        "found",
-      );
-      if (
-        item.sourceKey.namespace === namespace &&
-        item.sourceKey.key === sourceKey
-      ) {
-        return item;
-      }
-    }
-    assert.fail("Initial Linux.do run did not return " + sourceKey + ".");
-  };
-
   const rssItem = cliData<{
     readonly itemId: string;
     readonly views: readonly {
@@ -5082,1263 +4646,6 @@ async function verifyLinuxdoArchiveJourney(
     assert.equal(response.status, 200);
     assert.ok((await response.arrayBuffer()).byteLength > 0);
   }
-
-  const rootLocator = await readCollectedItem("post:240001");
-  const rootItemId = rootLocator.itemId;
-  assert.ok(journey.itemIds.includes(rootItemId));
-  const rootItem = cliData<{
-    readonly itemId: string;
-    readonly sourceKey: { readonly namespace: string; readonly key: string };
-    readonly views: readonly {
-      readonly binId: string;
-      readonly revisionId: string;
-      readonly state: {
-        readonly title: string | null;
-        readonly sourcePublishedAt: ArchiveSourceTimeRead | null;
-        readonly sourceModifiedAt: ArchiveSourceTimeRead | null;
-        readonly extensions: {
-          readonly topicId: number;
-          readonly postNumber: number;
-          readonly categoryId: number | null;
-          readonly tags: readonly string[];
-          readonly authorUsername: string | null;
-          readonly authorName: string | null;
-          readonly topic: {
-            readonly slug: string | null;
-            readonly createdAt: string | null;
-            readonly title?: string;
-          };
-        };
-        readonly body?: {
-          readonly html?: string;
-          readonly markdown?: string;
-        };
-        readonly resources?: readonly { readonly resourceId: string }[];
-        readonly capture: {
-          readonly completeness: "complete" | "partial";
-          readonly missing: readonly { readonly path: string }[];
-        };
-      };
-    }[];
-    readonly revisions: readonly { readonly revisionId: string }[];
-  }>(
-    await cliForLinuxdo(["archive", "item", rootItemId, "--bin", binId]),
-    "found",
-  );
-  assert.equal(rootItem.sourceKey.namespace, namespace);
-  assert.equal(rootItem.sourceKey.key, "post:240001");
-  const originalRootView = rootItem.views.find(
-    ({ binId: viewBinId }) => viewBinId === binId,
-  );
-  assert.ok(originalRootView !== undefined);
-  assert.equal(originalRootView.state.capture.completeness, "complete");
-  const originalRootState = originalRootView.state;
-  assert.equal(originalRootState.title, "受控主题标题版本 1");
-  assert.deepEqual(originalRootState.sourcePublishedAt, {
-    precision: "instant",
-    value: "2026-10-28T01:00:00.000Z",
-  });
-  assert.deepEqual(originalRootState.sourceModifiedAt, {
-    precision: "instant",
-    value: "2026-10-28T00:00:01.000Z",
-  });
-  assert.equal(originalRootState.extensions.topicId, 2401);
-  assert.equal(originalRootState.extensions.postNumber, 1);
-  assert.equal(originalRootState.extensions.categoryId, 42);
-  assert.deepEqual(originalRootState.extensions.tags, ["受控", "归档"]);
-  assert.equal(originalRootState.extensions.authorUsername, "fixture-author");
-  assert.equal(originalRootState.extensions.authorName, "Linux.do 示例作者");
-  assert.deepEqual(originalRootState.extensions.topic, {
-    slug: "controlled-linuxdo-topic",
-    createdAt: "2026-10-28T00:00:00.000Z",
-    title: "受控主题标题版本 1",
-  });
-
-  const firstReplyLocator = await readCollectedItem("post:240002");
-  const firstReplyItemId = firstReplyLocator.itemId;
-  assert.ok(journey.itemIds.includes(firstReplyItemId));
-  const firstReplyItem = cliData<typeof rootItem>(
-    await cliForLinuxdo(["archive", "item", firstReplyItemId, "--bin", binId]),
-    "found",
-  );
-  const firstReplyView = firstReplyItem.views.find(
-    ({ binId: viewBinId }) => viewBinId === binId,
-  );
-  assert.ok(firstReplyView !== undefined);
-  assert.equal(firstReplyItem.sourceKey.key, "post:240002");
-  assert.equal(firstReplyView.state.title, null);
-  assert.deepEqual(firstReplyView.state.sourcePublishedAt, {
-    precision: "instant",
-    value: "2026-10-28T02:00:00.000Z",
-  });
-  assert.deepEqual(firstReplyView.state.sourceModifiedAt, {
-    precision: "instant",
-    value: "2026-10-28T01:00:01.000Z",
-  });
-  assert.equal(firstReplyView.state.extensions.topicId, 2401);
-  assert.equal(firstReplyView.state.extensions.postNumber, 2);
-  assert.equal(
-    firstReplyView.state.extensions.topic.title,
-    "受控主题标题版本 1",
-  );
-  const firstRunCommitLocator = journey.firstCollection.result?.commits?.find(
-    ({ items }) => items.some(({ itemId }) => itemId === rootItemId),
-  );
-  assert.ok(firstRunCommitLocator !== undefined);
-  const firstCommit = cliData<{
-    readonly commitId: string;
-    readonly archiveSeq: string;
-    readonly binId: string;
-    readonly runId: string;
-    readonly sourceAdapterVersion: string;
-    readonly items: readonly {
-      readonly itemId: string;
-      readonly revisionId: string;
-      readonly sourceKey: { readonly key: string };
-    }[];
-  }>(
-    await cliForLinuxdo(["archive", "commit", firstRunCommitLocator.commitId]),
-    "found",
-  );
-  assert.equal(firstCommit.binId, binId);
-  assert.equal(firstCommit.runId, journey.firstCollection.runId);
-  assert.ok(firstCommit.sourceAdapterVersion.length > 0);
-  assert.ok(firstCommit.items.some(({ itemId }) => itemId === rootItemId));
-  const firstCommitItem = firstCommit.items.find(
-    ({ itemId }) => itemId === rootItemId,
-  );
-  assert.ok(firstCommitItem !== undefined);
-  assert.equal(firstCommitItem.revisionId, originalRootView.revisionId);
-  const firstRunFinalCommitLocator =
-    journey.firstCollection.result?.commits?.at(-1);
-  assert.ok(firstRunFinalCommitLocator !== undefined);
-  const firstRunFinalCommit = cliData<typeof firstCommit>(
-    await cliForLinuxdo([
-      "archive",
-      "commit",
-      firstRunFinalCommitLocator.commitId,
-    ]),
-    "found",
-  );
-  const firstRevisionId = firstCommitItem.revisionId;
-  const firstRevision = cliData<{
-    readonly revisionId: string;
-    readonly itemId: string;
-    readonly state: {
-      readonly body?: {
-        readonly html?: string;
-        readonly markdown?: string;
-      };
-      readonly resources?: readonly { readonly resourceId: string }[];
-      readonly capture: { readonly completeness: string };
-    };
-  }>(await cliForLinuxdo(["archive", "revision", firstRevisionId]), "found");
-  assert.equal(firstRevision.itemId, rootItemId);
-  assert.equal(firstRevision.state.capture.completeness, "complete");
-  assert.equal(firstRevision.state.body?.html, undefined);
-  assert.match(firstRevision.state.body?.markdown ?? "", /主题正文版本 1/u);
-  const firstResourceIds =
-    firstRevision.state.resources?.map(({ resourceId }) => resourceId) ?? [];
-  assert.ok(firstResourceIds.length === 3);
-  let photoResourceId: string | undefined;
-  for (const resourceId of firstResourceIds) {
-    const response = await fetch(`${baseUrl}/resources/${resourceId}`, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    assert.equal(response.status, 200);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    assert.ok(bytes.byteLength > 0);
-    if (response.headers.get("content-type")?.startsWith("image/png"))
-      photoResourceId = resourceId;
-  }
-  assert.ok(photoResourceId !== undefined);
-
-  const discoveryCheck = await triggerLinuxdoRun(
-    cliForLinuxdo,
-    binId,
-    "check",
-    { targets: linuxdoTargets("latest") },
-  );
-  assert.equal(discoveryCheck.status, "completed");
-  assert.equal(runOutput(discoveryCheck)?.availability, "available");
-  assert.deepEqual(runOutput(discoveryCheck)?.scope, ["target:latest"]);
-  assert.equal(discoveryCheck.result?.commits?.length ?? 0, 0);
-  const discoveryCollection = await triggerLinuxdoRun(
-    cliForLinuxdo,
-    binId,
-    "collect",
-    {
-      targets: linuxdoTargets("latest"),
-      maxTopics: 1,
-      date: "2026-10-28",
-      timeZone: "UTC",
-    },
-  );
-  assert.equal(discoveryCollection.status, "completed");
-  const discoveryOutput = runOutput(discoveryCollection);
-  assert.equal(discoveryOutput?.collectionCompleteness, "partial");
-  assert.ok(
-    discoveryOutput?.incompleteScopes?.some(
-      ({ scope, reasonCode }) =>
-        scope === "target:latest" && reasonCode === "topic_limit_reached",
-    ),
-  );
-  assert.ok(discoveryOutput?.completedScopes?.includes("topic:2401"));
-  assert.ok(discoveryOutput?.completedScopes?.includes("post:240001"));
-  const discoveryCommitLocator = discoveryCollection.result?.commits?.find(
-    ({ items }) => items.some(({ itemId }) => itemId === rootItemId),
-  );
-  assert.ok(discoveryCommitLocator !== undefined);
-  const discoveryCommit = cliData<{
-    readonly binId: string;
-    readonly runId: string;
-    readonly items: readonly { readonly itemId: string }[];
-  }>(
-    await cliForLinuxdo(["archive", "commit", discoveryCommitLocator.commitId]),
-    "found",
-  );
-  assert.equal(discoveryCommit.binId, binId);
-  assert.equal(discoveryCommit.runId, discoveryCollection.runId);
-  assert.ok(discoveryCommit.items.some(({ itemId }) => itemId === rootItemId));
-
-  const fixtureUpdate = await fetch(sourceControlUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      topicVersion: 2,
-      replyVersion: 2,
-      addedReply: true,
-    }),
-    signal: AbortSignal.timeout(2_000),
-  });
-  assert.equal(fixtureUpdate.status, 200, await fixtureUpdate.text());
-  const secondCollection = await collectLinuxdoOnSchedule(
-    baseUrl,
-    sourceControlUrl,
-    binId,
-    rootItemId,
-    discoveryCollection.runId,
-  );
-  assert.equal(secondCollection.status, "completed");
-  assert.ok(
-    runOutput(secondCollection)?.completedScopes?.includes("topic:2401"),
-  );
-  const updatedItem = cliData<typeof rootItem>(
-    await cliForLinuxdo(["archive", "item", rootItemId, "--bin", binId]),
-    "found",
-  );
-  const updatedRootView = updatedItem.views.find(
-    ({ binId: viewBinId }) => viewBinId === binId,
-  );
-  assert.ok(updatedRootView !== undefined);
-  assert.equal(updatedRootView.state.capture.completeness, "complete");
-  assert.equal(updatedRootView.state.title, "受控主题标题版本 2");
-  assert.deepEqual(updatedRootView.state.sourcePublishedAt, {
-    precision: "instant",
-    value: "2026-10-28T01:00:00.000Z",
-  });
-  assert.deepEqual(updatedRootView.state.sourceModifiedAt, {
-    precision: "instant",
-    value: "2026-10-28T00:00:02.000Z",
-  });
-  assert.match(updatedRootView.state.body?.markdown ?? "", /主题正文版本 2/u);
-  assert.equal(
-    updatedRootView.state.extensions.topic.title,
-    "受控主题标题版本 2",
-  );
-  assert.ok(updatedItem.revisions.length >= 2);
-  assert.notEqual(updatedRootView.revisionId, firstRevisionId);
-  const updatedReplyItem = cliData<typeof rootItem>(
-    await cliForLinuxdo(["archive", "item", firstReplyItemId, "--bin", binId]),
-    "found",
-  );
-  const updatedReplyView = updatedReplyItem.views.find(
-    ({ binId: viewBinId }) => viewBinId === binId,
-  );
-  assert.ok(updatedReplyView !== undefined);
-  assert.equal(updatedReplyView.state.title, null);
-  assert.deepEqual(updatedReplyView.state.sourcePublishedAt, {
-    precision: "instant",
-    value: "2026-10-28T02:00:00.000Z",
-  });
-  assert.deepEqual(updatedReplyView.state.sourceModifiedAt, {
-    precision: "instant",
-    value: "2026-10-28T01:00:02.000Z",
-  });
-  assert.equal(
-    updatedReplyView.state.extensions.topic.title,
-    "受控主题标题版本 2",
-  );
-  assert.match(updatedReplyView.state.body?.markdown ?? "", /回复正文版本 2/u);
-  const secondRunCommitLocator = secondCollection.result?.commits?.find(
-    ({ items }) => items.some(({ itemId }) => itemId === rootItemId),
-  );
-  assert.ok(secondRunCommitLocator !== undefined);
-  const secondCommit = cliData<typeof firstCommit>(
-    await cliForLinuxdo(["archive", "commit", secondRunCommitLocator.commitId]),
-    "found",
-  );
-  assert.equal(secondCommit.binId, binId);
-  assert.equal(secondCommit.runId, secondCollection.runId);
-  const secondCommitItem = secondCommit.items.find(
-    ({ itemId }) => itemId === rootItemId,
-  );
-  assert.ok(secondCommitItem !== undefined);
-  const secondRevisionId = secondCommitItem.revisionId;
-
-  const partialUpdate = await fetch(sourceControlUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      topicVersion: 3,
-      unavailableMedia: ["/uploads/default/original/2X/topic-photo.png"],
-      unavailableMediaStatus: 503,
-    }),
-    signal: AbortSignal.timeout(2_000),
-  });
-  assert.equal(partialUpdate.status, 200, await partialUpdate.text());
-  const partialCollection = await triggerLinuxdoRun(
-    cliForLinuxdo,
-    binId,
-    "collect",
-    { topicId: 2401, date: "2026-10-28", timeZone: "UTC" },
-  );
-  assert.equal(partialCollection.status, "completed");
-  assert.equal(
-    runOutput(partialCollection)?.completedScopes?.includes("topic:2401"),
-    false,
-  );
-  const partialItem = cliData<typeof rootItem>(
-    await cliForLinuxdo(["archive", "item", rootItemId, "--bin", binId]),
-    "found",
-  );
-  const partialRootView = partialItem.views.find(
-    ({ binId: viewBinId }) => viewBinId === binId,
-  );
-  assert.ok(partialRootView !== undefined);
-  assert.equal(partialRootView.state.capture.completeness, "partial");
-  assert.equal(partialRootView.state.title, "受控主题标题版本 3");
-  assert.deepEqual(partialRootView.state.sourceModifiedAt, {
-    precision: "instant",
-    value: "2026-10-28T00:00:03.000Z",
-  });
-  assert.match(partialRootView.state.body?.markdown ?? "", /主题正文版本 3/u);
-  assert.ok(
-    partialRootView.state.capture.missing.some(
-      ({ path }) => path === "body.images[0]",
-    ),
-  );
-  assert.equal(partialRootView.state.resources?.length, 2);
-  const partialRunCommitLocator = partialCollection.result?.commits?.find(
-    ({ items }) => items.some(({ itemId }) => itemId === rootItemId),
-  );
-  assert.ok(partialRunCommitLocator !== undefined);
-  const partialCommit = cliData<typeof firstCommit>(
-    await cliForLinuxdo([
-      "archive",
-      "commit",
-      partialRunCommitLocator.commitId,
-    ]),
-    "found",
-  );
-  assert.equal(partialCommit.runId, partialCollection.runId);
-  const partialCommitItem = partialCommit.items.find(
-    ({ itemId }) => itemId === rootItemId,
-  );
-  assert.ok(partialCommitItem !== undefined);
-  const partialRevisionId = partialCommitItem.revisionId;
-  const previousPhoto = await fetch(`${baseUrl}/resources/${photoResourceId}`, {
-    signal: AbortSignal.timeout(10_000),
-  });
-  assert.equal(previousPhoto.status, 200);
-  assert.ok((await previousPhoto.arrayBuffer()).byteLength > 0);
-  const linuxdoDiff = cliData<{
-    readonly itemId: string;
-    readonly hasChanges: boolean;
-    readonly fields: { readonly body: { readonly status: string } };
-    readonly resources: {
-      readonly added: readonly string[];
-      readonly removed: readonly string[];
-    };
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "diff",
-      firstRevisionId,
-      partialRevisionId,
-    ]),
-    "found",
-  );
-  assert.equal(linuxdoDiff.itemId, rootItemId);
-  assert.equal(linuxdoDiff.hasChanges, true);
-  assert.equal(linuxdoDiff.fields.body.status, "changed");
-  assert.ok(linuxdoDiff.resources.removed.includes(photoResourceId));
-
-  const linuxdoExtensionFields = cliData<{
-    readonly sourceAdapterId: string;
-    readonly summaryFields: readonly { readonly path: string }[];
-    readonly searchRelations: Readonly<
-      Record<
-        string,
-        { readonly relationName: string; readonly direction: string }
-      >
-    >;
-  }>(await cliForLinuxdo(["bin", "extension-fields", binId]), "discovered");
-  assert.equal(
-    linuxdoExtensionFields.sourceAdapterId,
-    "binny.source-adapter-linuxdo",
-  );
-  assert.deepEqual(
-    linuxdoExtensionFields.summaryFields.map(({ path }) => path),
-    ["postNumber", "topic.title"],
-  );
-  assert.equal(
-    linuxdoExtensionFields.searchRelations.topicRoot?.relationName,
-    "topic_reply",
-  );
-  assert.equal(
-    linuxdoExtensionFields.searchRelations.topicRoot?.direction,
-    "incoming",
-  );
-  const linuxdoExtensionFieldsText = await cliForLinuxdo([
-    "bin",
-    "extension-fields",
-    binId,
-    "--output",
-    "text",
-  ]);
-  assert.equal(
-    linuxdoExtensionFieldsText.code,
-    0,
-    linuxdoExtensionFieldsText.stderr,
-  );
-  assert.match(
-    linuxdoExtensionFieldsText.stdout,
-    /Summary fields: postNumber, topic\.title/u,
-  );
-  assert.match(
-    linuxdoExtensionFieldsText.stdout,
-    /Search relations:[\s\S]*- topicRoot: incoming topic_reply/u,
-  );
-
-  const linuxdoReplySearchQuery = {
-    bins: [binId],
-    extensions: {
-      sourceAdapterId: "binny.source-adapter-linuxdo",
-      filters: {
-        topicId: { op: "eq", value: 2401 },
-        postNumber: { op: "eq", value: 2 },
-      },
-    },
-    limit: 10,
-  };
-  const linuxdoReplySearch = cliData<{
-    readonly results: readonly {
-      readonly title: string | null;
-      readonly matches: readonly {
-        readonly binId: string;
-        readonly title: string | null;
-        readonly summaryExtensions?: Record<string, unknown>;
-      }[];
-    }[];
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "search",
-      "--query",
-      JSON.stringify(linuxdoReplySearchQuery),
-    ]),
-    "found",
-  );
-  assert.equal(linuxdoReplySearch.results.length, 1);
-  assert.equal(linuxdoReplySearch.results[0]?.title, null);
-  assert.equal(linuxdoReplySearch.results[0]?.matches[0]?.title, null);
-  assert.deepEqual(
-    linuxdoReplySearch.results[0]?.matches[0]?.summaryExtensions,
-    {
-      postNumber: 2,
-      "topic.title": "受控主题标题版本 3",
-    },
-  );
-  const linuxdoReplySearchText = await cliForLinuxdo([
-    "archive",
-    "search",
-    "--query",
-    JSON.stringify(linuxdoReplySearchQuery),
-    "--output",
-    "text",
-  ]);
-  assert.equal(linuxdoReplySearchText.code, 0, linuxdoReplySearchText.stderr);
-  assert.match(
-    linuxdoReplySearchText.stdout,
-    /View binny-integration-linuxdo: postNumber=2, topic\.title="受控主题标题版本 3"/u,
-  );
-
-  const linuxdoHistoricalSearch = cliData<typeof linuxdoReplySearch>(
-    await cliForLinuxdo([
-      "archive",
-      "search",
-      "--query",
-      JSON.stringify({
-        ...linuxdoReplySearchQuery,
-        asOf: firstRunFinalCommit.archiveSeq,
-      }),
-    ]),
-    "found",
-  );
-  assert.equal(linuxdoHistoricalSearch.results.length, 1);
-  assert.equal(linuxdoHistoricalSearch.results[0]?.title, null);
-  assert.deepEqual(
-    linuxdoHistoricalSearch.results[0]?.matches[0]?.summaryExtensions,
-    {
-      postNumber: 2,
-      "topic.title": "受控主题标题版本 1",
-    },
-  );
-
-  const linuxdoTopicSearchQuery = {
-    bins: [binId],
-    extensions: {
-      sourceAdapterId: "binny.source-adapter-linuxdo",
-      filters: {
-        topicId: { op: "eq", value: 2401 },
-      },
-    },
-    limit: 20,
-  };
-  const linuxdoDefaultTopicSearch = cliData<{
-    readonly relatedRevisions?: unknown;
-    readonly nextCursor?: string;
-    readonly results: readonly {
-      readonly matches: readonly { readonly related?: unknown }[];
-    }[];
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "search",
-      "--query",
-      JSON.stringify(linuxdoTopicSearchQuery),
-    ]),
-    "found",
-  );
-  assert.equal(linuxdoDefaultTopicSearch.relatedRevisions, undefined);
-  assert.ok(
-    linuxdoDefaultTopicSearch.results.every((result) =>
-      result.matches.every((match) => match.related === undefined),
-    ),
-  );
-
-  const linuxdoTopicWithRootQuery = {
-    ...linuxdoTopicSearchQuery,
-    related: {
-      sourceAdapterId: "binny.source-adapter-linuxdo",
-      include: ["topicRoot"],
-    },
-  };
-  const linuxdoTopicWithRoot = cliData<{
-    readonly relatedRevisions?: Readonly<
-      Record<
-        string,
-        {
-          readonly revision: {
-            readonly revisionId: string;
-            readonly state: { readonly body?: { readonly text?: string } };
-          };
-        }
-      >
-    >;
-    readonly results: readonly {
-      readonly sourceKey: { readonly key: string };
-      readonly matches: readonly {
-        readonly summaryExtensions?: Record<string, unknown>;
-        readonly related?: Readonly<
-          Record<
-            string,
-            {
-              readonly status: string;
-              readonly reference?: { readonly revisionId: string };
-            }
-          >
-        >;
-      }[];
-    }[];
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "search",
-      "--query",
-      JSON.stringify(linuxdoTopicWithRootQuery),
-    ]),
-    "found",
-  );
-  assert.deepEqual(Object.keys(linuxdoTopicWithRoot.relatedRevisions ?? {}), [
-    partialRevisionId,
-  ]);
-  const rootMatch = linuxdoTopicWithRoot.results.find(
-    (result) => result.matches[0]?.summaryExtensions?.postNumber === 1,
-  );
-  assert.equal(rootMatch?.matches[0]?.related?.topicRoot?.status, "none");
-  const replyMatches = linuxdoTopicWithRoot.results.filter(
-    (result) => result.matches[0]?.summaryExtensions?.postNumber !== 1,
-  );
-  assert.ok(replyMatches.length >= 2);
-  for (const reply of replyMatches) {
-    assert.equal(reply.matches[0]?.related?.topicRoot?.status, "readable");
-    assert.equal(
-      reply.matches[0]?.related?.topicRoot?.reference?.revisionId,
-      partialRevisionId,
-    );
-  }
-  const linuxdoTopicWithRootText = await cliForLinuxdo([
-    "archive",
-    "search",
-    "--query",
-    JSON.stringify(linuxdoTopicWithRootQuery),
-    "--output",
-    "text",
-  ]);
-  assert.equal(
-    linuxdoTopicWithRootText.code,
-    0,
-    linuxdoTopicWithRootText.stderr,
-  );
-  assert.match(
-    linuxdoTopicWithRootText.stdout,
-    new RegExp(
-      `Related topicRoot \\(${binId}\\): readable -> revision ${partialRevisionId}`,
-      "u",
-    ),
-  );
-  assert.match(linuxdoTopicWithRootText.stdout, /Related revisions:/u);
-  assert.equal(
-    linuxdoTopicWithRootText.stdout.split(`- Revision: ${partialRevisionId}`)
-      .length - 1,
-    1,
-  );
-
-  const linuxdoHistoricalWithRoot = cliData<typeof linuxdoTopicWithRoot>(
-    await cliForLinuxdo([
-      "archive",
-      "search",
-      "--query",
-      JSON.stringify({
-        ...linuxdoTopicWithRootQuery,
-        asOf: firstRunFinalCommit.archiveSeq,
-      }),
-    ]),
-    "found",
-  );
-  assert.deepEqual(
-    Object.keys(linuxdoHistoricalWithRoot.relatedRevisions ?? {}),
-    [firstRevisionId],
-  );
-
-  const invalidRoleData = cliFailure<{
-    readonly code: string;
-    readonly diagnostic?: { readonly allowedItemValues?: readonly string[] };
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "search",
-      "--query",
-      JSON.stringify({
-        ...linuxdoTopicSearchQuery,
-        related: {
-          sourceAdapterId: "binny.source-adapter-linuxdo",
-          include: ["badRole"],
-        },
-      }),
-    ]),
-    "invalid_input",
-  );
-  assert.deepEqual(invalidRoleData.diagnostic?.allowedItemValues, [
-    "topicRoot",
-  ]);
-
-  const relationPage = cliData<{
-    readonly relations: readonly {
-      readonly status: string;
-      readonly state?: {
-        readonly name: string;
-        readonly cascade: boolean;
-        readonly to: { readonly sourceKey?: { readonly key: string } };
-      };
-    }[];
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "relations",
-      rootItemId,
-      "--bin",
-      binId,
-      "--direction",
-      "outgoing",
-      "--limit",
-      "100",
-    ]),
-    "found",
-  );
-  assert.equal(relationPage.relations.length, 3);
-  assert.deepEqual(
-    relationPage.relations
-      .map(({ state }) => state?.to.sourceKey?.key)
-      .toSorted((left, right) => (left ?? "").localeCompare(right ?? "")),
-    ["post:240002", "post:240003", "post:240004"],
-  );
-  assert.ok(
-    relationPage.relations.every(
-      ({ status, state }) =>
-        status === "observed" && state?.name === "topic_reply" && state.cascade,
-    ),
-  );
-  const timeline = cliData<{
-    readonly events: readonly {
-      readonly kind: string;
-      readonly commitId: string;
-      readonly runId?: string;
-      readonly itemId?: string;
-    }[];
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "timeline",
-      rootItemId,
-      "--bin",
-      binId,
-      "--limit",
-      "100",
-    ]),
-    "found",
-  );
-  for (const runId of [
-    journey.firstCollection.runId,
-    discoveryCollection.runId,
-    secondCollection.runId,
-    partialCollection.runId,
-  ]) {
-    assert.ok(timeline.events.some((event) => event.runId === runId));
-  }
-
-  const archiveBeforeImageUpdate = cliData<{
-    readonly itemId: string;
-    readonly revisions: readonly { readonly revisionId: string }[];
-  }>(
-    await cliForLinuxdo(["archive", "item", rootItemId, "--bin", binId]),
-    "found",
-  );
-  await verifyLinuxdoImageUpgrade(
-    baseUrl,
-    imageUpdate,
-    rootItemId,
-    archiveBeforeImageUpdate.revisions.map(({ revisionId }) => revisionId),
-  );
-
-  const deletion = cliData<{
-    readonly itemId: string;
-    readonly deletedItemIds: readonly string[];
-    readonly deletionSeq: string;
-    readonly deleted: true;
-  }>(await cliForLinuxdo(["archive", "delete", rootItemId]), "deleted");
-  assert.equal(deletion.itemId, rootItemId);
-  const deletedItemIds = [
-    ...new Set([
-      rootItemId,
-      ...journey.itemIds,
-      ...(secondCollection.result?.commits?.flatMap(({ items }) =>
-        items.map(({ itemId }) => itemId),
-      ) ?? []),
-    ]),
-  ];
-  assert.deepEqual(
-    deletion.deletedItemIds.toSorted(),
-    deletedItemIds.toSorted(),
-  );
-  assert.equal(deletion.deleted, true);
-  cliFailure(
-    await cliForLinuxdo(["archive", "item", rootItemId, "--bin", binId]),
-    "item_deleted",
-  );
-  for (const revisionId of [
-    firstRevisionId,
-    secondRevisionId,
-    partialRevisionId,
-  ]) {
-    cliFailure(
-      await cliForLinuxdo(["archive", "revision", revisionId]),
-      "revision_not_found",
-    );
-  }
-  cliFailure(
-    await cliForLinuxdo([
-      "archive",
-      "diff",
-      firstRevisionId,
-      partialRevisionId,
-    ]),
-    "revision_not_found",
-  );
-  const partialCollectionCommits = partialCollection.result?.commits ?? [];
-  assert.ok(partialCollectionCommits.length > 0);
-  const deletedPartialCommits: {
-    readonly archiveSeq: string;
-    readonly gaps?: {
-      readonly items: readonly { readonly itemId: string }[];
-      readonly relations: readonly { readonly relationId: string }[];
-    };
-  }[] = [];
-  for (const { commitId } of partialCollectionCommits) {
-    deletedPartialCommits.push(
-      cliData<{
-        readonly archiveSeq: string;
-        readonly gaps?: {
-          readonly items: readonly { readonly itemId: string }[];
-          readonly relations: readonly { readonly relationId: string }[];
-        };
-      }>(await cliForLinuxdo(["archive", "commit", commitId]), "found"),
-    );
-  }
-  const deletedGapItemIds = [
-    ...new Set(
-      deletedPartialCommits.flatMap(
-        (commit) => commit.gaps?.items.map(({ itemId }) => itemId) ?? [],
-      ),
-    ),
-  ];
-  const deletedGapRelationIds = [
-    ...new Set(
-      deletedPartialCommits.flatMap(
-        (commit) =>
-          commit.gaps?.relations.map(({ relationId }) => relationId) ?? [],
-      ),
-    ),
-  ];
-  assert.deepEqual(deletedGapItemIds.toSorted(), deletedItemIds.toSorted());
-  assert.equal(deletedGapRelationIds.length, 3);
-  const finalDeletedPartialCommit = deletedPartialCommits.at(-1);
-  assert.ok(finalDeletedPartialCommit !== undefined);
-  const historicalTimeline = cliData<{
-    readonly events: readonly {
-      readonly kind: string;
-      readonly subject?: {
-        readonly kind: string;
-        readonly itemId?: string;
-        readonly relationId?: string;
-      };
-    }[];
-  }>(
-    await cliForLinuxdo([
-      "archive",
-      "timeline",
-      rootItemId,
-      "--bin",
-      binId,
-      "--as-of",
-      finalDeletedPartialCommit.archiveSeq,
-      "--limit",
-      "100",
-    ]),
-    "found",
-  );
-  assert.ok(
-    historicalTimeline.events.some(
-      (event) =>
-        event.kind === "gap" &&
-        event.subject?.kind === "item" &&
-        event.subject.itemId === rootItemId,
-    ),
-  );
-  assert.ok(
-    historicalTimeline.events.some(
-      (event) => event.kind === "gap" && event.subject?.kind === "relation",
-    ),
-  );
-  const rssStillPresent = cliData<{ readonly itemId: string }>(
-    await cli(baseUrl, [
-      "archive",
-      "item",
-      rss.itemId,
-      "--bin",
-      "binny-rss-one",
-    ]),
-    "found",
-  );
-  assert.equal(rssStillPresent.itemId, rss.itemId);
-  process.stdout.write(
-    "Archive queries, revision history, latest partial revision, media retention, and declared cascade deletion passed: " +
-      JSON.stringify({
-        binId,
-        linuxdoRunIds: [
-          journey.firstCollection.runId,
-          discoveryCollection.runId,
-          secondCollection.runId,
-          partialCollection.runId,
-        ],
-        deletedItemIds: deletion.deletedItemIds,
-        rssItemId: rss.itemId,
-        rssBinIds: rss.binIds,
-      }) +
-      "\n",
-  );
-}
-
-async function verifyLinuxdoImageUpgrade(
-  baseUrl: string,
-  imageUpdate: LinuxdoImageUpdate,
-  itemId: string,
-  expectedRevisionIds: readonly string[],
-): Promise<void> {
-  const services = ["runtime-linuxdo", "runtime-linuxdo-two"] as const;
-  const bins = [
-    "binny-integration-linuxdo",
-    "binny-integration-linuxdo-two",
-  ] as const;
-  const previousContainers = new Map<string, string>();
-  const profileVolumes = new Map<string, string>();
-  for (const service of services) {
-    const containerId = await serviceContainerId(service);
-    previousContainers.set(service, containerId);
-    assert.equal(await containerImageId(service), imageUpdate.baselineImageId);
-    profileVolumes.set(
-      service,
-      await containerVolume(service, "/var/lib/binny/browser-profile"),
-    );
-  }
-  const baselineRegistrations = await Promise.all(
-    bins.map((binId) => waitForBinRegistration(baseUrl, binId)),
-  );
-  assert.ok(
-    baselineRegistrations.every(
-      ({ sourceAdapterVersion }) =>
-        sourceAdapterVersion === imageUpdate.baselineVersion,
-    ),
-  );
-
-  const readArchivedItem = async () =>
-    cliData<{
-      readonly itemId: string;
-      readonly revisions: readonly { readonly revisionId: string }[];
-    }>(
-      await cli(baseUrl, ["archive", "item", itemId, "--bin", bins[0]]),
-      "found",
-    );
-  const archiveBeforeUpgrade = await readArchivedItem();
-  assert.equal(archiveBeforeUpgrade.itemId, itemId);
-  assert.deepEqual(
-    archiveBeforeUpgrade.revisions.map(({ revisionId }) => revisionId),
-    expectedRevisionIds,
-  );
-
-  await compose(["stop", "--timeout", "30", ...services]);
-  for (const service of services) {
-    const containerId = previousContainers.get(service);
-    assert.ok(containerId !== undefined);
-    assert.equal(await containerStatus(containerId), "exited");
-  }
-
-  activeLinuxdoRuntimeImage = linuxdoRuntimeImageName;
-  await compose([
-    "up",
-    "--detach",
-    "--wait",
-    "--wait-timeout",
-    "90",
-    "--no-deps",
-    "--no-build",
-    "--force-recreate",
-    ...services,
-  ]);
-
-  const updatedContainers = new Map<string, string>();
-  for (const service of services) {
-    const containerId = await runningContainerId(service);
-    updatedContainers.set(service, containerId);
-    assert.notEqual(containerId, previousContainers.get(service));
-    assert.equal(await containerImageId(service), imageUpdate.candidateImageId);
-    assert.equal(
-      await containerVolume(service, "/var/lib/binny/browser-profile"),
-      profileVolumes.get(service),
-    );
-  }
-  await Promise.all(services.map((service) => waitForRuntimeHealth(service)));
-  await Promise.all(bins.map((binId) => waitForRuntime(baseUrl, binId)));
-  const candidateRegistrations = await Promise.all(
-    bins.map((binId) => waitForBinRegistration(baseUrl, binId)),
-  );
-  assert.ok(
-    candidateRegistrations.every(
-      ({ sourceAdapterVersion }) =>
-        sourceAdapterVersion === imageUpdate.candidateVersion,
-    ),
-  );
-
-  const postUpdateCheck = await triggerLinuxdoRun(
-    (args) => cli(baseUrl, args),
-    bins[0],
-    "check",
-    { targets: linuxdoTargets("pinned") },
-  );
-  assert.equal(
-    postUpdateCheck.status,
-    "completed",
-    JSON.stringify(postUpdateCheck),
-  );
-  assert.equal(runOutput(postUpdateCheck)?.availability, "available");
-  const archiveAfterUpgrade = await readArchivedItem();
-  assert.equal(archiveAfterUpgrade.itemId, itemId);
-  assert.deepEqual(
-    archiveAfterUpgrade.revisions.map(({ revisionId }) => revisionId),
-    expectedRevisionIds,
-  );
-
-  process.stdout.write(
-    "Linux.do official image A-to-B upgrade passed: " +
-      JSON.stringify({
-        baselineImage: linuxdoBaselineRuntimeImageName,
-        baselineImageId: imageUpdate.baselineImageId,
-        candidateImage: linuxdoRuntimeImageName,
-        candidateImageId: imageUpdate.candidateImageId,
-        binId: bins[0],
-        oldContainerIds: Object.fromEntries(previousContainers),
-        newContainerIds: Object.fromEntries(updatedContainers),
-        browserProfileVolumes: Object.fromEntries(profileVolumes),
-        postUpdateCheckRunId: postUpdateCheck.runId,
-        archivedItemId: archiveAfterUpgrade.itemId,
-        preservedRevisionIds: expectedRevisionIds,
-        sourceAdapterVersion: imageUpdate.candidateVersion,
-      }) +
-      "\n",
-  );
-}
-
-async function verifyLinuxdoIndependentBrowsersJourney(
-  baseUrl: string,
-): Promise<void> {
-  const firstBinId = "binny-integration-linuxdo";
-  const secondBinId = "binny-integration-linuxdo-two";
-  const browserServices = {
-    [firstBinId]: "runtime-linuxdo",
-    [secondBinId]: "runtime-linuxdo-two",
-  } as const;
-  type BrowserBin = {
-    readonly runtimeSleep: { readonly idleTimeoutSeconds: number | null };
-    readonly execution: {
-      readonly status: string;
-      readonly phase?: string;
-      readonly environment?: {
-        readonly browser?: { readonly power?: { readonly status: string } };
-      };
-    };
-  };
-  const cliForLinuxdo = (args: readonly string[]) => cli(baseUrl, args);
-  const readBin = async (binId: string): Promise<BrowserBin> =>
-    cliData<BrowserBin>(await cli(baseUrl, ["bin", "get", binId]), "found");
-  const updateIdleTimeout = async (
-    binId: string,
-    timeout: number | "disabled",
-  ): Promise<void> => {
-    cliData(
-      await cli(baseUrl, [
-        "bin",
-        "update",
-        binId,
-        "--idle-timeout-seconds",
-        String(timeout),
-      ]),
-      "updated",
-    );
-  };
-  const waitForPower = async (
-    binId: string,
-    status: string,
-  ): Promise<BrowserBin> =>
-    await waitFor(
-      () => readBin(binId),
-      (bin) =>
-        bin.execution.status === "online" &&
-        bin.execution.environment?.browser?.power?.status === status,
-      `the browser for ${binId} to reach state ${status}`,
-    );
-  const waitForContainerSleeping = async (
-    binId: string,
-    service: (typeof browserServices)[keyof typeof browserServices],
-  ): Promise<BrowserBin> => {
-    const cid = await serviceContainerId(service);
-    return (
-      await waitFor(
-        async () => {
-          const [bin, dockerState] = await Promise.all([
-            readBin(binId),
-            inspectContainerState(cid),
-          ]);
-          return { bin, dockerState };
-        },
-        ({ bin, dockerState }) =>
-          bin.execution.status === "sleeping" &&
-          bin.execution.phase === "sleeping" &&
-          dockerState.status === "exited" &&
-          dockerState.exitCode === 0,
-        `${binId} entered container sleep (exited 0)`,
-      )
-    ).bin;
-  };
-  const browserProcesses = async (
-    service?: (typeof browserServices)[keyof typeof browserServices],
-  ) => {
-    const targetServices =
-      service === undefined ? Object.values(browserServices) : [service];
-    const snapshots = await Promise.all(
-      targetServices.map(async (serviceName) => {
-        const state = await inspectContainerState(
-          await serviceContainerId(serviceName),
-        );
-        if (state.status !== "running") return [];
-        return runtimeProcessSnapshot(serviceName);
-      }),
-    );
-    return snapshots
-      .flat()
-      .filter(
-        ({ command }) =>
-          /(?:chrom(?:e|ium))/iu.test(command) &&
-          !command.includes("--type=") &&
-          !command.includes("chrome_crashpad_handler") &&
-          !command.includes("<defunct>"),
-      );
-  };
-  const closeHuman = async (
-    binId: string,
-    sessionId: string,
-  ): Promise<void> => {
-    await closeLinuxdoHumanSession(cliForLinuxdo, binId, sessionId);
-    await waitFor(
-      async () =>
-        cliData<{ readonly status: string }>(
-          await cli(baseUrl, ["human", "get", binId, sessionId]),
-          "found",
-        ),
-      (session) => session.status === "closed",
-      `the human session for ${binId} to close`,
-    );
-  };
-  const triggerCheck = async (binId: string): Promise<ManualRunCliState> =>
-    cliData<ManualRunCliState>(
-      await cli(baseUrl, [
-        "run",
-        "trigger",
-        binId,
-        "check",
-        "--params",
-        JSON.stringify({ topicId: 2401 }),
-      ]),
-      "triggered",
-    );
-  const waitForRunEnd = async (
-    binId: string,
-    runId: string,
-  ): Promise<ManualRunCliState> =>
-    await waitFor(
-      async () =>
-        cliData<ManualRunCliState>(
-          await cli(baseUrl, ["run", "get", binId, runId]),
-          "found",
-        ),
-      (current) =>
-        current.status === "completed" || current.status === "failed",
-      `the check run for ${binId} to finish`,
-    );
-
-  await updateIdleTimeout(firstBinId, 0);
-  await updateIdleTimeout(secondBinId, "disabled");
-  const firstHuman = await openLinuxdoHumanSession(cliForLinuxdo, firstBinId);
-  await waitForPower(firstBinId, "ready");
-  const firstProcess = await browserProcesses("runtime-linuxdo");
-  assert.equal(firstProcess.length, 1);
-
-  // A second independent browser bin can run and open a human session concurrently.
-  const concurrentSecondCheck = await triggerCheck(secondBinId);
-  const secondRun = await waitForRunEnd(
-    secondBinId,
-    concurrentSecondCheck.runId,
-  );
-  assert.equal(secondRun.status, "completed");
-  assert.equal(secondRun.result?.output?.availability, "unavailable");
-  await waitForPower(secondBinId, "ready");
-  const secondHuman = await openLinuxdoHumanSession(cliForLinuxdo, secondBinId);
-  await waitForPower(secondBinId, "ready");
-  assert.equal((await browserProcesses("runtime-linuxdo-two")).length, 1);
-  assert.equal((await browserProcesses()).length, 2);
-
-  await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
-  assert.equal(
-    (await waitForPower(firstBinId, "ready")).runtimeSleep.idleTimeoutSeconds,
-    0,
-  );
-  assert.equal(
-    (await waitForPower(secondBinId, "ready")).runtimeSleep.idleTimeoutSeconds,
-    null,
-  );
-  assert.equal((await browserProcesses()).length, 2);
-
-  await closeHuman(firstBinId, firstHuman.sessionId);
-  const firstStopped = await waitForContainerSleeping(
-    firstBinId,
-    browserServices[firstBinId],
-  );
-  assert.equal(firstStopped.runtimeSleep.idleTimeoutSeconds, 0);
-  assert.equal((await browserProcesses("runtime-linuxdo")).length, 0);
-  assert.equal((await browserProcesses("runtime-linuxdo-two")).length, 1);
-
-  await closeHuman(secondBinId, secondHuman.sessionId);
-  await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
-  assert.equal(
-    (await waitForPower(secondBinId, "ready")).runtimeSleep.idleTimeoutSeconds,
-    null,
-  );
-  assert.equal((await browserProcesses("runtime-linuxdo-two")).length, 1);
-
-  // First bin can wake from sleep and run concurrently while second bin remains ready.
-  const concurrentFirstCheck = await triggerCheck(firstBinId);
-  const firstRun = await waitForRunEnd(firstBinId, concurrentFirstCheck.runId);
-  assert.equal(firstRun.status, "completed");
-  assert.equal(firstRun.result?.output?.availability, "available");
-  await waitForContainerSleeping(firstBinId, browserServices[firstBinId]);
-  assert.equal((await browserProcesses("runtime-linuxdo")).length, 0);
-  assert.equal((await browserProcesses("runtime-linuxdo-two")).length, 1);
-
-  // Opening a human session wakes a sleeping container, and same-bin exclusion
-  // still blocks automatic runs behind an active human session.
-  const blockingHuman = await openLinuxdoHumanSession(
-    cliForLinuxdo,
-    firstBinId,
-  );
-  await waitForPower(firstBinId, "ready");
-  const blockedRun = await triggerCheck(firstBinId);
-  assert.equal(blockedRun.status, "queued");
-  assert.equal(blockedRun.queueReason, "human_session_active");
-  await new Promise((resolveDelay) => setTimeout(resolveDelay, 2_000));
-  assert.equal(
-    (await readBin(firstBinId)).execution.environment?.browser?.power?.status,
-    "ready",
-  );
-  await closeHuman(firstBinId, blockingHuman.sessionId);
-  const unblockedRun = await waitForRunEnd(firstBinId, blockedRun.runId);
-  assert.equal(unblockedRun.status, "completed");
-  await waitForContainerSleeping(firstBinId, browserServices[firstBinId]);
-  await updateIdleTimeout(secondBinId, 0);
-  await waitForContainerSleeping(secondBinId, browserServices[secondBinId]);
-  assert.equal((await browserProcesses()).length, 0);
-
-  process.stdout.write(
-    "Same-project Linux.do dual-bin independent browsers: " +
-      JSON.stringify({
-        concurrentBrowsersObserved: 2,
-        firstSleepingAfterHumanClose: firstStopped.execution.status,
-        disabledSecondStayedReady: true,
-        sameBinRunQueueReason: blockedRun.queueReason,
-        finalBrowserMainProcessCount: 0,
-      }) +
-      "\n",
-  );
 }
 
 function manifestVersion(manifest: unknown): string {
@@ -6410,53 +4717,6 @@ async function buildRssImageUpdate(
     baselineImageId,
     candidateImageId,
     buildContextDirectory,
-  };
-}
-
-async function buildLinuxdoImageUpdate(
-  buildContextDirectory: string,
-): Promise<LinuxdoImageUpdate> {
-  const candidateVersion = manifestVersion(
-    await createSourceAdapterManifest("@binny/source-adapter-linuxdo"),
-  );
-  const baselineVersion = candidateVersion + "-image-a";
-  await copyImageBuildContext(artifactRoot, buildContextDirectory);
-  await setBuildContextSourceAdapterVersion(
-    buildContextDirectory,
-    "source-adapters/linuxdo/src/source-adapter.ts",
-    "binny.source-adapter-linuxdo",
-    baselineVersion,
-  );
-
-  await buildPackageImages(
-    [
-      {
-        task: "@binny/source-adapter-linuxdo#image:build",
-        imageVariable: "BINNY_LINUXDO_IMAGE",
-        image: linuxdoBaselineRuntimeImageName,
-      },
-    ],
-    buildContextDirectory,
-  );
-  const baselineImageId = await imageId(linuxdoBaselineRuntimeImageName);
-  const candidateImageId = await imageId(linuxdoRuntimeImageName);
-  assert.notEqual(
-    candidateImageId,
-    baselineImageId,
-    "Linux.do A/B must produce different official images from different source manifests.",
-  );
-
-  await setBuildContextSourceAdapterVersion(
-    buildContextDirectory,
-    "source-adapters/linuxdo/src/source-adapter.ts",
-    "binny.source-adapter-linuxdo",
-    candidateVersion,
-  );
-  return {
-    baselineImageId,
-    baselineVersion,
-    candidateImageId,
-    candidateVersion,
   };
 }
 
@@ -14091,13 +12351,6 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
     api: await networkSubnet(projectName + "_default"),
     runtime: await networkSubnet(projectName + "_runtime"),
     connections: await networkSubnet(projectName + "_connections"),
-    ...(isFullCapacityRun &&
-    (capacityPhase === "verify" || capacityPhase === "delete")
-      ? {}
-      : {
-          browser: await networkSubnet(projectName + "_browser"),
-          linuxdo: await networkSubnet(projectName + "_linuxdo"),
-        }),
   };
   assert.equal(
     networkSubnets.api,
@@ -14111,16 +12364,6 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
     networkSubnets.connections,
     process.env.BINNY_E2E_CONNECTIONS_SUBNET ?? "10.253.151.0/24",
   );
-  if ("browser" in networkSubnets && "linuxdo" in networkSubnets) {
-    assert.equal(
-      networkSubnets.browser,
-      process.env.BINNY_E2E_BROWSER_SUBNET ?? "10.253.152.0/24",
-    );
-    assert.equal(
-      networkSubnets.linuxdo,
-      process.env.BINNY_E2E_LINUXDO_SUBNET ?? "10.253.153.0/24",
-    );
-  }
   const serverId = (await compose(["ps", "-q", "server"])).stdout.trim();
   const postgresId = (await compose(["ps", "-q", "postgres"])).stdout.trim();
   assert.ok(serverId && postgresId);
@@ -14319,10 +12562,6 @@ async function main(): Promise<void> {
     process.env.BINNY_E2E_RUNTIME_SUBNET ?? "10.253.150.0/24";
   const connectionsSubnet =
     process.env.BINNY_E2E_CONNECTIONS_SUBNET ?? "10.253.151.0/24";
-  const browserSubnet =
-    process.env.BINNY_E2E_BROWSER_SUBNET ?? "10.253.152.0/24";
-  const linuxdoSubnet =
-    process.env.BINNY_E2E_LINUXDO_SUBNET ?? "10.253.153.0/24";
   await writeFile(
     composeOverrideFile,
     [
@@ -14369,25 +12608,6 @@ async function main(): Promise<void> {
         : "      BINNY_API_URL: http://server:3000",
       "    networks: !override",
       "      - runtime",
-      "  runtime-linuxdo:",
-      "    networks: !override",
-      "      - runtime",
-      "      - connections",
-      "      - browser",
-      "      - linuxdo",
-      "  runtime-linuxdo-two:",
-      "    networks: !override",
-      "      - runtime",
-      "      - connections",
-      "      - browser",
-      "      - linuxdo",
-      "  linuxdo-e2e-source:",
-      "    ports: !override",
-      '      - "8081"',
-      "    networks: !override",
-      "      linuxdo:",
-      "        aliases:",
-      "          - linuxdo-e2e-media",
       "  heartbeat-proxy:",
       `    image: ${imageName}`,
       "    command:",
@@ -14415,14 +12635,6 @@ async function main(): Promise<void> {
       "    ipam:",
       "      config:",
       `        - subnet: ${connectionsSubnet}`,
-      "  browser:",
-      "    ipam:",
-      "      config:",
-      `        - subnet: ${browserSubnet}`,
-      "  linuxdo:",
-      "    ipam:",
-      "      config:",
-      `        - subnet: ${linuxdoSubnet}`,
       "",
     ].join("\n"),
   );
@@ -14435,7 +12647,6 @@ async function main(): Promise<void> {
   const runFunctionalJourney =
     !manualRunsOnly && !capacityPhaseOnly && !rssAdapterOnly;
   let rssImageUpdate: RssImageUpdate | undefined;
-  let linuxdoImageUpdate: LinuxdoImageUpdate | undefined;
   try {
     installedCliConsumer = await createIsolatedCliConsumer({
       artifactRoot,
@@ -14449,15 +12660,7 @@ async function main(): Promise<void> {
       readonly image: string;
     }[] = [];
     let rssCandidateImageBuilt = false;
-    if (
-      !capacityPhaseOnly &&
-      !articleAdaptersOnly &&
-      !documentAdaptersOnly &&
-      !builtinAdaptersOnly &&
-      !qoderAdapterOnly &&
-      !rssLinuxdoOnly &&
-      !rssAdapterOnly
-    ) {
+    if (!capacityPhaseOnly && !builtinAdaptersOnly && !rssAdapterOnly) {
       lightweightImageTasks.push({
         task: "@binny/source-adapter-runtime#image:build:manual-runs-fixture",
         imageVariable: "BINNY_TEST_RUNNER_IMAGE",
@@ -14482,136 +12685,8 @@ async function main(): Promise<void> {
       });
       builtImages.add(schemaVariantRuntimeImageName);
     }
-    if (runFunctionalJourney) {
+    if (builtinAdaptersOnly || runFunctionalJourney) {
       lightweightImageTasks.push(
-        {
-          task: "@binny/source-adapter-linuxdo#image:build",
-          imageVariable: "BINNY_LINUXDO_IMAGE",
-          image: linuxdoRuntimeImageName,
-        },
-        {
-          task: "@binny/source-adapter-runtime#image:build:vnc-viewer-fixture",
-          imageVariable: "BINNY_TEST_VNC_VIEWER_IMAGE",
-          image: vncViewerImageName,
-        },
-      );
-      builtImages.add(linuxdoRuntimeImageName);
-      builtImages.add(vncViewerImageName);
-    }
-    if (articleAdaptersOnly || (runFunctionalJourney && !rssLinuxdoOnly)) {
-      lightweightImageTasks.push(
-        {
-          task: "@binny/source-adapter-openai#image:build",
-          imageVariable: "BINNY_ARTICLE_OPENAI_IMAGE",
-          image: articleAdapterRuntimeImageNames.openai,
-        },
-        {
-          task: "@binny/source-adapter-anthropic#image:build",
-          imageVariable: "BINNY_ARTICLE_ANTHROPIC_IMAGE",
-          image: articleAdapterRuntimeImageNames.anthropic,
-        },
-        {
-          task: "@binny/source-adapter-google#image:build",
-          imageVariable: "BINNY_ARTICLE_GOOGLE_IMAGE",
-          image: articleAdapterRuntimeImageNames.google,
-        },
-        {
-          task: "@binny/source-adapter-huggingface#image:build",
-          imageVariable: "BINNY_ARTICLE_HUGGINGFACE_IMAGE",
-          image: articleAdapterRuntimeImageNames.huggingface,
-        },
-        {
-          task: "@binny/source-adapter-mistral#image:build",
-          imageVariable: "BINNY_ARTICLE_MISTRAL_IMAGE",
-          image: articleAdapterRuntimeImageNames.mistral,
-        },
-      );
-      for (const imageName of Object.values(articleAdapterRuntimeImageNames))
-        builtImages.add(imageName);
-    }
-    if (qoderAdapterOnly) {
-      lightweightImageTasks.push({
-        task: "@binny/source-adapter-qoder#image:build",
-        imageVariable: "BINNY_DOCUMENT_QODER_IMAGE",
-        image: documentAdapterRuntimeImageNames.qoder,
-      });
-      builtImages.add(documentAdapterRuntimeImageNames.qoder);
-    }
-    if (documentAdaptersOnly || (runFunctionalJourney && !rssLinuxdoOnly)) {
-      lightweightImageTasks.push(
-        {
-          task: "@binny/source-adapter-deepseek#image:build",
-          imageVariable: "BINNY_DOCUMENT_DEEPSEEK_IMAGE",
-          image: documentAdapterRuntimeImageNames.deepseek,
-        },
-        {
-          task: "@binny/source-adapter-qwen#image:build",
-          imageVariable: "BINNY_DOCUMENT_QWEN_IMAGE",
-          image: documentAdapterRuntimeImageNames.qwen,
-        },
-        {
-          task: "@binny/source-adapter-kimi#image:build",
-          imageVariable: "BINNY_DOCUMENT_KIMI_IMAGE",
-          image: documentAdapterRuntimeImageNames.kimi,
-        },
-        {
-          task: "@binny/source-adapter-minimax#image:build",
-          imageVariable: "BINNY_DOCUMENT_MINIMAX_IMAGE",
-          image: documentAdapterRuntimeImageNames.minimax,
-        },
-        {
-          task: "@binny/source-adapter-qoder#image:build",
-          imageVariable: "BINNY_DOCUMENT_QODER_IMAGE",
-          image: documentAdapterRuntimeImageNames.qoder,
-        },
-      );
-      for (const imageName of Object.values(documentAdapterRuntimeImageNames))
-        builtImages.add(imageName);
-    }
-    if (builtinAdaptersOnly || (runFunctionalJourney && !rssLinuxdoOnly)) {
-      if (
-        builtinAdaptersOnly &&
-        !articleAdaptersOnly &&
-        !runFunctionalJourney
-      ) {
-        lightweightImageTasks.push({
-          task: "@binny/source-adapter-huggingface#image:build",
-          imageVariable: "BINNY_ARTICLE_HUGGINGFACE_IMAGE",
-          image: articleAdapterRuntimeImageNames.huggingface,
-        });
-        builtImages.add(articleAdapterRuntimeImageNames.huggingface);
-      }
-      lightweightImageTasks.push(
-        {
-          task: "@binny/source-adapter-ithome#image:build",
-          imageVariable: "BINNY_ITHOME_IMAGE",
-          image: builtinAdapterRuntimeImageNames.ithome,
-        },
-        {
-          task: "@binny/source-adapter-36kr#image:build",
-          imageVariable: "BINNY_36KR_IMAGE",
-          image: builtinAdapterRuntimeImageNames.kr36,
-        },
-        {
-          task: "@binny/source-adapter-cnbeta#image:build",
-          imageVariable: "BINNY_CNBETA_IMAGE",
-          image: builtinAdapterRuntimeImageNames.cnbeta,
-        },
-        {
-          task: "@binny/source-adapter-sina-tech#image:build",
-          imageVariable: "BINNY_SINA_TECH_IMAGE",
-          image: builtinAdapterRuntimeImageNames.sinaTech,
-        },
-        {
-          task: "@binny/source-adapter-cnbc-tech#image:build",
-          imageVariable: "BINNY_CNBC_TECH_IMAGE",
-          image: builtinAdapterRuntimeImageNames.cnbcTech,
-        },
-        {
-          task: "@binny/source-adapter-meta#image:build",
-          imageVariable: "BINNY_META_IMAGE",
-          image: builtinAdapterRuntimeImageNames.meta,
-        },
         {
           task: "@binny/source-adapter-arxiv#image:build",
           imageVariable: "BINNY_ARXIV_IMAGE",
@@ -14621,26 +12696,6 @@ async function main(): Promise<void> {
           task: "@binny/source-adapter-github-releases#image:build",
           imageVariable: "BINNY_GITHUB_RELEASES_IMAGE",
           image: builtinAdapterRuntimeImageNames.githubReleases,
-        },
-        {
-          task: "@binny/source-adapter-sec-edgar#image:build",
-          imageVariable: "BINNY_SEC_EDGAR_IMAGE",
-          image: builtinAdapterRuntimeImageNames.secEdgar,
-        },
-        {
-          task: "@binny/source-adapter-bis#image:build",
-          imageVariable: "BINNY_BIS_IMAGE",
-          image: builtinAdapterRuntimeImageNames.bis,
-        },
-        {
-          task: "@binny/source-adapter-eu-ai-act#image:build",
-          imageVariable: "BINNY_EU_AI_ACT_IMAGE",
-          image: builtinAdapterRuntimeImageNames.euAiAct,
-        },
-        {
-          task: "@binny/source-adapter-cisa-kev#image:build",
-          imageVariable: "BINNY_CISA_KEV_IMAGE",
-          image: builtinAdapterRuntimeImageNames.cisaKev,
         },
       );
       for (const imageName of Object.values(builtinAdapterRuntimeImageNames))
@@ -14666,13 +12721,6 @@ async function main(): Promise<void> {
       builtImages.add(rssBaselineRuntimeImageName);
       activeRssRuntimeImage = rssBaselineRuntimeImageName;
     }
-    if (runFunctionalJourney) {
-      linuxdoImageUpdate = await buildLinuxdoImageUpdate(
-        path.join(overrideDirectory, "linuxdo-build-context"),
-      );
-      builtImages.add(linuxdoBaselineRuntimeImageName);
-      activeLinuxdoRuntimeImage = linuxdoBaselineRuntimeImageName;
-    }
     await compose([
       "up",
       "--detach",
@@ -14690,10 +12738,7 @@ async function main(): Promise<void> {
 
     const e2eServices = capacityPhaseOnly
       ? ["postgres", "server"]
-      : articleAdaptersOnly ||
-          qoderAdapterOnly ||
-          documentAdaptersOnly ||
-          builtinAdaptersOnly
+      : builtinAdaptersOnly
         ? ["postgres", "server", "rss-e2e-source"]
         : manualRunsOnly
           ? [
@@ -14710,7 +12755,7 @@ async function main(): Promise<void> {
                   ]
                 : []),
             ]
-          : rssLinuxdoOnly
+          : rssAdapterOnly
             ? [
                 "postgres",
                 "server",
@@ -14718,26 +12763,17 @@ async function main(): Promise<void> {
                 "runtime-rss",
                 "runtime-rss-two",
               ]
-            : rssAdapterOnly
-              ? [
-                  "postgres",
-                  "server",
-                  "rss-e2e-source",
-                  "runtime-rss",
-                  "runtime-rss-two",
-                ]
-              : [
-                  "postgres",
-                  "server",
-                  "manual-runs-source",
-                  "rss-e2e-source",
-                  "runtime-fifteen-one",
-                  "runtime-fifteen-two",
-                  "runtime-rss",
-                  "runtime-rss-two",
-                  "heartbeat-proxy",
-                ];
-    if (runFunctionalJourney) e2eServices.push("linuxdo-e2e-source");
+            : [
+                "postgres",
+                "server",
+                "manual-runs-source",
+                "rss-e2e-source",
+                "runtime-fifteen-one",
+                "runtime-fifteen-two",
+                "runtime-rss",
+                "runtime-rss-two",
+                "heartbeat-proxy",
+              ];
     await compose([
       "up",
       "--detach",
@@ -14748,19 +12784,8 @@ async function main(): Promise<void> {
       ...e2eServices,
     ]);
     composePort = await publishedPort("server", 3000);
-    if (
-      !capacityPhaseOnly &&
-      !articleAdaptersOnly &&
-      !documentAdaptersOnly &&
-      !builtinAdaptersOnly &&
-      !qoderAdapterOnly &&
-      !rssLinuxdoOnly &&
-      !rssAdapterOnly
-    ) {
+    if (!capacityPhaseOnly && !builtinAdaptersOnly && !rssAdapterOnly) {
       manualRunSourcePort = await publishedPort("manual-runs-source", 8081);
-    }
-    if (runFunctionalJourney) {
-      linuxdoSourcePort = await publishedPort("linuxdo-e2e-source", 8081);
     }
     let activeHeartbeatProxy: HeartbeatDelayProxy | undefined;
     if (useHeartbeatProxy) {
@@ -14770,14 +12795,7 @@ async function main(): Promise<void> {
       );
       heartbeatProxy = activeHeartbeatProxy;
     }
-    if (
-      articleAdaptersOnly ||
-      documentAdaptersOnly ||
-      builtinAdaptersOnly ||
-      qoderAdapterOnly ||
-      runFunctionalJourney ||
-      rssAdapterOnly
-    ) {
+    if (builtinAdaptersOnly || runFunctionalJourney || rssAdapterOnly) {
       rssControlSource = await createRssControlSource(
         await publishedPort("rss-e2e-source", 8081),
       );
@@ -14873,40 +12891,6 @@ async function main(): Promise<void> {
           "SDK, runner, HTTP, database archive model, and post-restart public readback passed.\n",
         );
       }
-    } else if (articleAdaptersOnly) {
-      assert.ok(rssControlSource !== undefined);
-      await runArticleAdaptersJourney({
-        baseUrl,
-        articleSource: rssControlSource,
-        cli: (args) => cli(baseUrl, args),
-        compose,
-        fetchRegisteredBin: waitForBinRegistration,
-        waitForRuntime,
-        waitForRuntimeHealth,
-      });
-    } else if (qoderAdapterOnly) {
-      assert.ok(rssControlSource !== undefined);
-      await runDocumentAdaptersJourney({
-        baseUrl,
-        source: rssControlSource,
-        cli: (args) => cli(baseUrl, args),
-        compose,
-        fetchRegisteredBin: waitForBinRegistration,
-        waitForRuntime,
-        waitForRuntimeHealth,
-        adapterIds: ["qoder"],
-      });
-    } else if (documentAdaptersOnly) {
-      assert.ok(rssControlSource !== undefined);
-      await runDocumentAdaptersJourney({
-        baseUrl,
-        source: rssControlSource,
-        cli: (args) => cli(baseUrl, args),
-        compose,
-        fetchRegisteredBin: waitForBinRegistration,
-        waitForRuntime,
-        waitForRuntimeHealth,
-      });
     } else if (builtinAdaptersOnly) {
       assert.ok(rssControlSource !== undefined);
       await runBuiltinAdaptersJourney({
@@ -14936,151 +12920,66 @@ async function main(): Promise<void> {
       );
     } else if (runFunctionalJourney) {
       assert.ok(rssImageUpdate !== undefined);
-      assert.ok(linuxdoImageUpdate !== undefined);
       assert.ok(rssControlSource !== undefined);
-      if (!rssLinuxdoOnly) {
-        assert.ok(installedCliConsumer !== undefined);
-        assert.ok(activeHeartbeatProxy !== undefined);
-        await installedCliConsumer.verifyRemoteUrlSelection(baseUrl);
-        await verifyConfigurationJourney(baseUrl, manualRunSourceControlUrl());
-        const manualRunManifest = await createRuntimeFixtureManifest();
-        await manualRunsCliStep(
-          baseUrl,
-          manualRunManifest,
-          activeHeartbeatProxy,
-        );
-        await manualRunControllerPartitionStep();
-        await manualRunsHttpStep(baseUrl, manualRunManifest);
-        await verifyGlobalOperationsCli(baseUrl);
-        baseUrl = await scheduledRunsStep(baseUrl, activeHeartbeatProxy);
-      }
+      assert.ok(installedCliConsumer !== undefined);
+      assert.ok(activeHeartbeatProxy !== undefined);
+      await installedCliConsumer.verifyRemoteUrlSelection(baseUrl);
+      await verifyConfigurationJourney(baseUrl, manualRunSourceControlUrl());
+      const manualRunManifest = await createRuntimeFixtureManifest();
+      await manualRunsCliStep(baseUrl, manualRunManifest, activeHeartbeatProxy);
+      await manualRunControllerPartitionStep();
+      await manualRunsHttpStep(baseUrl, manualRunManifest);
+      await verifyGlobalOperationsCli(baseUrl);
+      baseUrl = await scheduledRunsStep(baseUrl, activeHeartbeatProxy);
       const rssAcceptance = await runRssAcceptance(
         baseUrl,
         rssControlSource,
         rssImageUpdate,
       );
-      if (!rssLinuxdoOnly) {
-        await runArticleAdaptersJourney({
-          baseUrl,
-          articleSource: rssControlSource,
-          cli: (args) => cli(baseUrl, args),
-          compose,
-          fetchRegisteredBin: waitForBinRegistration,
-          waitForRuntime,
-          waitForRuntimeHealth,
-        });
-        await runDocumentAdaptersJourney({
-          baseUrl,
-          source: rssControlSource,
-          cli: (args) => cli(baseUrl, args),
-          compose,
-          fetchRegisteredBin: waitForBinRegistration,
-          waitForRuntime,
-          waitForRuntimeHealth,
-        });
-        await runBuiltinAdaptersJourney({
-          baseUrl,
-          source: rssControlSource,
-          cli: (args) => cli(baseUrl, args),
-          compose,
-          fetchRegisteredBin: waitForBinRegistration,
-          waitForRuntime,
-          waitForRuntimeHealth,
-        });
-        await archiveHttpStep("fixed-search", baseUrl);
-        const batchReadFixture = await archiveBatchReadHttpStep(baseUrl);
-        await verifyArchiveBatchReadWaitCompletion(
-          baseUrl,
-          batchReadFixture.reference,
-        );
-        await verifyArchiveBatchReadWaitCompletionCli(
-          baseUrl,
-          batchReadFixture.reference,
-        );
-        await verifyArchiveBatchReadRequestCancellation(
-          baseUrl,
-          batchReadFixture.reference,
-        );
-        await removeResourceStorageFile(batchReadFixture.resourceId);
-        await archiveBatchReadMissingMediaHttpStep(baseUrl, batchReadFixture);
-        await archiveBatchReadCliStep(baseUrl, batchReadFixture);
-        const archive = await archiveHttpStep("submit", baseUrl);
-        await archiveSearchCliStep(baseUrl);
-        await verifyArchiveSearchRequestCancellation(baseUrl);
-        await verifyArchiveSearchWaitCompletion(baseUrl);
-        const sdkResource = await sdkResourceStep(baseUrl);
-        baseUrl = await verifyResourceStorageInterruptions(baseUrl, archive);
-        baseUrl = await verifyRestartAndRemoval(baseUrl, archive, sdkResource);
-        process.stdout.write(
-          "The isolated client, RSS and Atom full text, media states, Compose, PostgreSQL, HTTP API, archive, and built CLI checks passed.\n",
-        );
-      }
-      await compose([
-        "up",
-        "--detach",
-        "--no-deps",
-        "--no-build",
-        "runtime-linuxdo",
-        "runtime-linuxdo-two",
-      ]);
-      await createLinuxdoBin(baseUrl);
-      await createLinuxdoBin(
+      await runBuiltinAdaptersJourney({
         baseUrl,
-        "binny-integration-linuxdo-two",
-        "runtime-linuxdo-two",
-        "binny-integration-profile-two",
-      );
-      linuxdoViewerBrowser = await startLinuxdoViewerBrowser({
-        projectName,
-        image: vncViewerImageName,
-        run,
-      });
-      const linuxdoSourceControlUrl =
-        "http://" +
-        (process.env.BINNY_E2E_HOST ?? "172.17.0.1") +
-        ":" +
-        String(linuxdoSourcePort) +
-        "/__control/state";
-      const linuxdoJourney = await linuxdoUserJourney({
-        binId: "binny-integration-linuxdo",
-        topicId: 2401,
+        source: rssControlSource,
         cli: (args) => cli(baseUrl, args),
-        vncViewer: linuxdoViewerBrowser,
-        sourceOrigin: "http://linuxdo-e2e-source:8081",
-        sourceControlUrl: linuxdoSourceControlUrl,
-        username: "binny-discovery-user",
-        password: "linuxdo-fixture",
+        compose,
+        fetchRegisteredBin: waitForBinRegistration,
+        waitForRuntime,
+        waitForRuntimeHealth,
       });
-      process.stdout.write(
-        "Linux.do production image checks within the same Compose project: " +
-          JSON.stringify({
-            binId: "binny-integration-linuxdo",
-            checkRunId: linuxdoJourney.authenticatedCheck.runId,
-            collectRunId: linuxdoJourney.firstCollection.runId,
-            itemIds: linuxdoJourney.itemIds,
-          }) +
-          "\n",
-      );
-      await verifyLinuxdoArchiveJourney(
+      await archiveHttpStep("fixed-search", baseUrl);
+      const batchReadFixture = await archiveBatchReadHttpStep(baseUrl);
+      await verifyArchiveBatchReadWaitCompletion(
         baseUrl,
-        linuxdoSourceControlUrl,
-        linuxdoJourney,
-        rssAcceptance,
-        linuxdoImageUpdate,
+        batchReadFixture.reference,
       );
-      await verifyLinuxdoIndependentBrowsersJourney(baseUrl);
+      await verifyArchiveBatchReadWaitCompletionCli(
+        baseUrl,
+        batchReadFixture.reference,
+      );
+      await verifyArchiveBatchReadRequestCancellation(
+        baseUrl,
+        batchReadFixture.reference,
+      );
+      await removeResourceStorageFile(batchReadFixture.resourceId);
+      await archiveBatchReadMissingMediaHttpStep(baseUrl, batchReadFixture);
+      await archiveBatchReadCliStep(baseUrl, batchReadFixture);
+      const archive = await archiveHttpStep("submit", baseUrl);
+      await archiveSearchCliStep(baseUrl);
+      await verifyArchiveSearchRequestCancellation(baseUrl);
+      await verifyArchiveSearchWaitCompletion(baseUrl);
+      const sdkResource = await sdkResourceStep(baseUrl);
+      baseUrl = await verifyResourceStorageInterruptions(baseUrl, archive);
+      baseUrl = await verifyRestartAndRemoval(baseUrl, archive, sdkResource);
+      await verifyRssArchiveReadback(baseUrl, rssAcceptance);
       baseUrl = await verifyRssRuntimeSleepJourney(
         baseUrl,
         rssControlSource,
         rssAcceptance,
       );
-      if (rssLinuxdoOnly) {
-        process.stdout.write(
-          "RSS/Atom, Linux.do source mapping, media reuse, and public history readback passed.\n",
-        );
-      }
+      process.stdout.write(
+        "The isolated client, RSS and Atom full text, media states, Compose, PostgreSQL, HTTP API, archive, and built CLI checks passed.\n",
+      );
     }
-    if (!manualRunsOnly && !rssLinuxdoOnly && !rssAdapterOnly) {
+    if (!manualRunsOnly && !rssAdapterOnly) {
       await runCapacityAcceptance(baseUrl);
     }
   } catch (error) {
@@ -15101,14 +13000,6 @@ async function main(): Promise<void> {
       try {
         await installedCliConsumer.close();
         installedCliConsumer = undefined;
-      } catch (error) {
-        cleanupError =
-          error instanceof Error ? error : new Error(String(error));
-      }
-    }
-    if (linuxdoViewerBrowser !== undefined) {
-      try {
-        await linuxdoViewerBrowser.close();
       } catch (error) {
         cleanupError =
           error instanceof Error ? error : new Error(String(error));
