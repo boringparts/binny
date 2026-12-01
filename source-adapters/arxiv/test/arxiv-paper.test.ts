@@ -3,6 +3,12 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 
+import {
+  defineSourceAdapter,
+  defineSourceAdapterAction,
+  sourceAdapterManifest,
+  type SourceAdapterContext,
+} from "@binny/source-adapter-sdk";
 import { z } from "zod";
 
 import {
@@ -13,12 +19,6 @@ import {
   parseArxivAbsHtml,
   parseArxivId,
 } from "../src/arxiv-paper.ts";
-import {
-  defineSourceAdapter,
-  defineSourceAdapterAction,
-  sourceAdapterManifest,
-  type SourceAdapterContext,
-} from "../src/index.ts";
 
 function buildMinimalPdf(pageTexts: readonly string[]): Uint8Array {
   const objects: string[] = [];

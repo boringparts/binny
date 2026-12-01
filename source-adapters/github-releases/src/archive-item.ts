@@ -5,9 +5,9 @@ import {
   sourceTimeFrom,
   type ArchiveItemSubmissionInput,
 } from "@binny/source-adapter-sdk";
-import type { GitHubReleaseRecord } from "@binny/source-adapter-sdk/github-releases";
 
 import type { AtomReleaseEntry } from "./atom.ts";
+import type { GitHubReleaseRecord } from "./github-releases.ts";
 
 export type DiscoverySource = "atom" | "api-pagination" | "explicit-collect";
 

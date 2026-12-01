@@ -147,6 +147,13 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
         );
         if (!parsed.success) {
           const issue = parsed.error.issues[0];
+          const path =
+            issue === undefined
+              ? undefined
+              : issue.code === "unrecognized_keys" &&
+                  issue.keys[0] !== undefined
+                ? [...pathParts(issue.path), issue.keys[0]]
+                : pathParts(issue.path);
           sendJson(response, 422, {
             valid: false,
             error: {
@@ -154,7 +161,7 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
               message:
                 issue?.message ??
                 "The configuration does not match the source adapter's schema.",
-              ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
+              ...(path === undefined ? {} : { path }),
             },
           });
           return;

@@ -19,16 +19,6 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./github-releases": {
-      "source": "./src/github-releases.ts",
-      "types": "./dist/github-releases.d.ts",
-      "default": "./dist/github-releases.js"
-    },
-    "./arxiv-paper": {
-      "source": "./src/arxiv-paper.ts",
-      "types": "./dist/arxiv-paper.d.ts",
-      "default": "./dist/arxiv-paper.js"
     }
   },
   "scripts": {

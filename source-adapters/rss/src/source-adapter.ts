@@ -33,13 +33,21 @@ import {
   type ParsedFeedItem,
   type PreparedFeedItem,
 } from "./feed.ts";
-import {
-  extractFailureDiagnostics,
-  fetchGitHubReleaseForEntry,
-  isProbablyGitHubReleaseFeedUrl,
-  resolveGitHubReleaseTarget,
-  type EnrichedGitHubRelease,
-} from "./github-release-enrichment.ts";
+
+function extractFailureDiagnostics(error: unknown): {
+  readonly stage?: string | undefined;
+  readonly target?: string | undefined;
+  readonly abortCause?: ManualRunAbortCause | undefined;
+} {
+  if (error instanceof FeedRequestError) {
+    return {
+      stage: error.stage,
+      target: error.target,
+      abortCause: error.abortCause,
+    };
+  }
+  return {};
+}
 
 const feedIdSchema = z
   .string()
@@ -67,12 +75,6 @@ const feedUrlSchema = httpUrlWithoutCredentials("Feed URL").describe(
   "The RSS or Atom feed URL. The adapter reads entry content and excludes the raw feed response from the archive.",
 );
 
-const githubApiBaseUrlSchema = httpUrlWithoutCredentials(
-  "GitHub API URL",
-).describe(
-  "Optional GitHub Releases REST API base URL for controlled source replay or mirrors.",
-);
-
 const feedDefinitionSchema = z
   .object({
     id: feedIdSchema.describe(
@@ -84,14 +86,12 @@ const feedDefinitionSchema = z
       .enum(["auto", "content", "summary"])
       .default("auto")
       .optional(),
-    githubApiBaseUrl: githubApiBaseUrlSchema.optional(),
   })
   .strict();
 
 const sourceAdapterConfigSchema = z
   .object({
     feeds: z.array(feedDefinitionSchema).min(1).max(64),
-    githubApiBaseUrl: githubApiBaseUrlSchema.optional(),
     sourceAccess: sourceAccessConfigSchema.optional(),
   })
   .strict()
@@ -143,23 +143,6 @@ const feedCategorySchema = z
 const feedImageSchema = z
   .object({ title: z.string().nullable(), url: z.string() })
   .strict();
-const githubReleaseExtensionSchema = z
-  .object({
-    repository: z.string().min(1),
-    owner: z.string().min(1),
-    repo: z.string().min(1),
-    releaseId: z.number().int().positive(),
-    tagName: z.string().min(1),
-    releaseName: z.string().nullable(),
-    prerelease: z.boolean(),
-    draft: z.boolean(),
-    htmlUrl: z.string().min(1),
-    publishedAt: z.string().nullable(),
-    atomUpdatedAt: z.string().nullable(),
-    assetCount: z.number().int().nonnegative(),
-    assetNames: z.array(z.string()),
-  })
-  .strict();
 const feedExtensionsSchema = z
   .object({
     feed: z
@@ -197,7 +180,7 @@ const feedExtensionsSchema = z
         id: z.string().nullable(),
         url: z.string().nullable(),
         bodyType: z.string(),
-        bodySource: z.enum(["content", "summary", "github-release", "none"]),
+        bodySource: z.enum(["content", "summary", "none"]),
         authors: z.array(feedAuthorSchema),
         categories: z.array(feedCategorySchema),
         image: feedImageSchema.nullable(),
@@ -218,30 +201,6 @@ const feedExtensionsSchema = z
     feedId: searchSummaryField(
       feedIdSchema.describe("Configured feed identifier for the entry."),
     ),
-    releaseId: searchSummaryField(
-      z
-        .number()
-        .int()
-        .positive()
-        .optional()
-        .describe(
-          "Official GitHub Release numeric identifier when the Atom entry targets a GitHub release.",
-        ),
-    ),
-    tagName: searchSummaryField(
-      z
-        .string()
-        .min(1)
-        .optional()
-        .describe(
-          "Git tag name associated with the release when the Atom entry targets a GitHub release.",
-        ),
-    ),
-    githubRelease: githubReleaseExtensionSchema
-      .optional()
-      .describe(
-        "Official GitHub Release metadata fetched when the Atom entry targets a GitHub release.",
-      ),
   })
   .strict();
 
@@ -369,68 +328,11 @@ function contentFingerprint(
   return createHash("sha256").update(snapshot).digest("hex");
 }
 
-function enrichedContentFingerprint(
-  atomFingerprint: string,
-  enriched: EnrichedGitHubRelease,
-): string {
-  const snapshot = JSON.stringify({
-    atomFingerprint,
-    release: {
-      releaseId: enriched.release.releaseId,
-      tagName: enriched.release.tagName,
-      name: enriched.release.name,
-      body: enriched.release.body,
-      publishedAtRaw: enriched.release.publishedAtRaw,
-      htmlUrl: enriched.release.htmlUrl,
-      prerelease: enriched.release.prerelease,
-      draft: enriched.release.draft,
-      assets: enriched.release.assets,
-    },
-    atomUpdatedAt: enriched.extension.atomUpdatedAt,
-  });
-  return createHash("sha256").update(snapshot).digest("hex");
-}
-
-function githubSourceAccessOption(context: RssContext) {
-  if (context.sourceAccess === undefined) return undefined;
-  const groups = (
-    context.config as {
-      readonly sourceAccess?: {
-        readonly groups?: Record<
-          string,
-          { readonly sources?: unknown } | undefined
-        >;
-      };
-    }
-  ).sourceAccess?.groups;
-  if (groups === undefined || groups === null || typeof groups !== "object") {
-    return undefined;
-  }
-  const coversSite = (group: { readonly sources?: unknown } | undefined) =>
-    group !== undefined &&
-    group !== null &&
-    typeof group === "object" &&
-    Array.isArray(group.sources) &&
-    group.sources.includes("site");
-  for (const candidate of ["github-api", "github", "rss"]) {
-    if (coversSite(groups[candidate])) {
-      return { client: context.sourceAccess, groupId: candidate };
-    }
-  }
-  for (const [candidate, group] of Object.entries(groups)) {
-    if (coversSite(group)) {
-      return { client: context.sourceAccess, groupId: candidate };
-    }
-  }
-  return undefined;
-}
-
 function entryExtensions(
   feed: FeedDefinition,
   parsedFeed: FeedRequestResult & { readonly status: "ok" },
   item: ParsedFeedItem,
   prepared: PreparedFeedItem,
-  enriched?: EnrichedGitHubRelease,
 ): FeedExtensions {
   return {
     feed: {
@@ -462,13 +364,6 @@ function entryExtensions(
       title: title ?? null,
     })),
     feedId: feed.id,
-    ...(enriched === undefined
-      ? {}
-      : {
-          releaseId: enriched.extension.releaseId,
-          tagName: enriched.extension.tagName,
-          githubRelease: enriched.extension,
-        }),
   };
 }
 
@@ -479,7 +374,6 @@ async function submitEntry(
   item: ParsedFeedItem,
   key: string,
   prepared: PreparedFeedItem,
-  enriched?: EnrichedGitHubRelease,
 ): Promise<{
   readonly hasMediaFailures: boolean;
   readonly problems: readonly {
@@ -543,16 +437,10 @@ async function submitEntry(
     }
   }
 
-  const effectiveTitle =
-    enriched !== undefined ? enriched.title : item.title?.trim() || null;
-  const effectiveSourceRef =
-    enriched !== undefined ? enriched.sourceRef : sourceRef(feed, item);
-  const effectivePublishedAt =
-    enriched !== undefined
-      ? enriched.sourcePublishedAt
-      : item.sourcePublishedAt;
-  const effectiveModifiedAt =
-    enriched !== undefined ? enriched.sourceModifiedAt : item.sourceModifiedAt;
+  const effectiveTitle = item.title?.trim() || null;
+  const effectiveSourceRef = sourceRef(feed, item);
+  const effectivePublishedAt = item.sourcePublishedAt;
+  const effectiveModifiedAt = item.sourceModifiedAt;
 
   const bodyWithResources = prepared.cleanResult.renderArchiveBody(uploaded);
   const resources = [...archiveResourceManifest([...uploaded.values()])];
@@ -572,7 +460,7 @@ async function submitEntry(
     title: effectiveTitle,
     sourcePublishedAt: effectivePublishedAt,
     sourceModifiedAt: effectiveModifiedAt,
-    extensions: entryExtensions(feed, parsedFeed, item, prepared, enriched),
+    extensions: entryExtensions(feed, parsedFeed, item, prepared),
     ...(hasBodyRepresentation
       ? {
           body: {
@@ -717,32 +605,11 @@ async function checkFeeds(context: RssContext, params: ActionParams) {
       }
 
       let emptyBodyCount = 0;
-      let probedGitHubRelease = false;
 
       for (const entry of entries.entries) {
         if (entry.duplicate) continue;
         const baseUrl = sourceRef(feed, entry.item);
         const prepared = prepareFeedItem(feed, entry.item, baseUrl);
-        const githubTarget = resolveGitHubReleaseTarget(
-          feed,
-          entry.item,
-          context.config.githubApiBaseUrl,
-        );
-        if (githubTarget !== undefined) {
-          if (!probedGitHubRelease) {
-            probedGitHubRelease = true;
-            await fetchGitHubReleaseForEntry({
-              feed,
-              item: entry.item,
-              target: githubTarget,
-              fallbackSourceRef: baseUrl,
-              atomPrepared: prepared,
-              signal: context.signal,
-              sourceAccess: githubSourceAccessOption(context),
-            });
-          }
-          continue;
-        }
         if (!prepared.isComplete) {
           emptyBodyCount += 1;
         }
@@ -854,102 +721,55 @@ async function processAndSubmitFeedEntry(input: {
     problems,
   } = input;
   const baseUrl = sourceRef(feed, item);
-  const atomPrepared = prepareFeedItem(feed, item, baseUrl);
-  const atomFingerprint = contentFingerprint(
+  const prepared = prepareFeedItem(feed, item, baseUrl);
+  const fingerprint = contentFingerprint(
     feed,
     response,
     item,
     entryKey,
-    atomPrepared,
-  );
-  const githubTarget = resolveGitHubReleaseTarget(
-    feed,
-    item,
-    context.config.githubApiBaseUrl,
+    prepared,
   );
 
-  if (mode === "sync" && previous?.fingerprint === atomFingerprint) {
+  if (mode === "sync" && previous?.fingerprint === fingerprint) {
     return { failed: false };
   }
 
-  if (githubTarget === undefined) {
-    if (!atomPrepared.isComplete) {
-      problems.push({
-        feedId: feed.id,
-        message: `Entry ${entryKey}: ${atomPrepared.missingReason ?? "No readable body content."}`,
-        path: ["feeds", feed.id, "items", entryKey],
-        stage: "extracting-article",
-        target: baseUrl,
-      });
-      return { failed: true };
-    }
-    if (
-      mode === "collect" &&
-      previous?.fingerprint === atomFingerprint &&
-      previous.archivedCompleteness === "complete" &&
-      atomPrepared.cleanResult.invalidMedia.length === 0
-    ) {
-      return { failed: false };
-    }
+  if (!prepared.isComplete) {
+    problems.push({
+      feedId: feed.id,
+      message: `Entry ${entryKey}: ${prepared.missingReason ?? "No readable body content."}`,
+      path: ["feeds", feed.id, "items", entryKey],
+      stage: "extracting-article",
+      target: baseUrl,
+    });
+    return { failed: true };
+  }
+
+  // Entries previously archived by 1.0.2 with GitHub Release enrichment carry
+  // archivedFingerprint; explicit collect re-archives them once as pure Atom.
+  const isPreviouslyEnriched = previous?.archivedFingerprint !== undefined;
+  if (
+    mode === "collect" &&
+    !isPreviouslyEnriched &&
+    previous?.fingerprint === fingerprint &&
+    previous.archivedCompleteness === "complete" &&
+    prepared.cleanResult.invalidMedia.length === 0
+  ) {
+    return { failed: false };
   }
 
   try {
-    let enriched: EnrichedGitHubRelease | undefined;
-    let effectivePrepared = atomPrepared;
-    let archivedFingerprint: string | undefined;
-
-    if (githubTarget !== undefined) {
-      enriched = await fetchGitHubReleaseForEntry({
-        feed,
-        item,
-        target: githubTarget,
-        fallbackSourceRef: baseUrl,
-        atomPrepared,
-        signal: context.signal,
-        sourceAccess: githubSourceAccessOption(context),
-      });
-      if (!enriched.prepared.isComplete) {
-        problems.push({
-          feedId: feed.id,
-          message: `Entry ${entryKey}: ${enriched.prepared.missingReason ?? "No readable body content."}`,
-          path: ["feeds", feed.id, "items", entryKey],
-          stage: "extracting-article",
-          target: enriched.sourceRef,
-        });
-        return { failed: true };
-      }
-      effectivePrepared = enriched.prepared;
-      archivedFingerprint = enrichedContentFingerprint(
-        atomFingerprint,
-        enriched,
-      );
-      if (
-        mode === "collect" &&
-        previous?.archivedCompleteness === "complete" &&
-        previous.archivedFingerprint === archivedFingerprint &&
-        effectivePrepared.cleanResult.invalidMedia.length === 0
-      ) {
-        return { failed: false };
-      }
-    }
-
     const archived = await submitEntry(
       context,
       feed,
       response,
       item,
       entryKey,
-      effectivePrepared,
-      enriched,
+      prepared,
     );
     const entryRecord: IncrementalEntryRecord = {
-      fingerprint: atomFingerprint,
-      ...(archivedFingerprint === undefined ? {} : { archivedFingerprint }),
-      ...(enriched?.release.publishedAtRaw
-        ? { publishedAt: enriched.release.publishedAtRaw }
-        : {}),
+      fingerprint,
       ...(item.rawModified ? { updatedAt: item.rawModified } : {}),
-      ...(enriched !== undefined ? { articleUrl: enriched.sourceRef } : {}),
       archivedCompleteness: archived.hasMediaFailures ? "partial" : "complete",
     };
     upsertIncrementalScopeEntry(state, feed.id, entryKey, entryRecord);
@@ -1012,18 +832,13 @@ async function collectFeeds(
       scopeState !== undefined && scopeState.scopeUrl === feed.url;
     const entriesWithKeys =
       scopeState !== undefined ? Object.entries(scopeState.entries) : [];
-    const needsLegacyGitHubEnrichment = entriesWithKeys.some(
-      ([entryKey, entry]) =>
-        entry.archivedFingerprint === undefined &&
-        (isProbablyGitHubReleaseFeedUrl(feed.url) ||
-          feed.githubApiBaseUrl !== undefined ||
-          context.config.githubApiBaseUrl !== undefined ||
-          entryKey.startsWith("id:tag:github.com,2008:Repository/")),
+    const hasLegacyEnrichedEntries = entriesWithKeys.some(
+      ([, entry]) => entry.archivedFingerprint !== undefined,
     );
     const allComplete =
       sameFeedUrl &&
       entriesWithKeys.length > 0 &&
-      !needsLegacyGitHubEnrichment &&
+      !hasLegacyEnrichedEntries &&
       entriesWithKeys.every(
         ([, entry]) => entry.archivedCompleteness === "complete",
       );
@@ -1206,12 +1021,7 @@ async function syncFeeds(
         duplicateSeen.add(entry.key);
         const baseUrl = sourceRef(feed, entry.item);
         const prepared = prepareFeedItem(feed, entry.item, baseUrl);
-        const githubTarget = resolveGitHubReleaseTarget(
-          feed,
-          entry.item,
-          context.config.githubApiBaseUrl,
-        );
-        if (githubTarget === undefined && !prepared.isComplete) {
+        if (!prepared.isComplete) {
           emptyBodyCount += 1;
         }
 
@@ -1348,7 +1158,7 @@ async function syncFeeds(
 
 export const sourceAdapter = defineSourceAdapter({
   id: "rss-atom",
-  version: "1.0.2",
+  version: "2.0.0",
   description:
     "Read multiple RSS/Atom feeds and archive the content, structure, and media they provide.",
   environment: {

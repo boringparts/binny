@@ -6,10 +6,8 @@ import test from "node:test";
 
 import {
   createActionCancelledReason,
-  createSourceAccessClient,
   isActionCancelledReason,
   isSourceAdapterActionError,
-  sourceAccessConfigSchema,
   type SourceAccessClient,
 } from "@binny/source-adapter-sdk";
 import type {
@@ -995,7 +993,8 @@ void test("RSS adapter preserves stage, target, and abortCause for timeout, unkn
   }
 });
 
-void test("RSS GitHub release enrichment resolves custom sourceAccess group and skips partial-source groups without throwing", async () => {
+void test("accepts optional sourceAccess config without calling GitHub REST API for releases.atom feeds", async () => {
+  let apiHits = 0;
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     if (url.pathname === "/acme/demo/releases.atom") {
@@ -1015,22 +1014,10 @@ void test("RSS GitHub release enrichment resolves custom sourceAccess group and 
 </feed>`);
       return;
     }
-    if (url.pathname === "/api/repos/acme/demo/releases/tags/v1.0.0") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify({
-          id: 1,
-          tag_name: "v1.0.0",
-          name: "v1.0.0",
-          body: "Full release notes",
-          draft: false,
-          prerelease: false,
-          html_url: "https://github.com/acme/demo/releases/tag/v1.0.0",
-          published_at: "2026-11-20T00:00:00Z",
-          created_at: "2026-11-20T00:00:00Z",
-          assets: [],
-        }),
-      );
+    if (url.pathname.startsWith("/api/")) {
+      apiHits += 1;
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ message: "Unexpected API call" }));
       return;
     }
     res.writeHead(404);
@@ -1064,34 +1051,42 @@ void test("RSS GitHub release enrichment resolves custom sourceAccess group and 
       },
     };
 
-    const makeCtx = (
-      sourceAccessCfg: unknown,
-      sourceAccess: SourceAccessClient,
-    ) =>
-      ({
-        binId: "bin-rss-gh",
-        identityId: "id-rss-gh",
-        runId: randomUUID(),
-        referenceTime: "2026-11-20T00:00:00.000Z",
-        sourceAdapterVersion: sourceAdapter.version,
-        config: sourceAdapter.configSchema.parse({
-          feeds: [
-            {
-              id: "gh",
-              url: `${base}/acme/demo/releases.atom`,
-              githubApiBaseUrl: `${base}/api`,
-            },
-          ],
-          sourceAccess: sourceAccessCfg,
-        }),
-        signal: new AbortController().signal,
-        sourceAccess,
-        persistentState: {
-          load: async () => undefined,
-          save: async () => undefined,
+    const parsedConfig = sourceAdapter.configSchema.parse({
+      feeds: [
+        {
+          id: "gh",
+          url: `${base}/acme/demo/releases.atom`,
         },
-        archive: {
-          submit: async (input) => ({
+      ],
+      sourceAccess: {
+        groups: {
+          site: {
+            sources: ["site"],
+            minimumIntervalMs: 10,
+            maxConcurrency: 1,
+          },
+        },
+      },
+    });
+
+    const submissions: unknown[] = [];
+    const ctx = {
+      binId: "bin-rss-gh",
+      identityId: "id-rss-gh",
+      runId: randomUUID(),
+      referenceTime: "2026-11-20T00:00:00.000Z",
+      sourceAdapterVersion: sourceAdapter.version,
+      config: parsedConfig,
+      signal: new AbortController().signal,
+      sourceAccess: spyClient,
+      persistentState: {
+        load: async () => undefined,
+        save: async () => undefined,
+      },
+      archive: {
+        submit: async (input) => {
+          submissions.push(input);
+          return {
             commitId: randomUUID(),
             archiveSeq: "1",
             binId: "bin-rss-gh",
@@ -1103,66 +1098,21 @@ void test("RSS GitHub release enrichment resolves custom sourceAccess group and 
               sourceKey: item.sourceKey,
             })),
             relations: [],
-          }),
+          };
         },
-        resources: {
-          upload: async () => {
-            throw new Error("should not upload");
-          },
-          resolve: async () => ({ resources: [], items: [], mediaByUrl: {} }),
+      },
+      resources: {
+        upload: async () => {
+          throw new Error("should not upload");
         },
-      }) as RssActionContext;
+        resolve: async () => ({ resources: [], items: [], mediaByUrl: {} }),
+      },
+    } as RssActionContext;
 
-    const customRes = await sourceAdapter.actions.collect.execute(
-      makeCtx(
-        {
-          groups: {
-            site: {
-              sources: ["site"],
-              minimumIntervalMs: 10,
-              maxConcurrency: 1,
-            },
-          },
-        },
-        spyClient,
-      ),
-      {},
-    );
+    const customRes = await sourceAdapter.actions.collect.execute(ctx, {});
     assert.deepEqual(customRes.completedScopes, ["feed:gh"]);
-    assert.deepEqual(admissions, [{ groupId: "site", source: "site" }]);
-
-    const mediaOnlyDeclarations = sourceAccessConfigSchema.parse({
-      groups: {
-        "github-api": {
-          sources: ["media"],
-          minimumIntervalMs: 0,
-          maxConcurrency: 1,
-        },
-      },
-    });
-    const sdkClient = createSourceAccessClient({
-      runId: randomUUID(),
-      signal: new AbortController().signal,
-      declarations: mediaOnlyDeclarations,
-      transport: {
-        async acquire() {
-          throw new Error(
-            "should not acquire for site when only media is declared",
-          );
-        },
-        async release() {},
-        async observeResponse() {
-          throw new Error(
-            "should not observe for site when only media is declared",
-          );
-        },
-      },
-    });
-    const partialRes = await sourceAdapter.actions.collect.execute(
-      makeCtx(mediaOnlyDeclarations, sdkClient),
-      {},
-    );
-    assert.deepEqual(partialRes.completedScopes, ["feed:gh"]);
+    assert.equal(apiHits, 0);
+    assert.equal(submissions.length, 1);
   } finally {
     server.close();
   }

@@ -11,9 +11,9 @@ import {
   parseGitHubReleaseAtomTarget,
   parseGitHubReleasesFeedUrl,
   parseGitHubRepositorySlug,
-} from "@binny/source-adapter-sdk/github-releases";
+} from "../src/github-releases.ts";
 
-void describe("@binny/source-adapter-sdk/github-releases", () => {
+void describe("github-releases helper module", () => {
   void it("identifies repository and decoded tag from GitHub Releases Atom entries", () => {
     assert.deepEqual(parseGitHubRepositorySlug("vllm-project/vllm"), {
       owner: "vllm-project",

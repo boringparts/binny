@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   isSourceAdapterActionError,
+  sourceAdapterManifest,
   type ArchiveCommit,
   type ArchiveResourceMetadata,
   type IncrementalSyncState,
@@ -287,7 +288,7 @@ ${entriesXml}
 </feed>`;
 }
 
-void test("enriches GitHub Releases Atom entries with official Release API, separates published_at and updated, preserves Atom sourceKey, and avoids unrelated requests", async () => {
+void test("archives GitHub Releases Atom feeds purely as standard Atom entries without GitHub REST API requests and removes release extension fields in 2.0.0", async () => {
   const apiRequests: string[] = [];
   const server = createServer((request, response) => {
     const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
@@ -341,58 +342,10 @@ void test("enriches GitHub Releases Atom entries with official Release API, sepa
       );
       return;
     }
-    if (
-      pathname ===
-        "/gh-api/repos/rowanmanning/feed-parser/releases/tags/v2.1.5" ||
-      pathname === "/repos/rowanmanning/feed-parser/releases/tags/v2.1.5"
-    ) {
+    if (pathname.startsWith("/gh-api/") || pathname.startsWith("/repos/")) {
       apiRequests.push(pathname);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          id: 385267750,
-          tag_name: "v2.1.5",
-          name: "2.1.5",
-          draft: false,
-          prerelease: false,
-          published_at: "2026-09-09T06:19:29Z",
-          created_at: "2026-09-09T06:18:00Z",
-          html_url:
-            "https://github.com/rowanmanning/feed-parser/releases/tag/v2.1.5",
-          body: [
-            "### [2.1.5](https://github.com/rowanmanning/feed-parser/compare/v2.1.4...v2.1.5) (2026-09-09)",
-            "",
-            "### Bug Fixes",
-            "",
-            "* resolve relative URLs correctly ([9f0c1a2](https://github.com/rowanmanning/feed-parser/commit/9f0c1a2))",
-          ].join("\n"),
-          assets: [],
-        }),
-      );
-      return;
-    }
-    if (
-      pathname ===
-        "/gh-api/repos/rowanmanning/feed-parser/releases/tags/v2.1.6" ||
-      pathname === "/repos/rowanmanning/feed-parser/releases/tags/v2.1.6"
-    ) {
-      apiRequests.push(pathname);
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          id: 385267999,
-          tag_name: "v2.1.6",
-          name: "v2.1.6 - Hotfix",
-          draft: false,
-          prerelease: false,
-          published_at: "2026-09-10T08:00:00Z",
-          created_at: "2026-09-10T07:55:00Z",
-          html_url:
-            "https://github.com/rowanmanning/feed-parser/releases/tag/v2.1.6",
-          body: "### Bug Fixes\n\n* fix header parsing ([abc1234](https://github.com/rowanmanning/feed-parser/commit/abc1234))",
-          assets: [],
-        }),
-      );
+      response.writeHead(500, { "content-type": "application/json" });
+      response.end(JSON.stringify({ message: "Unexpected GitHub API call" }));
       return;
     }
     response.writeHead(404);
@@ -406,14 +359,80 @@ void test("enriches GitHub Releases Atom entries with official Release API, sepa
   const origin = `http://127.0.0.1:${address.port}`;
 
   try {
-    // 1. Explicit githubApiBaseUrl + generic atom feed
+    assert.equal(sourceAdapter.id, "rss-atom");
+    assert.equal(sourceAdapter.version, "2.0.0");
+
+    const manifest = sourceAdapterManifest(sourceAdapter);
+    assert.equal(manifest.version, "2.0.0");
+    assert.deepEqual(manifest.searchSummaryFields, ["feedId"]);
+    const extProps = manifest.extensionsSchema.properties as Record<
+      string,
+      unknown
+    >;
+    assert.equal("releaseId" in extProps, false);
+    assert.equal("tagName" in extProps, false);
+    assert.equal("githubRelease" in extProps, false);
+
+    // Strict config schema rejects top-level and per-feed githubApiBaseUrl.
+    assert.equal(
+      sourceAdapter.configSchema.safeParse({
+        feeds: [
+          {
+            id: "feed-parser-releases",
+            url: `${origin}/rowanmanning/feed-parser/releases.atom`,
+          },
+        ],
+        githubApiBaseUrl: `${origin}/gh-api`,
+      }).success,
+      false,
+    );
+    assert.equal(
+      sourceAdapter.configSchema.safeParse({
+        feeds: [
+          {
+            id: "feed-parser-releases",
+            url: `${origin}/rowanmanning/feed-parser/releases.atom`,
+            githubApiBaseUrl: `${origin}/gh-api`,
+          },
+        ],
+      }).success,
+      false,
+    );
+    assert.equal(
+      sourceAdapter.extensionsSchema.safeParse({
+        feed: {
+          id: "f",
+          url: `${origin}/generic.atom`,
+          title: null,
+          description: null,
+          link: null,
+          language: null,
+          format: { type: "atom", version: null },
+          generator: null,
+        },
+        authors: [],
+        categories: [],
+        item: {
+          id: null,
+          url: null,
+          bodyType: "markdown",
+          bodySource: "github-release",
+          authors: [],
+          categories: [],
+          image: null,
+        },
+        media: [],
+        feedId: "f",
+      }).success,
+      false,
+    );
+
     const harness = createTestHarness({
       config: {
         feeds: [
           {
             id: "feed-parser-releases",
             url: `${origin}/rowanmanning/feed-parser/releases.atom`,
-            githubApiBaseUrl: `${origin}/gh-api`,
           },
           {
             id: "generic-atom",
@@ -432,10 +451,7 @@ void test("enriches GitHub Releases Atom entries with official Release API, sepa
       "feed:generic-atom",
     ]);
     assert.equal(harness.submissions.length, 3);
-    assert.deepEqual(apiRequests, [
-      "/gh-api/repos/rowanmanning/feed-parser/releases/tags/v2.1.6",
-      "/gh-api/repos/rowanmanning/feed-parser/releases/tags/v2.1.5",
-    ]);
+    assert.deepEqual(apiRequests, []);
 
     const v216 = harness.submissions[0]?.items[0];
     assert.ok(v216);
@@ -443,22 +459,17 @@ void test("enriches GitHub Releases Atom entries with official Release API, sepa
       namespace: "rss:feed-parser-releases",
       key: "id:tag:github.com,2008:Repository/670490677/v2.1.6",
     });
-    assert.equal(v216.title, "v2.1.6 - Hotfix");
-    assert.deepEqual(v216.sourcePublishedAt, {
-      precision: "instant",
-      value: "2026-09-10T08:00:00Z",
-    });
+    assert.equal(v216.title, "v2.1.6");
+    assert.equal(v216.sourcePublishedAt, null);
     assert.deepEqual(v216.sourceModifiedAt, {
       precision: "instant",
       value: "2026-09-11T14:30:00Z",
     });
-    assert.equal(v216.extensions.githubRelease?.releaseId, 385267999);
-    assert.equal(v216.extensions.githubRelease?.tagName, "v2.1.6");
-    assert.ok(
-      v216.body?.markdown?.includes(
-        "https://github.com/rowanmanning/feed-parser/commit/abc1234",
-      ),
-    );
+    assert.equal(v216.extensions.item.bodySource, "content");
+    assert.equal("releaseId" in v216.extensions, false);
+    assert.equal("tagName" in v216.extensions, false);
+    assert.equal("githubRelease" in v216.extensions, false);
+    assert.match(v216.body?.markdown ?? "", /Atom fallback summary/u);
 
     const v215 = harness.submissions[1]?.items[0];
     assert.ok(v215);
@@ -466,53 +477,13 @@ void test("enriches GitHub Releases Atom entries with official Release API, sepa
       namespace: "rss:feed-parser-releases",
       key: "id:tag:github.com,2008:Repository/670490677/v2.1.5",
     });
-    assert.equal(v215.title, "2.1.5");
-    assert.deepEqual(v215.sourcePublishedAt, {
-      precision: "instant",
-      value: "2026-09-09T06:19:29Z",
-    });
-    assert.deepEqual(v215.sourceModifiedAt, {
-      precision: "instant",
-      value: "2026-09-09T06:19:29Z",
-    });
     assert.equal(v215.extensions.feedId, "feed-parser-releases");
-    assert.equal(v215.extensions.releaseId, 385267750);
-    assert.equal(v215.extensions.tagName, "v2.1.5");
-    assert.equal(v215.extensions.githubRelease?.releaseId, 385267750);
-    assert.equal(v215.extensions.githubRelease?.tagName, "v2.1.5");
-    assert.ok(v215.body?.markdown?.includes("Bug Fixes"));
-    assert.ok(
-      v215.body?.markdown?.includes(
-        "https://github.com/rowanmanning/feed-parser/commit/9f0c1a2",
-      ),
-    );
+    assert.equal(v215.extensions.item.bodySource, "content");
+    assert.match(v215.body?.markdown ?? "", /Bug Fixes/u);
 
     const generic = harness.submissions[2]?.items[0];
     assert.ok(generic);
-    assert.equal(generic.extensions.githubRelease, undefined);
-
-    // 2. Same-origin /repos/:owner/:repo/releases/tags/:tag auto-detection without githubApiBaseUrl
-    apiRequests.length = 0;
-    const sameOriginHarness = createTestHarness({
-      config: {
-        feeds: [
-          {
-            id: "feed-parser-releases",
-            url: `${origin}/rowanmanning/feed-parser/releases.atom`,
-          },
-        ],
-      },
-    });
-    await sourceAdapter.actions.collect.execute(sameOriginHarness.context, {});
-    assert.deepEqual(apiRequests, [
-      "/repos/rowanmanning/feed-parser/releases/tags/v2.1.6",
-      "/repos/rowanmanning/feed-parser/releases/tags/v2.1.5",
-    ]);
-    assert.equal(
-      sameOriginHarness.submissions[1]?.items[0]?.extensions.githubRelease
-        ?.releaseId,
-      385267750,
-    );
+    assert.equal("githubRelease" in generic.extensions, false);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((error) =>
@@ -522,9 +493,9 @@ void test("enriches GitHub Releases Atom entries with official Release API, sepa
   }
 });
 
-void test("preserves compatible stateSchema for incremental sync, baseline init, 304, feedIds selection, and partial failure reporting", async () => {
+void test("preserves compatible stateSchema for incremental sync, baseline init, 304, feedIds selection, and upgrade from 1.0.2 enriched state", async () => {
   let feedVersion = 1;
-  let releaseApiAvailable = true;
+  let feedAvailable = true;
   let simonHits = 0;
   let releaseFeedHits = 0;
   let releaseApiHits = 0;
@@ -575,6 +546,11 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
     }
     if (pathname === "/rowanmanning/feed-parser/releases.atom") {
       releaseFeedHits += 1;
+      if (!feedAvailable) {
+        response.writeHead(500, { "content-type": "text/plain" });
+        response.end("Upstream feed error");
+        return;
+      }
       const etag = `"fp-${feedVersion}"`;
       if (request.headers["if-none-match"] === etag) {
         response.writeHead(304, { etag });
@@ -591,7 +567,7 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
           title: "2.1.5",
           updated: "2026-09-09T06:19:29Z",
           link: "https://github.com/rowanmanning/feed-parser/releases/tag/v2.1.5",
-          content: "2.1.5",
+          content: feedVersion >= 3 ? "2.1.5 updated Atom notes" : "2.1.5",
         },
       ];
       if (feedVersion >= 2) {
@@ -611,43 +587,10 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
       );
       return;
     }
-    if (pathname === "/repos/rowanmanning/feed-parser/releases/tags/v2.1.5") {
+    if (pathname.startsWith("/repos/")) {
       releaseApiHits += 1;
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          id: 385267750,
-          tag_name: "v2.1.5",
-          name: "2.1.5",
-          published_at: "2026-09-09T06:19:29Z",
-          html_url:
-            "https://github.com/rowanmanning/feed-parser/releases/tag/v2.1.5",
-          body: "### 2.1.5\n\n* fix ([abc](https://github.com/rowanmanning/feed-parser/commit/abc))",
-          assets: [],
-        }),
-      );
-      return;
-    }
-    if (pathname === "/repos/rowanmanning/feed-parser/releases/tags/v2.1.6") {
-      releaseApiHits += 1;
-      if (!releaseApiAvailable) {
-        response.writeHead(500, { "content-type": "application/json" });
-        response.end(JSON.stringify({ message: "Upstream error" }));
-        return;
-      }
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({
-          id: 385267999,
-          tag_name: "v2.1.6",
-          name: "v2.1.6",
-          published_at: "2026-09-10T08:00:00Z",
-          html_url:
-            "https://github.com/rowanmanning/feed-parser/releases/tag/v2.1.6",
-          body: "### v2.1.6\n\n* release 2.1.6",
-          assets: [],
-        }),
-      );
+      response.writeHead(500, { "content-type": "application/json" });
+      response.end(JSON.stringify({ message: "Unexpected GitHub API call" }));
       return;
     }
     response.writeHead(404);
@@ -697,9 +640,9 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
     assert.equal(harness.submissions.length, 0);
     assert.equal(releaseApiHits, 0);
 
-    // 3. New entry in both feeds, but feed-parser-releases API fails -> simon-willison-llms archives, run fails with specifics
+    // 3. New entry in simon while feed-parser-releases fails -> simon archives, run fails with specifics
     feedVersion = 2;
-    releaseApiAvailable = false;
+    feedAvailable = false;
     let partialFailure: unknown;
     try {
       await sourceAdapter.actions.sync.execute(harness.context, {});
@@ -717,10 +660,9 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
       "feed:simon-willison-llms",
     ]);
     assert.match(partialFailure.failure.message, /feed-parser-releases/u);
-    assert.match(partialFailure.failure.message, /v2\.1\.6/u);
 
-    // 4. Recovery via feedIds selection when API comes back
-    releaseApiAvailable = true;
+    // 4. Recovery via feedIds selection archives v2.1.6 purely as Atom without calling GitHub API
+    feedAvailable = true;
     const beforeRecovery = simonHits;
     const recovered = await sourceAdapter.actions.sync.execute(
       harness.context,
@@ -729,13 +671,33 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
     assert.equal(simonHits, beforeRecovery);
     assert.deepEqual(recovered.completedScopes, ["feed:feed-parser-releases"]);
     assert.equal(harness.submissions.length, 2);
+    assert.equal(releaseApiHits, 0);
     assert.equal(
-      harness.submissions[1]?.items[0]?.extensions.githubRelease?.releaseId,
-      385267999,
+      harness.submissions[1]?.items[0]?.extensions.item.bodySource,
+      "content",
+    );
+    assert.equal(
+      "githubRelease" in (harness.submissions[1]?.items[0]?.extensions ?? {}),
+      false,
     );
 
-    // 5. Legacy state compatibility: old state without archivedFingerprint resumes cleanly
-    const legacyState: IncrementalSyncState = {
+    // 5. Legacy 1.0.2 state compatibility:
+    // Previously enriched entries (archivedFingerprint set, fingerprint === current Atom fingerprint)
+    // are skipped by sync when Atom content is unchanged, written once as pure Atom on explicit collect,
+    // and then reused idempotently on subsequent collect runs.
+    const currentState = harness.getState();
+    const v215Fingerprint =
+      currentState?.scopes["feed-parser-releases"]?.entries[
+        "id:tag:github.com,2008:Repository/670490677/v2.1.5"
+      ]?.fingerprint;
+    const v216Fingerprint =
+      currentState?.scopes["feed-parser-releases"]?.entries[
+        "id:tag:github.com,2008:Repository/670490677/v2.1.6"
+      ]?.fingerprint;
+    assert.ok(v215Fingerprint);
+    assert.ok(v216Fingerprint);
+
+    const legacyEnrichedState: IncrementalSyncState = {
       version: 1,
       scopes: {
         "feed-parser-releases": {
@@ -744,18 +706,21 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
           etag: '"fp-2"',
           entries: {
             "id:tag:github.com,2008:Repository/670490677/v2.1.5": {
-              fingerprint: "legacy-atom-fingerprint",
+              fingerprint: v215Fingerprint,
+              archivedFingerprint: "legacy-enriched-v215",
               archivedCompleteness: "complete",
             },
             "id:tag:github.com,2008:Repository/670490677/v2.1.6": {
-              fingerprint: "legacy-atom-fingerprint-2",
+              fingerprint: v216Fingerprint,
+              archivedFingerprint: "legacy-enriched-v216",
               archivedCompleteness: "complete",
             },
           },
         },
       },
     };
-    const parsedLegacy = sourceAdapter.stateSchema?.safeParse(legacyState);
+    const parsedLegacy =
+      sourceAdapter.stateSchema?.safeParse(legacyEnrichedState);
     assert.ok(parsedLegacy?.success);
     const legacyHarness = createTestHarness({
       config: {
@@ -766,16 +731,38 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
           },
         ],
       },
-      initialState: legacyState,
+      initialState: legacyEnrichedState,
+    });
+
+    // 5a. sync skips unchanged entries (even without 304) and creates 0 new submissions
+    const legacyStateNoEtag: IncrementalSyncState = {
+      ...legacyEnrichedState,
+      scopes: {
+        "feed-parser-releases": {
+          ...legacyEnrichedState.scopes["feed-parser-releases"]!,
+          etag: undefined,
+        },
+      },
+    };
+    const legacySyncHarness = createTestHarness({
+      config: {
+        feeds: [
+          {
+            id: "feed-parser-releases",
+            url: `${origin}/rowanmanning/feed-parser/releases.atom`,
+          },
+        ],
+      },
+      initialState: legacyStateNoEtag,
     });
     const legacySync = await sourceAdapter.actions.sync.execute(
-      legacyHarness.context,
+      legacySyncHarness.context,
       {},
     );
     assert.deepEqual(legacySync.completedScopes, ["feed:feed-parser-releases"]);
-    assert.equal(legacyHarness.submissions.length, 0);
+    assert.equal(legacySyncHarness.submissions.length, 0);
 
-    // Explicit collect with legacy state enriches v2.1.5 even when legacy archivedCompleteness was complete
+    // 5b. explicit collect writes 1 pure-Atom revision per previously enriched entry under the same sourceKey
     const beforeLegacyCollect = releaseFeedHits;
     const legacyCollect = await sourceAdapter.actions.collect.execute(
       legacyHarness.context,
@@ -786,11 +773,59 @@ void test("preserves compatible stateSchema for incremental sync, baseline init,
       "feed:feed-parser-releases",
     ]);
     assert.equal(legacyHarness.submissions.length, 2);
+    assert.deepEqual(legacyHarness.submissions[0]?.items[0]?.sourceKey, {
+      namespace: "rss:feed-parser-releases",
+      key: "id:tag:github.com,2008:Repository/670490677/v2.1.6",
+    });
+    assert.deepEqual(legacyHarness.submissions[1]?.items[0]?.sourceKey, {
+      namespace: "rss:feed-parser-releases",
+      key: "id:tag:github.com,2008:Repository/670490677/v2.1.5",
+    });
     assert.equal(
-      legacyHarness.submissions[1]?.items[0]?.extensions.githubRelease
-        ?.releaseId,
-      385267750,
+      legacyHarness.submissions[1]?.items[0]?.extensions.item.bodySource,
+      "content",
     );
+    assert.equal(
+      "githubRelease" in
+        (legacyHarness.submissions[1]?.items[0]?.extensions ?? {}),
+      false,
+    );
+    assert.equal(
+      legacyHarness.getState()?.scopes["feed-parser-releases"]?.entries[
+        "id:tag:github.com,2008:Repository/670490677/v2.1.5"
+      ]?.archivedFingerprint,
+      undefined,
+    );
+
+    // 5c. subsequent collect is idempotent (0 new submissions)
+    const repeatCollect = await sourceAdapter.actions.collect.execute(
+      legacyHarness.context,
+      {},
+    );
+    assert.deepEqual(repeatCollect.completedScopes, [
+      "feed:feed-parser-releases",
+    ]);
+    assert.equal(legacyHarness.submissions.length, 2);
+
+    // 5d. upstream Atom update after 1.0.2 sync writes 1 pure-Atom revision on sync
+    feedVersion = 3;
+    const updatedSync = await sourceAdapter.actions.sync.execute(
+      legacySyncHarness.context,
+      {},
+    );
+    assert.deepEqual(updatedSync.completedScopes, [
+      "feed:feed-parser-releases",
+    ]);
+    assert.equal(legacySyncHarness.submissions.length, 1);
+    assert.deepEqual(legacySyncHarness.submissions[0]?.items[0]?.sourceKey, {
+      namespace: "rss:feed-parser-releases",
+      key: "id:tag:github.com,2008:Repository/670490677/v2.1.5",
+    });
+    assert.match(
+      legacySyncHarness.submissions[0]?.items[0]?.body?.markdown ?? "",
+      /2\.1\.5 updated Atom notes/u,
+    );
+    assert.equal(releaseApiHits, 0);
   } finally {
     await new Promise<void>((resolve, reject) => {
       server.close((error) =>

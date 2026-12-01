@@ -35,7 +35,6 @@ export interface FeedDefinition {
   readonly url: string;
   readonly title?: string | undefined;
   readonly bodyField?: "auto" | "content" | "summary" | undefined;
-  readonly githubApiBaseUrl?: string | undefined;
 }
 
 export interface FeedValidators {
@@ -623,7 +622,7 @@ function httpUrl(value: string, baseUrl: string): string | undefined {
 }
 
 export interface PreparedFeedItem {
-  readonly bodySource: "content" | "summary" | "github-release" | "none";
+  readonly bodySource: "content" | "summary" | "none";
   readonly bodyType: string;
   readonly cleanResult: CleanContentResult;
   readonly isComplete: boolean;
@@ -650,38 +649,6 @@ function extractExtraMedia(item: ParsedFeedItem): CleanContentMediaCandidate[] {
     });
   }
   return extraMedia;
-}
-
-/** Cleans a Markdown body (such as official GitHub Release notes) while retaining entry attachments. */
-export function prepareMarkdownBody(
-  markdown: string,
-  baseUrl: string,
-  item: ParsedFeedItem,
-): PreparedFeedItem {
-  const extraMedia = extractExtraMedia(item);
-  const cleaned = cleanContent(markdown, {
-    baseUrl,
-    format: "markdown",
-    extraMedia,
-  });
-  const isEmpty =
-    cleaned.text.trim().length === 0 && cleaned.media.length === 0;
-  if (isEmpty) {
-    return {
-      bodySource: "github-release",
-      bodyType: "markdown",
-      cleanResult: cleaned,
-      isComplete: false,
-      missingReason:
-        "The GitHub release has no readable release notes or body.",
-    };
-  }
-  return {
-    bodySource: "github-release",
-    bodyType: "markdown",
-    cleanResult: cleaned,
-    isComplete: true,
-  };
 }
 
 export function prepareFeedItem(
