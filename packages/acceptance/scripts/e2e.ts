@@ -9,6 +9,7 @@ import {
   archiveBatchReadResponseSchema,
   archiveBatchReadReferenceSchema,
   archiveSearchPageSchema,
+  runtimeProtocolVersion,
   type ArchiveBatchReadReference,
   type ArchiveSubmissionInput,
 } from "@binny/contracts";
@@ -3919,8 +3920,9 @@ async function waitFor<T>(
   read: () => Promise<T>,
   isReady: (value: T) => boolean,
   description: string,
+  timeoutMs = 30_000,
 ): Promise<T> {
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + timeoutMs;
   let latest: T | undefined;
   while (Date.now() < deadline) {
     latest = await read();
@@ -4372,6 +4374,7 @@ type RssControlSource = {
   readonly setAtomTextMode: (mode: "text" | "html") => Promise<void>;
   readonly setTemporaryAvailable: (available: boolean) => Promise<void>;
   readonly setPhotoAvailable: (available: boolean) => Promise<void>;
+  readonly setLegacyRssManifest: (manifest: unknown) => Promise<void>;
   readonly holdFeed: (pathname: string) => Promise<void>;
   readonly waitUntilFeedHeld: (pathname: string) => Promise<void>;
   readonly releaseFeed: () => Promise<void>;
@@ -4470,6 +4473,18 @@ async function createRssControlSource(port: number): Promise<RssControlSource> {
     },
     async setPhotoAvailable(available) {
       await updateState({ photoAvailable: available });
+    },
+    async setLegacyRssManifest(manifest) {
+      const response = await fetch(
+        controlUrl + "/control/legacy-rss-manifest",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(manifest),
+          signal: AbortSignal.timeout(3_000),
+        },
+      );
+      assert.equal(response.status, 200);
     },
     async holdFeed(pathname) {
       await updateState({ holdFeedPath: pathname });
@@ -4795,6 +4810,7 @@ async function rebuildRssRuntimeWithComposeWatch(
       },
       (imageId) => imageId.length > 0 && imageId !== previousImageId,
       "Compose Watch to build the new RSS image",
+      120_000,
     );
     await waitFor(
       async () => {
@@ -4806,6 +4822,7 @@ async function rebuildRssRuntimeWithComposeWatch(
       },
       (imageId) => imageId === imageIdAfterRebuild,
       "Compose Watch to replace the RSS runtime",
+      120_000,
     );
     await waitForRuntimeHealth("runtime-rss");
     await waitForRuntime(baseUrl, "binny-rss-one");
@@ -4860,7 +4877,7 @@ async function waitForRuntimeHealth(service: string): Promise<void> {
 async function triggerRssAction(
   baseUrl: string,
   binId: string,
-  action: "check" | "collect",
+  action: "check" | "collect" | "sync",
   params: Readonly<Record<string, unknown>>,
 ): Promise<RssManualRun> {
   const triggered = cliData<{
@@ -10446,6 +10463,11 @@ async function runRssAcceptance(
       },
       { id: "summary-main", url: source.baseUrl + "/summary-full" },
       { id: "missing-body", url: source.baseUrl + "/missing-body" },
+      {
+        id: "github-releases-atom",
+        url:
+          source.baseUrl + "/github-releases/vllm-project/vllm/releases.atom",
+      },
     ],
   };
   await Promise.all([
@@ -11611,6 +11633,38 @@ async function runRssAcceptance(
     0,
   );
 
+  const ghAtomRequestsBefore = (await source.requests()).filter(({ path }) =>
+    path.startsWith("/github-releases/api/"),
+  ).length;
+  const ghAtomRun = await triggerRssAction(
+    baseUrl,
+    "binny-rss-one",
+    "collect",
+    { feedIds: ["github-releases-atom"] },
+  );
+  assert.equal(ghAtomRun.status, "completed");
+  assert.equal(
+    (await source.requests()).filter(({ path }) =>
+      path.startsWith("/github-releases/api/"),
+    ).length,
+    ghAtomRequestsBefore,
+    "rss-atom@2.0.0 must process GitHub releases.atom as standard Atom without GitHub API requests.",
+  );
+  const ghAtomItem = await readRssArchive(
+    baseUrl,
+    "binny-rss-one",
+    "vLLM v0.9.0 baseline notes",
+  );
+  assert.deepEqual(ghAtomItem.sourceKey, {
+    namespace: "rss:github-releases-atom",
+    key: "id:tag:github.com,2008:Repository/1/v0.9.0",
+  });
+  const ghAtomState = rssArchiveView(ghAtomItem, "binny-rss-one");
+  assert.equal(ghAtomState.extensions.item?.bodySource, "content");
+  assert.equal("releaseId" in ghAtomState.extensions, false);
+  assert.equal("tagName" in ghAtomState.extensions, false);
+  assert.equal("githubRelease" in ghAtomState.extensions, false);
+
   const realFeedUrl =
     "https://github.com/rowanmanning/feed-parser/releases.atom";
   const realFeedCheck = await triggerRssAction(
@@ -11650,6 +11704,757 @@ async function runRssAcceptance(
     latestPartialResourceIds:
       latestPartialState.resources?.map(({ resourceId }) => resourceId) ?? [],
   };
+}
+
+async function verifyRssLegacyUpgradeJourney(
+  baseUrl: string,
+  source: RssControlSource,
+  imageUpdate: RssImageUpdate,
+): Promise<void> {
+  type BinGetDetails = {
+    readonly id: string;
+    readonly sourceAdapterId: string;
+    readonly config: Record<string, unknown>;
+    readonly execution: {
+      readonly status: "online" | "sleeping" | "offline" | "incompatible";
+      readonly error?: {
+        readonly code?: string;
+      };
+    };
+  };
+  type BinConfigSchemaDetails = {
+    readonly sourceAdapterId: string;
+    readonly sourceAdapterVersion: string;
+  };
+
+  const validBinId = "binny-rss-upgrade-valid";
+  const topBinId = "binny-rss-upgrade-top";
+  const feedBinId = "binny-rss-upgrade-feed";
+  const upgradeServices = [
+    "runtime-rss-upgrade-valid",
+    "runtime-rss-upgrade-top",
+    "runtime-rss-upgrade-feed",
+  ] as const;
+
+  const candidate = structuredClone(imageUpdate.candidateManifest) as Record<
+    string,
+    unknown
+  >;
+  const configSchema = candidate.configSchema as {
+    properties: Record<string, unknown>;
+  };
+  const feedsItemsSchema = (
+    configSchema.properties.feeds as {
+      items: { properties: Record<string, unknown> };
+    }
+  ).items;
+  configSchema.properties.githubApiBaseUrl = {
+    type: "string",
+    format: "uri",
+    maxLength: 4096,
+  };
+  feedsItemsSchema.properties.githubApiBaseUrl = {
+    type: "string",
+    format: "uri",
+    maxLength: 4096,
+  };
+
+  const extensionsSchema = candidate.extensionsSchema as {
+    properties: Record<string, unknown>;
+  };
+  const itemProps = (
+    extensionsSchema.properties.item as {
+      properties: Record<string, unknown>;
+    }
+  ).properties;
+  itemProps.bodySource = {
+    type: "string",
+    enum: ["content", "summary", "github-release", "none"],
+  };
+  extensionsSchema.properties.releaseId = {
+    type: "integer",
+    description: "Legacy 1.0.2 GitHub release numeric ID.",
+  };
+  extensionsSchema.properties.tagName = {
+    type: "string",
+    description: "Legacy 1.0.2 GitHub release git tag.",
+  };
+  extensionsSchema.properties.githubRelease = {
+    type: "object",
+    additionalProperties: true,
+    description: "Legacy 1.0.2 GitHub release metadata.",
+  };
+
+  const legacyManifest102 = {
+    ...candidate,
+    version: "1.0.2",
+  };
+  await source.setLegacyRssManifest({
+    protocolVersion: runtimeProtocolVersion,
+    sourceAdapter: legacyManifest102,
+  });
+
+  const legacyControlUrl = source.baseUrl;
+  const lightweightEnvironment = {
+    kind: "lightweight",
+    browser: {
+      available: false,
+      profileReuseAfterRestart: false,
+      power: { status: "unavailable" },
+    },
+  };
+
+  async function sendLegacyHeartbeat(
+    binId: string,
+    runtimeId: string,
+    ownerGeneration: string,
+  ): Promise<Response> {
+    return await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(binId)}/runtime/heartbeat`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runtimeId,
+          ownerGeneration,
+          ownerLockAcquired: true,
+          activeRunId: null,
+          claimInFlight: false,
+          sourceAdapter: legacyManifest102,
+          environment: lightweightEnvironment,
+          protocolVersion: runtimeProtocolVersion,
+          runtimeControlUrl: legacyControlUrl,
+        }),
+      },
+    );
+  }
+
+  async function registerLegacy102Bin(
+    binId: string,
+    runtimeId: string,
+  ): Promise<string> {
+    const ownerRes = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(binId)}/runtime/ownership`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runtimeId,
+          runtimeControlUrl: legacyControlUrl,
+          sourceAdapter: legacyManifest102,
+        }),
+      },
+    );
+    const ownerBodyText = await ownerRes.text();
+    assert.equal(ownerRes.status, 200, ownerBodyText);
+    const { ownerGeneration } = JSON.parse(ownerBodyText) as {
+      readonly ownerGeneration: string;
+    };
+
+    const hbRes = await sendLegacyHeartbeat(binId, runtimeId, ownerGeneration);
+    const hbText = await hbRes.text();
+    assert.ok(hbRes.status === 200 || hbRes.status === 409, hbText);
+    return ownerGeneration;
+  }
+
+  async function disconnectLegacyRuntime(
+    binId: string,
+    runtimeId: string,
+  ): Promise<void> {
+    const res = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(binId)}/runtime/disconnect`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runtimeId,
+          ownerLockAcquired: true,
+          activeRunId: null,
+          claimInFlight: false,
+        }),
+      },
+    );
+    assert.equal(res.status, 200, await res.text());
+  }
+
+  try {
+    // 1. Seed three 1.0.2 bins: one clean config (plus schedule + rich 1.0.2 archive),
+    // one with top-level githubApiBaseUrl, and one with per-feed githubApiBaseUrl.
+    const validRuntimeId = "rt-upgrade-valid-102";
+    const validGen = await registerLegacy102Bin(validBinId, validRuntimeId);
+    const upgradeFeedUrl = `${source.baseUrl}/rss-upgrade/releases.atom`;
+    const validConfig = {
+      feeds: [{ id: "upgrade-releases", url: upgradeFeedUrl }],
+    };
+    cliData(
+      await cli(baseUrl, [
+        "bin",
+        "update",
+        validBinId,
+        "--identity",
+        `${validBinId}-identity`,
+        "--config",
+        JSON.stringify(validConfig),
+      ]),
+      "updated",
+    );
+    const validHbAfterUpdate = await sendLegacyHeartbeat(
+      validBinId,
+      validRuntimeId,
+      validGen,
+    );
+    assert.equal(
+      validHbAfterUpdate.status,
+      200,
+      await validHbAfterUpdate.text(),
+    );
+
+    const createdSchedule = cliData<{
+      readonly scheduleId: string;
+      readonly enabled: boolean;
+    }>(
+      await cli(baseUrl, [
+        "schedule",
+        "create",
+        validBinId,
+        "--expression",
+        "0 0 0 1 1 *",
+        "--time-zone",
+        "UTC",
+        "--action",
+        "sync",
+        "--params",
+        "{}",
+      ]),
+      "created",
+    );
+    assert.equal(createdSchedule.enabled, true);
+
+    const legacyCollectTriggered = cliData<{
+      readonly runId: string;
+      readonly status: string;
+    }>(
+      await cli(baseUrl, [
+        "run",
+        "trigger",
+        validBinId,
+        "collect",
+        "--params",
+        JSON.stringify({ feedIds: ["upgrade-releases"] }),
+      ]),
+      "triggered",
+    );
+    const claimRes = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(validBinId)}/runtime/runs/claim`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runtimeId: validRuntimeId }),
+      },
+    );
+    assert.equal(claimRes.status, 200, await claimRes.text());
+
+    const legacyReleaseKey = "id:tag:github.com,2008:Repository/1/v0.9.0";
+    const submitRes = await fetch(`${baseUrl}/archives`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        requestId: randomUUID(),
+        binId: validBinId,
+        runId: legacyCollectTriggered.runId,
+        sourceAdapterVersion: "1.0.2",
+        items: [
+          {
+            sourceKey: {
+              namespace: "rss:upgrade-releases",
+              key: legacyReleaseKey,
+            },
+            title: "vLLM v0.9.0 Baseline",
+            sourcePublishedAt: {
+              precision: "instant",
+              value: "2026-11-08T09:00:00Z",
+            },
+            sourceModifiedAt: {
+              precision: "instant",
+              value: "2026-11-08T10:00:00Z",
+            },
+            sourceRef: `${source.baseUrl}/github-releases/vllm-project/vllm/releases/tag/v0.9.0`,
+            body: {
+              markdown:
+                "## Baseline\n- Legacy 1.0.2 enriched GitHub Release notes for v0.9.0.\n",
+              text: "Baseline\nLegacy 1.0.2 enriched GitHub Release notes for v0.9.0.",
+            },
+            extensions: {
+              feed: {
+                id: "upgrade-releases",
+                url: upgradeFeedUrl,
+                title: "Release notes from vllm upgrade fixture",
+                description: null,
+                link: null,
+                language: null,
+                format: { type: "atom", version: "1.0" },
+                generator: null,
+              },
+              authors: [],
+              categories: [],
+              item: {
+                id: "tag:github.com,2008:Repository/1/v0.9.0",
+                url: `${source.baseUrl}/github-releases/vllm-project/vllm/releases/tag/v0.9.0`,
+                bodyType: "markdown",
+                bodySource: "github-release",
+                authors: [],
+                categories: [],
+                image: null,
+              },
+              media: [],
+              feedId: "upgrade-releases",
+              releaseId: 9001001,
+              tagName: "v0.9.0",
+              githubRelease: {
+                repository: "vllm-project/vllm",
+                releaseId: 9001001,
+                tagName: "v0.9.0",
+              },
+            },
+            capture: {
+              scope: {
+                feedId: "upgrade-releases",
+                bodySource: "github-release",
+              },
+              completeness: "complete",
+              missing: [],
+            },
+          },
+        ],
+        relations: [],
+      }),
+    });
+    const submitBodyText = await submitRes.text();
+    assert.equal(submitRes.status, 201, submitBodyText);
+    const submitted = JSON.parse(submitBodyText) as {
+      readonly items: readonly {
+        readonly itemId: string;
+        readonly revisionId: string;
+      }[];
+    };
+    assert.equal(submitted.items.length, 1);
+    const legacyItemId = submitted.items[0]!.itemId;
+    const legacyRevisionId = submitted.items[0]!.revisionId;
+
+    const stateRes = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(validBinId)}/runtime/state`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runtimeId: validRuntimeId,
+          ownerGeneration: validGen,
+          persistentState: {
+            version: 1,
+            scopes: {
+              "upgrade-releases": {
+                scopeUrl: upgradeFeedUrl,
+                initializedAt: "2026-11-08T10:00:00.000Z",
+                etag: '"rss-upgrade-1"',
+                entries: {
+                  [legacyReleaseKey]: {
+                    fingerprint: "legacy-102-atom-fingerprint",
+                    archivedFingerprint: "legacy-102-enriched-fingerprint",
+                    archivedCompleteness: "complete",
+                  },
+                },
+              },
+            },
+          },
+        }),
+      },
+    );
+    assert.equal(stateRes.status, 200, await stateRes.text());
+
+    const completeRes = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(validBinId)}/runtime/runs/${encodeURIComponent(legacyCollectTriggered.runId)}/complete`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runtimeId: validRuntimeId,
+          completion: {
+            status: "completed",
+            output: { completedScopes: ["feed:upgrade-releases"] },
+          },
+        }),
+      },
+    );
+    assert.equal(completeRes.status, 200, await completeRes.text());
+    await disconnectLegacyRuntime(validBinId, validRuntimeId);
+
+    const topRuntimeId = "rt-upgrade-top-102";
+    await registerLegacy102Bin(topBinId, topRuntimeId);
+    cliData(
+      await cli(baseUrl, [
+        "bin",
+        "update",
+        topBinId,
+        "--identity",
+        `${topBinId}-identity`,
+        "--config",
+        JSON.stringify({
+          githubApiBaseUrl: `${source.baseUrl}/github-releases/api`,
+          feeds: [{ id: "upgrade-top", url: upgradeFeedUrl }],
+        }),
+      ]),
+      "updated",
+    );
+    await disconnectLegacyRuntime(topBinId, topRuntimeId);
+
+    const feedRuntimeId = "rt-upgrade-feed-102";
+    await registerLegacy102Bin(feedBinId, feedRuntimeId);
+    cliData(
+      await cli(baseUrl, [
+        "bin",
+        "update",
+        feedBinId,
+        "--identity",
+        `${feedBinId}-identity`,
+        "--config",
+        JSON.stringify({
+          feeds: [
+            {
+              id: "upgrade-feed",
+              url: upgradeFeedUrl,
+              githubApiBaseUrl: `${source.baseUrl}/github-releases/api`,
+            },
+          ],
+        }),
+      ]),
+      "updated",
+    );
+    await disconnectLegacyRuntime(feedBinId, feedRuntimeId);
+
+    // 2. Boot real rss-atom@2.0.0 runtime containers and verify manifest-update upgrade behavior.
+    await compose([
+      "up",
+      "--detach",
+      "--no-deps",
+      "--no-build",
+      ...upgradeServices,
+    ]);
+    await Promise.all(upgradeServices.map((svc) => waitForRuntimeHealth(svc)));
+    await waitForRuntime(baseUrl, validBinId);
+
+    const upgradedValidBin = cliData<BinGetDetails>(
+      await cli(baseUrl, ["bin", "get", validBinId]),
+      "found",
+    );
+    assert.equal(upgradedValidBin.id, validBinId);
+    assert.equal(upgradedValidBin.sourceAdapterId, "rss-atom");
+    assert.equal(upgradedValidBin.execution.status, "online");
+    const upgradedValidSchema = cliData<BinConfigSchemaDetails>(
+      await cli(baseUrl, ["bin", "config-schema", validBinId]),
+      "discovered",
+    );
+    assert.equal(upgradedValidSchema.sourceAdapterVersion, "2.0.0");
+
+    const intactSchedule = cliData<{
+      readonly scheduleId: string;
+      readonly binId: string;
+      readonly enabled: boolean;
+    }>(
+      await cli(baseUrl, [
+        "schedule",
+        "get",
+        validBinId,
+        createdSchedule.scheduleId,
+      ]),
+      "found",
+    );
+    assert.equal(intactSchedule.scheduleId, createdSchedule.scheduleId);
+    assert.equal(intactSchedule.binId, validBinId);
+
+    // Active 2.0.0 extension fields must no longer expose releaseId or tagName.
+    const validExtensionFields = cliData<{
+      readonly sourceAdapterVersion: string;
+      readonly fields: Record<string, unknown>;
+    }>(
+      await cli(baseUrl, ["bin", "extension-fields", validBinId]),
+      "discovered",
+    );
+    assert.equal(validExtensionFields.sourceAdapterVersion, "2.0.0");
+    assert.equal("releaseId" in validExtensionFields.fields, false);
+    assert.equal("tagName" in validExtensionFields.fields, false);
+    assert.equal("githubRelease" in validExtensionFields.fields, false);
+    const removedFieldSearch = await cli(baseUrl, [
+      "archive",
+      "search",
+      "--query",
+      JSON.stringify({
+        bins: [validBinId],
+        extensions: {
+          sourceAdapterId: "rss-atom",
+          filters: { releaseId: { op: "eq", value: 9001001 } },
+        },
+        limit: 10,
+      }),
+    ]);
+    assert.notEqual(
+      removedFieldSearch.code,
+      0,
+      "Removed extension field releaseId must no longer be accepted in extension search.",
+    );
+
+    // Historical rich revision stays readable verbatim and matches common search.
+    const legacyItemBeforeCollect = cliData<RssArchiveRead>(
+      await cli(baseUrl, [
+        "archive",
+        "item",
+        legacyItemId,
+        "--bin",
+        validBinId,
+      ]),
+      "found",
+    );
+    const legacyStateBeforeCollect = rssArchiveView(
+      legacyItemBeforeCollect,
+      validBinId,
+    );
+    assert.equal(legacyStateBeforeCollect.extensions.releaseId, 9001001);
+    assert.equal(legacyStateBeforeCollect.extensions.tagName, "v0.9.0");
+    assert.ok(legacyStateBeforeCollect.extensions.githubRelease !== undefined);
+    assert.equal(
+      legacyStateBeforeCollect.extensions.item?.bodySource,
+      "github-release",
+    );
+    const legacyRevisionRead = cliData<{
+      readonly revisionId: string;
+      readonly state: { readonly extensions: Record<string, unknown> };
+    }>(await cli(baseUrl, ["archive", "revision", legacyRevisionId]), "found");
+    assert.equal(legacyRevisionRead.revisionId, legacyRevisionId);
+    assert.equal(legacyRevisionRead.state.extensions.releaseId, 9001001);
+    assert.equal(legacyRevisionRead.state.extensions.tagName, "v0.9.0");
+
+    const legacySearchHits = await searchRssArchive(
+      baseUrl,
+      validBinId,
+      "Legacy 1.0.2 enriched GitHub Release notes",
+    );
+    assert.equal(legacySearchHits.length, 1);
+    assert.equal(legacySearchHits[0]?.itemId, legacyItemId);
+
+    // Unchanged incremental sync on 2.0.0 commits 0 revisions.
+    const apiRequestsBefore = (await source.requests()).filter(({ path }) =>
+      path.startsWith("/github-releases/api/"),
+    ).length;
+    const syncAfterUpgrade = await triggerRssAction(
+      baseUrl,
+      validBinId,
+      "sync",
+      { feedIds: ["upgrade-releases"] },
+    );
+    assert.equal(syncAfterUpgrade.status, "completed");
+    assert.deepEqual(syncAfterUpgrade.result?.commits, []);
+
+    // First explicit collect writes 1 pure-Atom revision under exact same sourceKey,
+    // preserving the historical 1.0.2 rich revision; second collect is idempotent.
+    const firstCollectAfterUpgrade = await triggerRssAction(
+      baseUrl,
+      validBinId,
+      "collect",
+      { feedIds: ["upgrade-releases"] },
+    );
+    assert.equal(firstCollectAfterUpgrade.status, "completed");
+    assert.equal(firstCollectAfterUpgrade.result?.commits.length, 1);
+    assert.equal(
+      (await source.requests()).filter(({ path }) =>
+        path.startsWith("/github-releases/api/"),
+      ).length,
+      apiRequestsBefore,
+      "Upgrade pure-Atom collect must make zero GitHub API requests.",
+    );
+
+    const itemAfterFirstCollect = cliData<RssArchiveRead>(
+      await cli(baseUrl, [
+        "archive",
+        "item",
+        legacyItemId,
+        "--bin",
+        validBinId,
+      ]),
+      "found",
+    );
+    assert.equal(itemAfterFirstCollect.revisions.length, 2);
+    const pureAtomViewEntry = itemAfterFirstCollect.views.find(
+      ({ binId }) => binId === validBinId,
+    );
+    assert.ok(pureAtomViewEntry !== undefined);
+    assert.notEqual(pureAtomViewEntry.revisionId, legacyRevisionId);
+    const pureAtomView = pureAtomViewEntry.state;
+    assert.equal(pureAtomView.extensions.item?.bodySource, "content");
+    assert.equal("releaseId" in pureAtomView.extensions, false);
+    assert.equal("tagName" in pureAtomView.extensions, false);
+    assert.equal("githubRelease" in pureAtomView.extensions, false);
+    assert.match(
+      pureAtomView.body?.text ?? "",
+      /baseline notes from pure Atom/u,
+    );
+    // Verbatim historical rich revision remains intact.
+    const preservedLegacyRev = cliData<{
+      readonly state: { readonly extensions: Record<string, unknown> };
+    }>(await cli(baseUrl, ["archive", "revision", legacyRevisionId]), "found");
+    assert.equal(preservedLegacyRev.state.extensions.releaseId, 9001001);
+
+    const secondCollectAfterUpgrade = await triggerRssAction(
+      baseUrl,
+      validBinId,
+      "collect",
+      { feedIds: ["upgrade-releases"] },
+    );
+    assert.equal(secondCollectAfterUpgrade.status, "completed");
+    assert.deepEqual(secondCollectAfterUpgrade.result?.commits, []);
+    const itemAfterSecondCollect = cliData<RssArchiveRead>(
+      await cli(baseUrl, [
+        "archive",
+        "item",
+        legacyItemId,
+        "--bin",
+        validBinId,
+      ]),
+      "found",
+    );
+    assert.equal(itemAfterSecondCollect.revisions.length, 2);
+
+    // 3. Incompatible 1.0.2 configs with leftover githubApiBaseUrl must report incompatible and exact field paths, then recover.
+    const incompatibleTop = await waitFor(
+      async () => ({
+        bin: cliData<BinGetDetails>(
+          await cli(baseUrl, ["bin", "get", topBinId]),
+          "found",
+        ),
+        schema: cliData<BinConfigSchemaDetails>(
+          await cli(baseUrl, ["bin", "config-schema", topBinId]),
+          "discovered",
+        ),
+      }),
+      ({ bin, schema }) =>
+        schema.sourceAdapterVersion === "2.0.0" &&
+        bin.execution.status === "incompatible",
+      "binny-rss-upgrade-top to report incompatible on 2.0.0 upgrade",
+    );
+    assert.equal(
+      incompatibleTop.bin.execution.error?.code,
+      "runtime_configuration_incompatible",
+    );
+    const rejectedTopRes = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(topBinId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ config: incompatibleTop.bin.config }),
+      },
+    );
+    assert.equal(rejectedTopRes.status, 400);
+    const rejectedTopError = (await rejectedTopRes.json()) as {
+      readonly error: {
+        readonly code: string;
+        readonly path?: readonly (string | number)[];
+      };
+    };
+    assert.equal(rejectedTopError.error.code, "invalid_configuration");
+    assert.deepEqual(rejectedTopError.error.path, [
+      "config",
+      "githubApiBaseUrl",
+    ]);
+
+    const incompatibleFeed = await waitFor(
+      async () => ({
+        bin: cliData<BinGetDetails>(
+          await cli(baseUrl, ["bin", "get", feedBinId]),
+          "found",
+        ),
+        schema: cliData<BinConfigSchemaDetails>(
+          await cli(baseUrl, ["bin", "config-schema", feedBinId]),
+          "discovered",
+        ),
+      }),
+      ({ bin, schema }) =>
+        schema.sourceAdapterVersion === "2.0.0" &&
+        bin.execution.status === "incompatible",
+      "binny-rss-upgrade-feed to report incompatible on 2.0.0 upgrade",
+    );
+    assert.equal(
+      incompatibleFeed.bin.execution.error?.code,
+      "runtime_configuration_incompatible",
+    );
+    const rejectedFeedRes = await fetch(
+      `${baseUrl}/bins/${encodeURIComponent(feedBinId)}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ config: incompatibleFeed.bin.config }),
+      },
+    );
+    assert.equal(rejectedFeedRes.status, 400);
+    const rejectedFeedError = (await rejectedFeedRes.json()) as {
+      readonly error: {
+        readonly code: string;
+        readonly path?: readonly (string | number)[];
+      };
+    };
+    assert.equal(rejectedFeedError.error.code, "invalid_configuration");
+    assert.deepEqual(rejectedFeedError.error.path, [
+      "config",
+      "feeds",
+      0,
+      "githubApiBaseUrl",
+    ]);
+
+    cliData(
+      await cli(baseUrl, [
+        "bin",
+        "update",
+        topBinId,
+        "--config",
+        JSON.stringify({ feeds: [{ id: "upgrade-top", url: upgradeFeedUrl }] }),
+      ]),
+      "updated",
+    );
+    cliData(
+      await cli(baseUrl, [
+        "bin",
+        "update",
+        feedBinId,
+        "--config",
+        JSON.stringify({
+          feeds: [{ id: "upgrade-feed", url: upgradeFeedUrl }],
+        }),
+      ]),
+      "updated",
+    );
+    await Promise.all([
+      waitForRuntime(baseUrl, topBinId),
+      waitForRuntime(baseUrl, feedBinId),
+    ]);
+    const recoveredTopCheck = await triggerRssAction(
+      baseUrl,
+      topBinId,
+      "check",
+      {
+        feedIds: ["upgrade-top"],
+      },
+    );
+    assert.equal(recoveredTopCheck.status, "completed");
+    const recoveredFeedCheck = await triggerRssAction(
+      baseUrl,
+      feedBinId,
+      "check",
+      { feedIds: ["upgrade-feed"] },
+    );
+    assert.equal(recoveredFeedCheck.status, "completed");
+  } finally {
+    await compose(["stop", ...upgradeServices]).catch(() => undefined);
+    for (const binId of [validBinId, topBinId, feedBinId]) {
+      await cli(baseUrl, ["bin", "disable", binId]).catch(() => undefined);
+    }
+  }
 }
 
 async function verifyRssRuntimeSleepJourney(
@@ -12594,6 +13399,62 @@ async function main(): Promise<void> {
       "    networks:",
       "      - default",
       "      - runtime",
+      ...(rssAdapterOnly ||
+      (!manualRunsOnly && !capacityPhaseOnly && !rssAdapterOnly)
+        ? [
+            "  runtime-rss-upgrade-valid:",
+            `    image: ${rssRuntimeImageName}`,
+            "    profiles: [binny-rss]",
+            "    depends_on:",
+            "      server:",
+            "        condition: service_started",
+            "    environment:",
+            "      BINNY_API_URL: http://server:3000",
+            "      BINNY_RUNTIME_CONTROL_URL: http://runtime-rss-upgrade-valid:8080",
+            "      BINNY_BIN_ID: binny-rss-upgrade-valid",
+            "      BINNY_RUNTIME_PORT: 8080",
+            "      BINNY_RUNTIME_ENVIRONMENT: lightweight",
+            "    labels:",
+            '      io.binny.managed-runtime: "true"',
+            "    networks: !override",
+            "      - default",
+            "      - runtime",
+            "  runtime-rss-upgrade-top:",
+            `    image: ${rssRuntimeImageName}`,
+            "    profiles: [binny-rss]",
+            "    depends_on:",
+            "      server:",
+            "        condition: service_started",
+            "    environment:",
+            "      BINNY_API_URL: http://server:3000",
+            "      BINNY_RUNTIME_CONTROL_URL: http://runtime-rss-upgrade-top:8080",
+            "      BINNY_BIN_ID: binny-rss-upgrade-top",
+            "      BINNY_RUNTIME_PORT: 8080",
+            "      BINNY_RUNTIME_ENVIRONMENT: lightweight",
+            "    labels:",
+            '      io.binny.managed-runtime: "true"',
+            "    networks: !override",
+            "      - default",
+            "      - runtime",
+            "  runtime-rss-upgrade-feed:",
+            `    image: ${rssRuntimeImageName}`,
+            "    profiles: [binny-rss]",
+            "    depends_on:",
+            "      server:",
+            "        condition: service_started",
+            "    environment:",
+            "      BINNY_API_URL: http://server:3000",
+            "      BINNY_RUNTIME_CONTROL_URL: http://runtime-rss-upgrade-feed:8080",
+            "      BINNY_BIN_ID: binny-rss-upgrade-feed",
+            "      BINNY_RUNTIME_PORT: 8080",
+            "      BINNY_RUNTIME_ENVIRONMENT: lightweight",
+            "    labels:",
+            '      io.binny.managed-runtime: "true"',
+            "    networks: !override",
+            "      - default",
+            "      - runtime",
+          ]
+        : []),
       "  runtime-fifteen-one:",
       "    environment:",
       useHeartbeatProxy
@@ -12905,6 +13766,11 @@ async function main(): Promise<void> {
     } else if (rssAdapterOnly) {
       assert.ok(rssImageUpdate !== undefined);
       assert.ok(rssControlSource !== undefined);
+      await verifyRssLegacyUpgradeJourney(
+        baseUrl,
+        rssControlSource,
+        rssImageUpdate,
+      );
       const rssAcceptance = await runRssAcceptance(
         baseUrl,
         rssControlSource,
@@ -12916,7 +13782,7 @@ async function main(): Promise<void> {
         rssAcceptance,
       );
       process.stdout.write(
-        "RSS archive, packaged adapter image upgrade, lightweight runtime sleep/wake, and CLI readback passed.\n",
+        "RSS archive, 1.0.2 -> 2.0.0 upgrade compatibility, packaged adapter image upgrade, lightweight runtime sleep/wake, and CLI readback passed.\n",
       );
     } else if (runFunctionalJourney) {
       assert.ok(rssImageUpdate !== undefined);

@@ -22,14 +22,14 @@ import {
   type ManualRunAbortCause,
   type SourceAdapterContext,
 } from "@binny/source-adapter-sdk";
+import { z } from "zod";
+
 import {
   arxivPaperExtensionsShape,
   fetchAndBuildArxivPaperItem,
   parseArxivId,
   type ArxivPaperProblem,
-} from "@binny/source-adapter-sdk/arxiv-paper";
-import { z } from "zod";
-
+} from "./arxiv-paper.ts";
 import {
   ArxivFeedRequestError,
   createAdmissionWrapper,

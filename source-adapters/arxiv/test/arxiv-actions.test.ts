@@ -14,8 +14,8 @@ import {
   type SourceAccessClient,
   type SourceAdapterArchiveSubmission,
 } from "@binny/source-adapter-sdk";
-import type { ArxivPaperExtensions } from "@binny/source-adapter-sdk/arxiv-paper";
 
+import type { ArxivPaperExtensions } from "../src/arxiv-paper.ts";
 import { createAdmissionWrapper, fetchArxivFeed } from "../src/feed.ts";
 import { sourceAdapter } from "../src/index.ts";
 

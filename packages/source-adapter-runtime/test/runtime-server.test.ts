@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { describe, it } from "node:test";
 
-import { runtimeActionParametersValidationPath } from "@binny/contracts";
+import {
+  runtimeActionParametersValidationPath,
+  runtimeConfigurationValidationPath,
+} from "@binny/contracts";
 import {
   defineSourceAdapter,
   defineSourceAdapterAction,
@@ -154,5 +157,114 @@ void describe("runtime HTTP action parameter validation", () => {
       () =>
         ready ? { ready: true } : { ready: false, reason: "browser_starting" },
     );
+  });
+
+  void it("includes the unrecognized key in configuration validation error paths", async () => {
+    const strictConfigSchema = z
+      .object({
+        feeds: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1),
+                url: z.url(),
+              })
+              .strict(),
+          )
+          .min(1),
+      })
+      .strict();
+    const strictAdapter = defineSourceAdapter({
+      id: "rss-atom",
+      version: "2.0.0",
+      configSchema: strictConfigSchema,
+      extensionsSchema,
+      environment,
+      actions: {
+        check: defineSourceAdapterAction(strictConfigSchema, extensionsSchema, {
+          description: "Check.",
+          params: z.object({}),
+          output: z.object({ accepted: z.boolean() }),
+          async execute() {
+            return { accepted: true };
+          },
+        }),
+        collect: defineSourceAdapterAction(
+          strictConfigSchema,
+          extensionsSchema,
+          {
+            description: "Collect.",
+            params: z.object({}),
+            output: z.object({ accepted: z.boolean() }),
+            async execute() {
+              return { accepted: true };
+            },
+          },
+        ),
+      },
+    });
+    const server = createRuntimeServer({ sourceAdapter: strictAdapter });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address !== null && typeof address !== "string");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    try {
+      const topLevel = await fetch(
+        new URL(runtimeConfigurationValidationPath, baseUrl),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sourceAdapterId: "rss-atom",
+            sourceAdapterVersion: "2.0.0",
+            config: {
+              feeds: [{ id: "main", url: "https://example.org/feed.xml" }],
+              githubApiBaseUrl: "https://api.github.com",
+            },
+          }),
+        },
+      );
+      assert.equal(topLevel.status, 422);
+      const topBody = (await topLevel.json()) as {
+        readonly valid: boolean;
+        readonly error?: { readonly code: string; readonly path?: unknown[] };
+      };
+      assert.equal(topBody.valid, false);
+      assert.equal(topBody.error?.code, "invalid_configuration");
+      assert.deepEqual(topBody.error?.path, ["githubApiBaseUrl"]);
+
+      const perFeed = await fetch(
+        new URL(runtimeConfigurationValidationPath, baseUrl),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            sourceAdapterId: "rss-atom",
+            sourceAdapterVersion: "2.0.0",
+            config: {
+              feeds: [
+                {
+                  id: "main",
+                  url: "https://example.org/releases.atom",
+                  githubApiBaseUrl: "https://api.github.com",
+                },
+              ],
+            },
+          }),
+        },
+      );
+      assert.equal(perFeed.status, 422);
+      const feedBody = (await perFeed.json()) as {
+        readonly valid: boolean;
+        readonly error?: { readonly code: string; readonly path?: unknown[] };
+      };
+      assert.equal(feedBody.valid, false);
+      assert.equal(feedBody.error?.code, "invalid_configuration");
+      assert.deepEqual(feedBody.error?.path, ["feeds", 0, "githubApiBaseUrl"]);
+    } finally {
+      server.close();
+      await once(server, "close");
+    }
   });
 });

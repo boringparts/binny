@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { describe, it } from "node:test";
 
 import { runtimeProtocolVersion } from "@binny/contracts";
@@ -275,6 +277,24 @@ function createFakeDatabase(initial: {
           };
         });
       }
+      if (keys.includes("runtimeSourceAdapter")) {
+        return selectedBins.map((bin) => {
+          const conn = connections.get(bin.id);
+          return {
+            id: bin.id,
+            sourceAdapter: bin.sourceAdapter,
+            config: bin.config,
+            configNativeValid: bin.configNativeValid,
+            runtimeId: conn?.runtimeId ?? null,
+            runtimeSourceAdapter: conn?.sourceAdapter ?? null,
+            runtimeControlUrl: conn?.runtimeControlUrl ?? null,
+            protocolVersion: conn?.protocolVersion ?? null,
+            ownerGeneration: conn?.ownerGeneration ?? null,
+            disconnected: conn?.disconnected ?? null,
+            lastHeartbeatAt: conn?.lastHeartbeatAt ?? null,
+          };
+        });
+      }
       return selectedBins.map((b) => ({ ...b }));
     }
     if (table === runtimeConnections) {
@@ -414,6 +434,42 @@ function createFakeDatabase(initial: {
               updatedAt: new Date(),
             };
             containers.set(binId, created);
+            return [created];
+          }
+          if (table === runtimeConnections) {
+            const binId = String(values.binId);
+            const existing = connections.get(binId);
+            if (
+              existing !== undefined &&
+              conflictMode === "update" &&
+              setValues
+            ) {
+              const next = { ...existing };
+              for (const [k, v] of Object.entries(setValues)) {
+                (next as Record<string, unknown>)[k] = resolveValue(v);
+              }
+              connections.set(binId, next);
+              return [next];
+            }
+            const created: ConnectionRow = {
+              binId,
+              runtimeId: String(values.runtimeId),
+              sourceAdapter: values.sourceAdapter,
+              environment: values.environment,
+              sourceStateSnapshot: values.sourceStateSnapshot ?? null,
+              lastHeartbeatAt: new Date(),
+              disconnected: Boolean(values.disconnected ?? false),
+              protocolVersion: Number(values.protocolVersion),
+              runtimeControlUrl:
+                (values.runtimeControlUrl as string | null) ?? null,
+              ownerState:
+                (values.ownerState as ConnectionRow["ownerState"]) ??
+                "confirmed",
+              ownerGeneration: BigInt(
+                (values.ownerGeneration as bigint | number | string) ?? 1,
+              ),
+            };
+            connections.set(binId, created);
             return [created];
           }
           return [];
@@ -2057,6 +2113,276 @@ void describe("runtime container coordinator", () => {
       assert.equal(await coordinator.resolveVncHostPort("bin-vnc-live"), null);
     } finally {
       await coordinator.close();
+    }
+  });
+
+  void it("flags leftover top-level and per-feed githubApiBaseUrl on rss-atom 1.0.2 -> 2.0.0 manifest-update with exact paths and preserves valid configs", async () => {
+    const rssV1Manifest = {
+      ...lightweightAdapter,
+      id: "rss-atom",
+      version: "1.0.2",
+      configSchema: {
+        type: "object",
+        properties: {
+          feeds: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", minLength: 1 },
+                url: { type: "string" },
+                githubApiBaseUrl: { type: "string" },
+              },
+              required: ["id", "url"],
+              additionalProperties: false,
+            },
+          },
+          githubApiBaseUrl: { type: "string" },
+        },
+        required: ["feeds"],
+        additionalProperties: false,
+      },
+    };
+    const rssV2Manifest = {
+      ...lightweightAdapter,
+      id: "rss-atom",
+      version: "2.0.0",
+      configSchema: {
+        type: "object",
+        properties: {
+          feeds: {
+            type: "array",
+            minItems: 1,
+            items: {
+              type: "object",
+              properties: {
+                id: { type: "string", minLength: 1 },
+                url: { type: "string" },
+              },
+              required: ["id", "url"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["feeds"],
+        additionalProperties: false,
+      },
+    };
+
+    const validationServer = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          readonly config: Record<string, unknown>;
+        };
+        const cfg = payload.config;
+        const feeds = Array.isArray(cfg.feeds)
+          ? (cfg.feeds as Record<string, unknown>[])
+          : [];
+        if ("githubApiBaseUrl" in cfg) {
+          res.writeHead(422, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              valid: false,
+              error: {
+                code: "invalid_configuration",
+                message: 'Unrecognized key: "githubApiBaseUrl"',
+                path: ["githubApiBaseUrl"],
+              },
+            }),
+          );
+          return;
+        }
+        const feedIdx = feeds.findIndex((f) => "githubApiBaseUrl" in f);
+        if (feedIdx !== -1) {
+          res.writeHead(422, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              valid: false,
+              error: {
+                code: "invalid_configuration",
+                message: 'Unrecognized key: "githubApiBaseUrl"',
+                path: ["feeds", feedIdx, "githubApiBaseUrl"],
+              },
+            }),
+          );
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ valid: true }));
+      });
+    });
+    validationServer.listen(0, "127.0.0.1");
+    await once(validationServer, "listening");
+    const addr = validationServer.address();
+    assert.ok(addr !== null && typeof addr !== "string");
+    const controlUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const db = createFakeDatabase({
+        bins: [
+          {
+            ...makeLightweightBin("bin-rss-clean", 300),
+            sourceAdapter: rssV1Manifest,
+            config: {
+              feeds: [
+                {
+                  id: "gh-atom",
+                  url: "https://github.com/vllm-project/vllm/releases.atom",
+                },
+              ],
+            },
+          },
+          {
+            ...makeLightweightBin("bin-rss-top-legacy", 300),
+            sourceAdapter: rssV1Manifest,
+            config: {
+              feeds: [{ id: "main", url: "https://example.org/feed.xml" }],
+              githubApiBaseUrl: "https://api.github.com",
+            },
+          },
+          {
+            ...makeLightweightBin("bin-rss-feed-legacy", 300),
+            sourceAdapter: rssV1Manifest,
+            config: {
+              feeds: [
+                {
+                  id: "gh-atom",
+                  url: "https://github.com/vllm-project/vllm/releases.atom",
+                  githubApiBaseUrl: "https://api.github.com",
+                },
+              ],
+            },
+          },
+        ],
+        connections: [
+          {
+            ...makeOnlineConnection("bin-rss-clean"),
+            sourceAdapter: rssV1Manifest,
+            runtimeControlUrl: controlUrl,
+          },
+          {
+            ...makeOnlineConnection("bin-rss-top-legacy"),
+            sourceAdapter: rssV1Manifest,
+            runtimeControlUrl: controlUrl,
+          },
+          {
+            ...makeOnlineConnection("bin-rss-feed-legacy"),
+            sourceAdapter: rssV1Manifest,
+            runtimeControlUrl: controlUrl,
+          },
+        ],
+      });
+
+      const connectionStore = createRuntimeConnectionStore(db.database);
+      const binStore = createBinConfigurationStore(db.database);
+
+      const sendV2Heartbeat = (binId: string, runtimeId: string) =>
+        connectionStore.heartbeat(binId, {
+          protocolVersion: runtimeProtocolVersion,
+          runtimeId,
+          ownerGeneration: "2",
+          ownerLockAcquired: true,
+          activeRunId: null,
+          claimInFlight: false,
+          runtimeControlUrl: controlUrl,
+          sourceAdapter: rssV2Manifest,
+          environment: {
+            kind: "lightweight",
+            browser: {
+              available: false,
+              profileReuseAfterRestart: false,
+              power: { status: "unavailable" },
+            },
+          },
+        });
+
+      // 1. Config without githubApiBaseUrl stays valid and online.
+      const cleanHb = await sendV2Heartbeat("bin-rss-clean", "rt-clean-2");
+      assert.equal(cleanHb.ok, true, JSON.stringify(cleanHb));
+      assert.equal(db.bins.get("bin-rss-clean")?.configNativeValid, true);
+      const cleanExec = await connectionStore.getExecution("bin-rss-clean");
+      assert.equal(cleanExec.ok, true);
+      if (cleanExec.ok) assert.equal(cleanExec.value.status, "online");
+
+      // 2. Top-level githubApiBaseUrl transitions configNativeValid = false and reports exact path, then recovers on update.
+      const topHb = await sendV2Heartbeat("bin-rss-top-legacy", "rt-top-2");
+      assert.equal(topHb.ok, false);
+      if (!topHb.ok) {
+        assert.equal(topHb.status, 409);
+        assert.equal(topHb.error.code, "runtime_configuration_incompatible");
+        assert.deepEqual(topHb.error.path, ["config", "githubApiBaseUrl"]);
+      }
+      assert.equal(db.bins.get("bin-rss-top-legacy")?.configNativeValid, false);
+      const topExec = await connectionStore.getExecution("bin-rss-top-legacy");
+      assert.equal(topExec.ok, true);
+      if (topExec.ok) {
+        assert.equal(topExec.value.status, "incompatible");
+        if (topExec.value.status === "incompatible") {
+          assert.equal(
+            topExec.value.error.code,
+            "runtime_configuration_incompatible",
+          );
+          assert.deepEqual(topExec.value.error.path, [
+            "config",
+            "githubApiBaseUrl",
+          ]);
+        }
+      }
+
+      const fixed = await binStore.updateBin("bin-rss-top-legacy", {
+        config: {
+          feeds: [{ id: "main", url: "https://example.org/feed.xml" }],
+        },
+      });
+      assert.equal(fixed.ok, true);
+      assert.equal(db.bins.get("bin-rss-top-legacy")?.configNativeValid, true);
+      const recoveredExec =
+        await connectionStore.getExecution("bin-rss-top-legacy");
+      assert.equal(recoveredExec.ok, true);
+      if (recoveredExec.ok) assert.equal(recoveredExec.value.status, "online");
+
+      // 3. Per-feed feeds[0].githubApiBaseUrl transitions configNativeValid = false and reports exact path.
+      const feedHb = await sendV2Heartbeat("bin-rss-feed-legacy", "rt-feed-2");
+      assert.equal(feedHb.ok, false);
+      if (!feedHb.ok) {
+        assert.equal(feedHb.status, 409);
+        assert.equal(feedHb.error.code, "runtime_configuration_incompatible");
+        assert.deepEqual(feedHb.error.path, [
+          "config",
+          "feeds",
+          "0",
+          "githubApiBaseUrl",
+        ]);
+      }
+      assert.equal(
+        db.bins.get("bin-rss-feed-legacy")?.configNativeValid,
+        false,
+      );
+      const feedExec = await connectionStore.getExecution(
+        "bin-rss-feed-legacy",
+      );
+      assert.equal(feedExec.ok, true);
+      if (feedExec.ok) {
+        assert.equal(feedExec.value.status, "incompatible");
+        if (feedExec.value.status === "incompatible") {
+          assert.equal(
+            feedExec.value.error.code,
+            "runtime_configuration_incompatible",
+          );
+          assert.deepEqual(feedExec.value.error.path, [
+            "config",
+            "feeds",
+            "0",
+            "githubApiBaseUrl",
+          ]);
+        }
+      }
+    } finally {
+      validationServer.close();
+      await once(validationServer, "close");
     }
   });
 });

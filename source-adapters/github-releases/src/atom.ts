@@ -5,11 +5,12 @@ import {
   SourceRequestError,
   type SourceAccessClient,
 } from "@binny/source-adapter-sdk";
+import { parseFeed } from "@rowanmanning/feed-parser";
+
 import {
   parseGitHubReleaseAtomTarget,
   type GitHubReleaseAtomTarget,
-} from "@binny/source-adapter-sdk/github-releases";
-import { parseFeed } from "@rowanmanning/feed-parser";
+} from "./github-releases.ts";
 
 const atomAccept =
   "application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8";

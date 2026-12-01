@@ -165,12 +165,14 @@ export type {
   ArchiveCommit,
   ArchiveItemSubmissionInput,
   ArchiveResourceMetadata,
+  ArchiveResourceReference,
   ArchiveResourceResolveInput,
   ArchiveResourceResolveItem,
   ArchiveResourceResolveRequest,
   ArchiveResourceResolveResult,
   ArchiveSearchRequestFor,
   ArchiveSubmissionInput,
+  SourceTime,
 } from "@binny/contracts";
 
 export type SourceAdapterApiClient = ReturnType<typeof createApiClient>;

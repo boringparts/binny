@@ -138,14 +138,6 @@ function compatibilityError(
   runtimeSourceAdapter: SourceAdapterManifest,
   environment: RuntimeEnvironment,
 ): RuntimeCompatibilityError | undefined {
-  if (!configNativeValid) {
-    return {
-      code: "runtime_configuration_incompatible",
-      message:
-        "Initial native configuration has not passed persistent configuration validation on the core.",
-      path: ["config"],
-    };
-  }
   const checkedRuntimeManifest =
     sourceAdapterManifestStoredSchema.safeParse(runtimeSourceAdapter);
   if (!checkedRuntimeManifest.success) {
@@ -175,6 +167,15 @@ function compatibilityError(
       message:
         "The stored configuration does not match the runtime's current source adapter schema.",
       path: configValidation.path ?? ["config"],
+    };
+  }
+
+  if (!configNativeValid) {
+    return {
+      code: "runtime_configuration_incompatible",
+      message:
+        "Initial native configuration has not passed persistent configuration validation on the core.",
+      path: ["config"],
     };
   }
 

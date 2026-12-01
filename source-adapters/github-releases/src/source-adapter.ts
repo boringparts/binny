@@ -22,15 +22,6 @@ import {
   type SourceAccessKind,
   type SourceAdapterContext,
 } from "@binny/source-adapter-sdk";
-import {
-  defaultGitHubApiBaseUrl,
-  fetchGitHubReleaseByTag,
-  fetchGitHubReleasesPage,
-  GitHubReleaseApiError,
-  parseGitHubReleaseAtomTarget,
-  parseGitHubRepositorySlug,
-  type GitHubReleaseRecord,
-} from "@binny/source-adapter-sdk/github-releases";
 import { z } from "zod";
 
 import {
@@ -44,6 +35,15 @@ import {
   fetchGitHubReleasesAtom,
   type AtomReleaseEntry,
 } from "./atom.ts";
+import {
+  defaultGitHubApiBaseUrl,
+  fetchGitHubReleaseByTag,
+  fetchGitHubReleasesPage,
+  GitHubReleaseApiError,
+  parseGitHubReleaseAtomTarget,
+  parseGitHubRepositorySlug,
+  type GitHubReleaseRecord,
+} from "./github-releases.ts";
 
 export const defaultRepositories = [
   "vllm-project/vllm",

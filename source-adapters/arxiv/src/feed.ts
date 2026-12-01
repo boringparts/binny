@@ -12,8 +12,9 @@ import {
   type SourceAccessKind,
   type SourceAdapterContext,
 } from "@binny/source-adapter-sdk";
-import { parseArxivId } from "@binny/source-adapter-sdk/arxiv-paper";
 import { parseFeed } from "@rowanmanning/feed-parser";
+
+import { parseArxivId } from "./arxiv-paper.ts";
 
 type FeedParserElement = ReturnType<
   ReturnType<

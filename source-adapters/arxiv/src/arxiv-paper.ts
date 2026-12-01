@@ -1,13 +1,27 @@
-// Canonical arXiv paper acquisition, parsing, and archive-item builders shared across bins.
+// arXiv paper acquisition, parsing, and archive-item builders.
 import { Buffer } from "node:buffer";
 
-import type {
-  ArchiveResourceMetadata,
-  ArchiveResourceReference,
-  JsonObject,
-  ManualRunAbortCause,
-  SourceTime,
-} from "@binny/contracts";
+import {
+  archiveResourceManifest,
+  classifyAbortCause,
+  cleanContent,
+  extractPdfText,
+  hasPdfHeader,
+  isActionCancelledReason,
+  isSourceAccessBudgetExceededError,
+  searchSummaryField,
+  sourceTimeFrom,
+  validateMediaResponse,
+  type ArchiveResourceMetadata,
+  type ArchiveResourceReference,
+  type CleanContentMediaCandidate,
+  type CleanContentResult,
+  type JsonObject,
+  type ManualRunAbortCause,
+  type SourceAdapterArchiveSubmission,
+  type SourceAdapterContext,
+  type SourceTime,
+} from "@binny/source-adapter-sdk";
 import {
   parse,
   parseFragment,
@@ -15,26 +29,6 @@ import {
   type DefaultTreeAdapterMap,
 } from "parse5";
 import { z } from "zod";
-
-import {
-  classifyAbortCause,
-  isActionCancelledReason,
-} from "./abort-diagnostics.ts";
-import {
-  cleanContent,
-  validateMediaResponse,
-  type CleanContentMediaCandidate,
-  type CleanContentResult,
-} from "./content-cleaner.ts";
-import {
-  archiveResourceManifest,
-  searchSummaryField,
-  type SourceAdapterArchiveSubmission,
-  type SourceAdapterContext,
-} from "./index.ts";
-import { extractPdfText, hasPdfHeader } from "./pdf.ts";
-import { isSourceAccessBudgetExceededError } from "./source-access-budget.ts";
-import { sourceTimeFrom } from "./source-time.ts";
 
 type HtmlNode = DefaultTreeAdapterMap["childNode"];
 type HtmlElement = DefaultTreeAdapterMap["element"];

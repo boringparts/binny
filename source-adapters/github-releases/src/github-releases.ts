@@ -1,16 +1,16 @@
-// Shared GitHub Releases Atom target parsing and official Release API helpers.
-import type { ManualRunAbortCause, SourceTime } from "@binny/contracts";
-import { z } from "zod";
-
+// GitHub Releases Atom target parsing and official Release API helpers.
 import {
   defaultSourceRequestTimeoutMs,
   fetchSourceResponse,
   readFailureDiagnosticContext,
   SourceRequestError,
+  sourceTimeFrom,
   type FetchedSourceResponse,
-} from "./abort-diagnostics.ts";
-import type { SourceAccessClient } from "./source-access.ts";
-import { sourceTimeFrom } from "./source-time.ts";
+  type ManualRunAbortCause,
+  type SourceAccessClient,
+  type SourceTime,
+} from "@binny/source-adapter-sdk";
+import { z } from "zod";
 
 export const defaultGitHubApiBaseUrl = "https://api.github.com";
 const defaultGitHubUserAgent = "Binny-GitHubReleases/1.0";

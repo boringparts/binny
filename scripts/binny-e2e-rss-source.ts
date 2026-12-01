@@ -28,6 +28,7 @@ let crossBinPaperVersion: 1 | 2 = 1;
 let atomTextMode: "text" | "html" = "text";
 let temporaryAvailable = false;
 let photoAvailable = true;
+let legacyRssManifest: unknown;
 let holdFeedPath: string | undefined;
 let heldFeedPath: string | undefined;
 let releaseFeedResponse: (() => void) | undefined;
@@ -976,6 +977,7 @@ const server = createServer((request, response) => {
         "/bad-identity",
         "/missing-body",
         "/summary-full",
+        "/rss-upgrade/releases.atom",
       ].includes(pathname)
     ) {
       const ifNoneMatch = request.headers["if-none-match"];
@@ -1055,6 +1057,62 @@ const server = createServer((request, response) => {
       sendJson(response, 200, state());
       return;
     }
+    if (
+      request.method === "POST" &&
+      pathname === "/control/legacy-rss-manifest"
+    ) {
+      legacyRssManifest = await readJson(request);
+      sendJson(response, 200, { ok: true });
+      return;
+    }
+    if (request.method === "GET" && pathname === "/legacy-rss-runtime/health") {
+      sendJson(response, 200, { process: "ready" });
+      return;
+    }
+    if (
+      request.method === "GET" &&
+      (pathname === "/manifest" || pathname === "/legacy-rss-runtime/manifest")
+    ) {
+      if (legacyRssManifest === undefined) {
+        sendJson(response, 503, { error: "Legacy manifest not configured." });
+        return;
+      }
+      sendJson(response, 200, legacyRssManifest);
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      (pathname === "/internal/configuration/validate" ||
+        pathname === "/legacy-rss-runtime/internal/configuration/validate")
+    ) {
+      const payload = (await readJson(request)) as {
+        readonly config?: { readonly feeds?: readonly unknown[] };
+      };
+      if (
+        !Array.isArray(payload.config?.feeds) ||
+        payload.config.feeds.length === 0
+      ) {
+        sendJson(response, 422, {
+          valid: false,
+          error: {
+            code: "invalid_configuration",
+            message: "Legacy RSS config requires at least one feed.",
+            path: ["feeds"],
+          },
+        });
+        return;
+      }
+      sendJson(response, 200, { valid: true });
+      return;
+    }
+    if (
+      request.method === "POST" &&
+      (pathname === "/internal/action-params/validate" ||
+        pathname === "/legacy-rss-runtime/internal/action-params/validate")
+    ) {
+      sendJson(response, 200, { valid: true });
+      return;
+    }
 
     if (request.method === "GET") {
       const sourceResponse:
@@ -1067,12 +1125,7 @@ const server = createServer((request, response) => {
             readonly lastModified?: string;
           }
         | undefined =
-        builtinSourceResponse(
-          pathname,
-          builtinVersion,
-          articleSourceOrigin,
-          crossBinPaperVersion,
-        ) ??
+        builtinSourceResponse(pathname, builtinVersion, articleSourceOrigin) ??
         qoderSourceResponse(pathname) ??
         documentSourceResponse(pathname) ??
         articleSourceResponse(pathname);
@@ -1188,6 +1241,29 @@ const server = createServer((request, response) => {
         { etag: '"bad-identity-1"' },
         "application/rss+xml; charset=utf-8",
         '<rss version="2.0"><channel><title>缺少条目标识</title><link>http://rss-e2e-source:8081/bad-identity</link><item><title>无稳定身份条目</title><description>坏身份正文不得进入归档</description><content:encoded><![CDATA[<p>坏身份正文不得进入归档</p>]]></content:encoded></item></channel></rss>',
+      );
+      return;
+    }
+
+    if (request.method === "GET" && pathname === "/rss-upgrade/releases.atom") {
+      sendFeed(
+        request,
+        response,
+        { etag: '"rss-upgrade-1"' },
+        "application/atom+xml; charset=utf-8",
+        `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:github.com,2008:https://github.com/vllm-project/vllm/releases</id>
+  <title>Release notes from vllm upgrade fixture</title>
+  <updated>2026-11-08T10:00:00Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.9.0</id>
+    <updated>2026-11-08T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="${articleSourceOrigin}/github-releases/vllm-project/vllm/releases/tag/v0.9.0"/>
+    <title>vLLM v0.9.0 Baseline</title>
+    <content type="html">&lt;p&gt;vLLM v0.9.0 baseline notes from pure Atom.&lt;/p&gt;</content>
+  </entry>
+</feed>`,
       );
       return;
     }
