@@ -18,7 +18,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
-RUN pnpm exec turbo run build --filter=@binny/server --filter=@ykdz/binny
+RUN pnpm exec turbo run build --filter=@binny/server --filter=@boringparts/binny
 
 FROM build AS runtime
 

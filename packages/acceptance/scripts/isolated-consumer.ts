@@ -30,6 +30,8 @@ export type CliRunOptions = {
 };
 
 export type IsolatedCliConsumer = {
+  /** Absolute path to the packed CLI candidate tarball inside the temporary root. */
+  readonly cliTarballPath: string;
   readonly run: (
     args: readonly string[],
     options?: CliRunOptions,
@@ -231,7 +233,7 @@ export async function createIsolatedCliConsumer({
   try {
     await mkdir(artifactDirectory);
     const packageDirectories = {
-      "@ykdz/binny": path.join(artifactRoot, "apps/cli"),
+      "@boringparts/binny": path.join(artifactRoot, "apps/cli"),
       "@binny/api": path.join(artifactRoot, "packages/api"),
       "@binny/contracts": path.join(artifactRoot, "packages/contracts"),
     };
@@ -247,9 +249,10 @@ export async function createIsolatedCliConsumer({
           artifactDirectory,
         );
     }
+    const cliTarballPath = packageArtifacts["@boringparts/binny"];
     const node24 = await installConsumer(
       temporaryRoot,
-      packageDirectories["@ykdz/binny"],
+      packageDirectories["@boringparts/binny"],
       "24.0.0",
       packageArtifacts,
     );
@@ -258,14 +261,17 @@ export async function createIsolatedCliConsumer({
       temporaryRoot,
       artifactRoot,
       await rootNodeVersion(artifactRoot),
-      { "@ykdz/binny": packageArtifacts["@ykdz/binny"] },
+      { "@boringparts/binny": cliTarballPath },
     );
-    const { binary, consumerDirectory, nodeDirectory, offlineEnvironment } =
-      node24;
+    const { binary, consumerDirectory, nodeDirectory } = node24;
 
-    for (const [name, directory] of Object.entries(packageDirectories)) {
+    const verifyInstalledPackageManifest = async (
+      targetConsumerDirectory: string,
+      name: keyof typeof packageDirectories,
+      directory: string,
+    ): Promise<void> => {
       const installedManifestPath = path.join(
-        consumerDirectory,
+        targetConsumerDirectory,
         "node_modules",
         ...name.split("/"),
         "package.json",
@@ -273,7 +279,11 @@ export async function createIsolatedCliConsumer({
       const installedManifest = JSON.parse(
         await readFile(installedManifestPath, "utf8"),
       ) as {
+        readonly name?: unknown;
         readonly version?: unknown;
+        readonly homepage?: unknown;
+        readonly bugs?: { readonly url?: unknown };
+        readonly repository?: { readonly url?: unknown };
         readonly engines?: { readonly node?: string };
         readonly bin?: Readonly<Record<string, string>>;
         readonly dependencies?: Readonly<Record<string, string>>;
@@ -294,8 +304,21 @@ export async function createIsolatedCliConsumer({
           `Packed ${name} still declares the workspace dependency ${dependency}.`,
         );
       }
+      assert.equal(installedManifest.name, name);
       assert.equal(installedManifest.version, await packageVersion(directory));
-      if (name === "@ykdz/binny") {
+      if (name === "@boringparts/binny") {
+        assert.equal(
+          installedManifest.homepage,
+          "https://github.com/boringparts/binny",
+        );
+        assert.equal(
+          installedManifest.bugs?.url,
+          "https://github.com/boringparts/binny/issues",
+        );
+        assert.equal(
+          installedManifest.repository?.url,
+          "git+https://github.com/boringparts/binny.git",
+        );
         assert.deepEqual(installedManifest.bin, { binny: "./dist/cli.js" });
         assert.equal(installedManifest.engines?.node, ">=24.0.0");
         assert.deepEqual(
@@ -308,7 +331,28 @@ export async function createIsolatedCliConsumer({
           "The published Binny package must omit a README.",
         );
       }
+    };
+
+    for (const [name, directory] of Object.entries(packageDirectories)) {
+      await verifyInstalledPackageManifest(
+        consumerDirectory,
+        name as keyof typeof packageDirectories,
+        directory,
+      );
     }
+    await verifyInstalledPackageManifest(
+      node26.consumerDirectory,
+      "@boringparts/binny",
+      packageDirectories["@boringparts/binny"],
+    );
+    const node26Scopes = await readdir(
+      path.join(node26.consumerDirectory, "node_modules"),
+    );
+    assert.equal(
+      node26Scopes.includes("@binny"),
+      false,
+      "Node 26 isolated consumer must not contain workspace @binny packages.",
+    );
 
     await runChecked(
       "pnpm",
@@ -349,30 +393,33 @@ export async function createIsolatedCliConsumer({
       consumerDirectory,
     );
 
-    const cliVersion = await packageVersion(packageDirectories["@ykdz/binny"]);
-    const version = await runChecked(
-      binary,
-      ["--version"],
-      consumerDirectory,
-      offlineEnvironment,
+    const cliVersion = await packageVersion(
+      packageDirectories["@boringparts/binny"],
     );
-    assert.match(
-      version.stdout,
-      new RegExp(`binny ${cliVersion.replaceAll(".", "\\.")}`, "u"),
-    );
-    const help = await runChecked(
-      binary,
-      ["service", "info", "--help"],
-      consumerDirectory,
-      offlineEnvironment,
-    );
-    assert.match(help.stdout, /--url/u);
 
     async function verifyConsumerOfflineSchema({
       binary,
       consumerDirectory,
       offlineEnvironment,
     }: Awaited<ReturnType<typeof installConsumer>>): Promise<void> {
+      const version = await runChecked(
+        binary,
+        ["--version"],
+        consumerDirectory,
+        offlineEnvironment,
+      );
+      assert.match(
+        version.stdout,
+        new RegExp(`binny ${cliVersion.replaceAll(".", "\\.")}`, "u"),
+      );
+      const serviceInfoHelp = await runChecked(
+        binary,
+        ["service", "info", "--help"],
+        consumerDirectory,
+        offlineEnvironment,
+      );
+      assert.match(serviceInfoHelp.stdout, /--url/u);
+
       const rootHelp = await runChecked(
         binary,
         ["--help"],
@@ -552,6 +599,7 @@ export async function createIsolatedCliConsumer({
       );
     };
     return {
+      cliTarballPath,
       run: invoke,
       async verifyOfflineSchema() {
         for (const installation of [node24, node26]) {

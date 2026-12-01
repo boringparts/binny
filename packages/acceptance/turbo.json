@@ -26,6 +26,21 @@
       "cache": false,
       "tags": ["work:repair"]
     },
+    "test:isolated-consumer": {
+      "dependsOn": [
+        "@boringparts/binny#build",
+        "@binny/api#build",
+        "@binny/contracts#build"
+      ],
+      "inputs": [
+        "package.json",
+        "scripts/isolated-consumer.ts",
+        "scripts/isolated-consumer.test.ts"
+      ],
+      "outputs": [],
+      "cache": false,
+      "tags": ["quality:heavy"]
+    },
     "typecheck": {
       "inputs": [],
       "outputs": [],

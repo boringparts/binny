@@ -56,7 +56,7 @@
     "//#test:binny:e2e": {
       "dependsOn": [
         "@binny/api#build",
-        "@ykdz/binny#build",
+        "@boringparts/binny#build",
         "@binny/source-adapter-sdk#build",
         "@binny/source-adapter-rss#build",
         "@binny/acceptance#typecheck",
@@ -290,7 +290,7 @@
     },
     "//#test:runtime-connections": {
       "dependsOn": [
-        "@ykdz/binny#build",
+        "@boringparts/binny#build",
         "//#test:lightweight-image",
         "//#test:binny:e2e"
       ],

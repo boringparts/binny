@@ -1,14 +1,14 @@
 {
-  "name": "@ykdz/binny",
-  "version": "0.4.0",
+  "name": "@boringparts/binny",
+  "version": "0.5.0",
   "description": "Command-line client for the Binny archive and bin management.",
-  "homepage": "https://github.com/YKDZ/binny",
+  "homepage": "https://github.com/boringparts/binny",
   "bugs": {
-    "url": "https://github.com/YKDZ/binny/issues"
+    "url": "https://github.com/boringparts/binny/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/YKDZ/binny.git",
+    "url": "git+https://github.com/boringparts/binny.git",
     "directory": "apps/cli"
   },
   "bin": {

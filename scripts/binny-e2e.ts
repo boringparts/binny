@@ -36,7 +36,7 @@ try {
   // Prepare the production build inputs in a disposable directory for the acceptance package.
   await copyImageBuildContext(repositoryRoot, context);
   await run(["install", "--offline", "--frozen-lockfile"], context);
-  await run(["--filter", "@ykdz/binny...", "build"], context);
+  await run(["--filter", "@boringparts/binny...", "build"], context);
   await run(
     [
       "--filter",
