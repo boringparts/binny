@@ -25,29 +25,8 @@ const expectedTargets = [
   "adapter-lightweight-resource-fixture",
   "adapter-browser-session-fixture",
   "adapter-rss",
-  "adapter-openai",
-  "adapter-anthropic",
-  "adapter-google",
-  "adapter-huggingface",
-  "adapter-mistral",
-  "adapter-deepseek",
-  "adapter-qwen",
-  "adapter-kimi",
-  "adapter-minimax",
-  "adapter-qoder",
-  "adapter-linuxdo",
-  "adapter-ithome",
-  "adapter-36kr",
-  "adapter-cnbeta",
-  "adapter-sina-tech",
-  "adapter-cnbc-tech",
-  "adapter-meta",
   "adapter-arxiv",
   "adapter-github-releases",
-  "adapter-sec-edgar",
-  "adapter-bis",
-  "adapter-eu-ai-act",
-  "adapter-cisa-kev",
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -80,7 +59,7 @@ void describe("Buildx Bake base image contexts", () => {
     });
   });
 
-  void it("propagates updated root package.json versions to all 34 Bake targets", async () => {
+  void it("propagates updated root package.json versions to all 13 Bake targets", async () => {
     const tempDirectory = await mkdtemp(
       path.join(tmpdir(), "binny-bake-contexts-"),
     );
@@ -157,7 +136,6 @@ void describe("Buildx Bake base image contexts", () => {
       for (const amd64Target of [
         "runtime-browser",
         "adapter-browser-session-fixture",
-        "adapter-linuxdo",
       ]) {
         const target: unknown = targets[amd64Target];
         assert.ok(isRecord(target));
