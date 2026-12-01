@@ -32,7 +32,7 @@
     "image:build": "cd \"${BINNY_IMAGE_BUILD_CONTEXT:-../..}\" && docker buildx bake --load --file package.json --file docker-bake.hcl adapter-arxiv"
   },
   "dependencies": {
-    "@binny/source-adapter-sdk": "workspace:*",
+    "@boringparts/binny-sdk": "workspace:*",
     "@rowanmanning/feed-parser": "2.1.5",
     "parse5": "^8.0.0",
     "zod": "catalog:"

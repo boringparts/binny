@@ -2,7 +2,7 @@ import {
   createSourceAccessCoordinator,
   type SourceAccessCoordinator,
   type SourceAccessPersistentState,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 export type PersistentSourceAccessOptions = {
   readonly apiUrl: string;

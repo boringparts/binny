@@ -18,7 +18,7 @@ import {
   type IncrementalEntryRecord,
   type ManualRunAbortCause,
   type SourceAdapterContext,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import * as z from "zod";
 
 import {

@@ -16,7 +16,7 @@ import {
   parseSourceAdapterInput,
   sourceAdapterManifest,
   type SourceAdapterDefinition,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 export type { RuntimeEnvironmentKind } from "@binny/contracts";
 

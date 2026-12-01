@@ -9,7 +9,7 @@ import {
   type CleanContentMediaCandidate,
   type CleanContentResult,
   type ManualRunAbortCause,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { parseFeed } from "@rowanmanning/feed-parser";
 
 type FeedParserJson = ReturnType<ReturnType<typeof parseFeed>["toJSON"]>;

@@ -47,22 +47,24 @@ export async function validateConfigurationAtRuntime(
     };
   }
 
+  const validationUrl = new URL(
+    runtimeConfigurationValidationPath,
+    checkedUrl.data,
+  ).toString();
+
   try {
-    const response = await fetch(
-      new URL(runtimeConfigurationValidationPath, checkedUrl.data),
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(checkedInput.data),
-        signal: AbortSignal.timeout(5_000),
-      },
-    );
+    const response = await fetch(validationUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(checkedInput.data),
+      signal: AbortSignal.timeout(5_000),
+    });
     const result = runtimeConfigurationValidationResultSchema.safeParse(
       await response.json(),
     );
     if (!result.success) {
       return unavailable(
-        "The runtime returned an unrecognized native configuration validation result.",
+        `The runtime at ${validationUrl} returned an unrecognized native configuration validation result.`,
       );
     }
     if (result.data.valid) return { ok: true };
@@ -80,9 +82,10 @@ export async function validateConfigurationAtRuntime(
           : { path: ["config", ...result.data.error.path] }),
       },
     };
-  } catch {
+  } catch (error) {
+    const detail = error instanceof Error ? ` (${error.message})` : "";
     return unavailable(
-      "Unable to connect to the current runtime to validate persistent configuration.",
+      `Unable to connect to the current runtime at ${validationUrl} to validate persistent configuration${detail}.`,
     );
   }
 }

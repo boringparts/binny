@@ -4,7 +4,7 @@ import {
   readFailureDiagnosticContext,
   SourceRequestError,
   type SourceAccessClient,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { parseFeed } from "@rowanmanning/feed-parser";
 
 import {

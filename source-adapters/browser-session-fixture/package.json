@@ -31,7 +31,7 @@
     "image:build": "cd \"${BINNY_IMAGE_BUILD_CONTEXT:-../..}\" && docker buildx bake --load --file package.json --file docker-bake.hcl adapter-browser-session-fixture"
   },
   "dependencies": {
-    "@binny/source-adapter-sdk": "workspace:*",
+    "@boringparts/binny-sdk": "workspace:*",
     "patchright-core": "1.64.2",
     "zod": "catalog:"
   },

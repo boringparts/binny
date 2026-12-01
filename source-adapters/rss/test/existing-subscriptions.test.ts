@@ -10,7 +10,7 @@ import {
   type ArchiveCommit,
   type ArchiveResourceMetadata,
   type IncrementalSyncState,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 import sourceAdapter from "../src/index.ts";
 

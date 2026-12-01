@@ -5,7 +5,7 @@ import {
   defineSourceAdapter,
   defineSourceAdapterAction,
   requirePlaywrightBrowserConnection,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { z } from "zod";
 
 const require = createRequire(import.meta.url);

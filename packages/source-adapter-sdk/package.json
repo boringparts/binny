@@ -1,8 +1,16 @@
 {
-  "name": "@binny/source-adapter-sdk",
-  "version": "0.0.0",
-  "private": true,
+  "name": "@boringparts/binny-sdk",
+  "version": "0.5.0",
   "description": "Source adapter contracts, archive submission, resource handling, and error helpers.",
+  "homepage": "https://github.com/boringparts/binny",
+  "bugs": {
+    "url": "https://github.com/boringparts/binny/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boringparts/binny.git",
+    "directory": "packages/source-adapter-sdk"
+  },
   "files": [
     "dist"
   ],
@@ -21,6 +29,9 @@
       "default": "./dist/index.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "format:check": "oxfmt --list-different .",
     "format:write": "oxfmt --write .",
@@ -28,21 +39,26 @@
     "lint:fix": "oxlint --format=unix . --fix",
     "typecheck": "tsc -p tsconfig.node.json --noEmit --pretty false",
     "test": "node --conditions=source --test --test-reporter=spec 'test/**/*.test.ts'",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json --pretty false"
+    "build": "node scripts/build.ts"
   },
   "dependencies": {
-    "@binny/api": "workspace:*",
-    "@binny/contracts": "workspace:*",
+    "hono": "^4.13.14",
     "parse5": "^8.0.0",
-    "unpdf": "2.2.2",
-    "zod": "catalog:"
+    "unpdf": "2.2.2"
   },
   "devDependencies": {
+    "@binny/api": "workspace:*",
+    "@binny/contracts": "workspace:*",
     "@binny/tooling-config": "workspace:*",
     "@types/node": "catalog:",
+    "esbuild": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "tsrs": "catalog:",
-    "typescript-7": "catalog:"
+    "typescript-7": "catalog:",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "zod": "^4.0.0"
   }
 }

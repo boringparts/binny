@@ -347,4 +347,34 @@ void describe("runtime connection state endpoints", () => {
       assert.equal(oldPutResult.error.code, "runtime_owner_mismatch");
     }
   });
+
+  void it("includes the unreachable runtime control callback URL when ownership validation fails to connect", async () => {
+    const mock = createMockDatabase({});
+    const store = createRuntimeConnectionStore(mock.database);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+    try {
+      const claimResult = await store.claimOwnership("bin-unreachable", {
+        runtimeId: "runtime-unreachable",
+        runtimeControlUrl: "http://misconfigured-runtime:8080",
+        sourceAdapter: mockSourceAdapter,
+      });
+      assert.equal(claimResult.ok, false);
+      if (!claimResult.ok) {
+        assert.equal(claimResult.status, 409);
+        assert.equal(
+          claimResult.error.code,
+          "runtime_configuration_validation_unavailable",
+        );
+        assert.match(
+          claimResult.error.message,
+          /http:\/\/misconfigured-runtime:8080\/internal\/configuration\/validate/u,
+        );
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

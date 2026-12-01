@@ -7,7 +7,7 @@ import {
   defineSourceAdapterAction,
   requirePlaywrightBrowserConnection,
   type SourceAdapterContext,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { chromium, type Page } from "patchright-core";
 import { z } from "zod";
 

@@ -11,7 +11,7 @@ import {
   type BrowserPower,
   type RuntimeActiveHumanSession,
 } from "@binny/contracts";
-import type { SourceAdapterBrowserConnection } from "@binny/source-adapter-sdk";
+import type { SourceAdapterBrowserConnection } from "@boringparts/binny-sdk";
 import { chromium, type Browser, type BrowserContext } from "patchright-core";
 
 const runtimeRequire = createRequire(import.meta.url);

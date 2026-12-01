@@ -9,7 +9,7 @@ import {
 import {
   defineSourceAdapter,
   defineSourceAdapterAction,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { z } from "zod";
 
 import { createRuntimeServer } from "../src/runtime-server.ts";

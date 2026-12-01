@@ -57,7 +57,7 @@
       "dependsOn": [
         "@binny/api#build",
         "@boringparts/binny#build",
-        "@binny/source-adapter-sdk#build",
+        "@boringparts/binny-sdk#build",
         "@binny/source-adapter-rss#build",
         "@binny/acceptance#typecheck"
       ],

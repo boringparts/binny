@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7
+
 FROM node-bookworm-slim AS build
 
 # Install the same native pnpm release that packageManager declares.
@@ -14,15 +16,19 @@ COPY packages/db/package.json packages/db/turbo.json packages/db/
 COPY packages/server/package.json packages/server/turbo.json packages/server/
 COPY packages/tooling-config/package.json packages/tooling-config/
 
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
+  pnpm install --frozen-lockfile --store-dir=/pnpm/store
 
 COPY . .
 
-RUN pnpm exec turbo run build --filter=@binny/server --filter=@boringparts/binny
+RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
+  PNPM_CONFIG_STORE_DIR=/pnpm/store \
+  pnpm exec turbo run build --filter=@binny/server --filter=@boringparts/binny
 
 FROM build AS runtime
 
-RUN pnpm install --prod --offline --frozen-lockfile
+RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
+  pnpm install --prod --offline --frozen-lockfile --store-dir=/pnpm/store
 
 EXPOSE 3000
 CMD ["node", "packages/server/dist/index.js"]

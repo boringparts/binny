@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import {
   sourceTimeFrom,
   type ArchiveItemSubmissionInput,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 import type { AtomReleaseEntry } from "./atom.ts";
 import type { GitHubReleaseRecord } from "./github-releases.ts";

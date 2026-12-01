@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { sourceAdapterManifest } from "@binny/source-adapter-sdk";
+import { sourceAdapterManifest } from "@boringparts/binny-sdk";
 
 import defaultExport, { sourceAdapter } from "../src/index.ts";
 

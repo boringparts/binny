@@ -3,7 +3,7 @@ import {
   defineSourceAdapterAction,
   SourceAccessBudgetExceededError,
   SourceRequestError,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { z } from "zod";
 
 const configSchema = z.object({}).strict();

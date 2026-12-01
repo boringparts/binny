@@ -30,7 +30,7 @@ import {
   type SourceAccessCoordinator,
   type SourceAccessConfig,
   type SourceAccessResponse,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 import { BrowserLifecycle } from "./browser-lifecycle.ts";
 import { createRuntimeServer } from "./runtime-server.ts";

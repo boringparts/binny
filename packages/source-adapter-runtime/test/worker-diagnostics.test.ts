@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { ManualRunCompletion } from "@binny/contracts";
-import { isActionCancelledReason } from "@binny/source-adapter-sdk";
+import { isActionCancelledReason } from "@boringparts/binny-sdk";
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

@@ -13,7 +13,7 @@ import {
   type IncrementalSyncState,
   type SourceAccessClient,
   type SourceAdapterApiClient,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import type { z } from "zod";
 
 import { sourceAdapter } from "../src/index.ts";

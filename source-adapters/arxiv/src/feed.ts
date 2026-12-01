@@ -11,7 +11,7 @@ import {
   type ManualRunAbortCause,
   type SourceAccessKind,
   type SourceAdapterContext,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { parseFeed } from "@rowanmanning/feed-parser";
 
 import { parseArxivId } from "./arxiv-paper.ts";

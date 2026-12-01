@@ -9,7 +9,7 @@ import {
   type ManualRunAbortCause,
   type SourceAccessClient,
   type SourceTime,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { z } from "zod";
 
 export const defaultGitHubApiBaseUrl = "https://api.github.com";

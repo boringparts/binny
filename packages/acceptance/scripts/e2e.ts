@@ -3458,7 +3458,7 @@ async function sdkResourceStep(baseUrl: string): Promise<string> {
   const result = await run("pnpm", [
     "--silent",
     "--filter",
-    "@binny/source-adapter-sdk",
+    "@boringparts/binny-sdk",
     "exec",
     "node",
     "--conditions=source",
@@ -4220,7 +4220,7 @@ async function validateApiInput(): Promise<void> {
 
 async function createRuntimeFixtureManifest(): Promise<unknown> {
   const program = [
-    'import { sourceAdapterManifest } from "@binny/source-adapter-sdk";',
+    'import { sourceAdapterManifest } from "@boringparts/binny-sdk";',
     'import sourceAdapter from "./test/fixtures/manual-runs-source-adapter.ts";',
     "process.stdout.write(JSON.stringify(sourceAdapterManifest(sourceAdapter)));",
   ].join("\n");
@@ -4550,7 +4550,7 @@ async function createSourceAdapterManifest(
   packageName: string,
 ): Promise<unknown> {
   const program = [
-    'import { sourceAdapterManifest } from "@binny/source-adapter-sdk";',
+    'import { sourceAdapterManifest } from "@boringparts/binny-sdk";',
     `import sourceAdapter from "${packageName}";`,
     "process.stdout.write(JSON.stringify(sourceAdapterManifest(sourceAdapter)));",
   ].join("\n");

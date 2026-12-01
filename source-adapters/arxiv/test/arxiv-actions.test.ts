@@ -13,7 +13,7 @@ import {
   type JsonObject,
   type SourceAccessClient,
   type SourceAdapterArchiveSubmission,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 import type { ArxivPaperExtensions } from "../src/arxiv-paper.ts";
 import { createAdmissionWrapper, fetchArxivFeed } from "../src/feed.ts";

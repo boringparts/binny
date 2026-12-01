@@ -29,11 +29,11 @@ import {
   type SourceAccessResponseObservation,
   type SourceAccessTransport,
   type SourceAdapterDefinition,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import {
   sourceAdapterBrowserConnectionSchema,
   type SourceAdapterBrowserConnection,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 const sourceAdapterPath =
   process.env.BINNY_SOURCE_ADAPTER_ENTRY ?? "/app/dist/index.js";

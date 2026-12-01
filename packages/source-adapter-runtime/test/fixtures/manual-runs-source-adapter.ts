@@ -5,7 +5,7 @@ import {
   defineSourceAdapter,
   defineSourceAdapterAction,
   type SourceAdapterArchiveSubmission,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { z } from "zod";
 
 const configurationSchema = z

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import {
   defineSourceAdapter,
   defineSourceAdapterAction,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { parseFeed } from "@rowanmanning/feed-parser";
 import { z } from "zod";
 

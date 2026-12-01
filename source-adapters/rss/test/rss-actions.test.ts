@@ -9,12 +9,12 @@ import {
   isActionCancelledReason,
   isSourceAdapterActionError,
   type SourceAccessClient,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import type {
   ArchiveCommit,
   ArchiveResourceMetadata,
   IncrementalSyncState,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 
 import sourceAdapter from "../src/index.ts";
 

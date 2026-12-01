@@ -1,5 +1,5 @@
 {
   "access": "public",
   "baseBranch": "main",
-  "fixed": [["@boringparts/binny"]]
+  "fixed": [["@boringparts/binny", "@boringparts/binny-sdk"]]
 }

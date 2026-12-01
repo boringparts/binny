@@ -8,7 +8,7 @@ import {
   defineSourceAdapterAction,
   sourceAdapterManifest,
   type SourceAdapterContext,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import { z } from "zod";
 
 import {

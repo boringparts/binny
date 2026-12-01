@@ -21,7 +21,7 @@ import {
   type SourceAdapterArchiveSubmission,
   type SourceAdapterContext,
   type SourceTime,
-} from "@binny/source-adapter-sdk";
+} from "@boringparts/binny-sdk";
 import {
   parse,
   parseFragment,
