@@ -76,16 +76,11 @@ import {
   schemaCapability,
   text,
   versionCapability,
-  type AtomicTextPresenter,
-  type DataFactUnion,
-  type DataOutcome,
-  type FailureFactUnion,
-  type FailureOutcome,
-  type OutputModeDefinition,
-  type OutputModesDefinition,
+  type DataFact,
+  type FieldDefinitions,
   type WriteCliOutput,
-} from "@ykdz/cli-contract";
-import { isNodeBrokenPipe } from "@ykdz/cli-contract/node";
+} from "@boringparts/cli-contract";
+import { isNodeBrokenPipe } from "@boringparts/cli-contract/node";
 import * as z from "zod";
 
 import type { CliCommandIdentity } from "./cli-command-identity.ts";
@@ -129,7 +124,7 @@ async function saveResourceBody(
   outputPath: string,
 ): Promise<void> {
   const body = response.body;
-  if (body === null) throw new Error("资源响应不包含字节正文。");
+  if (body === null) throw new Error("The resource response has no body.");
   const resolvedPath = path.resolve(outputPath);
   const temporaryPath = path.join(
     path.dirname(resolvedPath),
@@ -153,7 +148,7 @@ const jsonTextSchema = z.string().transform((source, context) => {
   } catch {
     context.addIssue({
       code: "custom",
-      message: "请提供有效的 JSON 内容。",
+      message: "Provide valid JSON.",
     });
     return z.NEVER;
   }
@@ -162,6 +157,11 @@ const jsonTextSchema = z.string().transform((source, context) => {
 const jsonObjectTextSchema = withPostgresJsonSchemaProjection(
   jsonTextSchema.pipe(jsonObjectSchema),
 );
+const queryOption = "--query";
+const queryFileOption = "--query-file";
+const queryStdinOption = "--query-stdin";
+const referencesOption = "--references";
+const idleTimeoutOption = "--idle-timeout-seconds";
 const cliArchiveSearchInputSchema = z
   .object({
     query: postgresTextSchema.optional(),
@@ -203,139 +203,69 @@ function parseIdleTimeoutOption(
 const apiUrlOptionField = {
   kind: "valueOption",
   longOption: "--url",
+  placeholder: "url",
   description:
-    "目标服务 HTTP URL；优先于 BINNY_API_URL，默认地址为 http://localhost:3000",
+    "Service URL. Overrides BINNY_API_URL. The default is http://localhost:3000.",
 } as const;
+const apiUrlValueSchema = z.string().url().optional();
 
-type ApiUrlOptionField = typeof apiUrlOptionField;
-type ApiUrlInputField = z.ZodOptional<z.ZodString>;
-type ExtendedCommandInput<Input> =
-  Input extends z.ZodObject<infer Shape, infer Config>
-    ? z.ZodObject<Shape & { apiUrl: ApiUrlInputField }, Config>
-    : Input;
-type CommandWithApiUrl<Definition> = Definition extends {
-  readonly kind: "command";
-  readonly fields?: infer Fields;
-  readonly input: infer Input;
-}
-  ? Omit<Definition, "fields" | "input"> & {
-      readonly fields: (Fields extends object ? Fields : {}) & {
-        readonly apiUrl: ApiUrlOptionField;
-      };
-      readonly input: ExtendedCommandInput<Input>;
-    }
-  : Definition;
-
-type CommandWithApiUrlByName<Name, Definition> = Name extends "cliContract"
-  ? Definition
-  : CommandWithApiUrl<Definition>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function onlineFields<const Fields extends FieldDefinitions>(
+  fields: Fields,
+): Fields & { readonly apiUrl: typeof apiUrlOptionField } {
+  return { ...fields, apiUrl: apiUrlOptionField };
 }
 
-function parsedApiUrl(invocation: unknown): string | undefined {
-  if (
-    !isRecord(invocation) ||
-    invocation.kind !== "parsed" ||
-    !isRecord(invocation.input) ||
-    typeof invocation.input.apiUrl !== "string"
-  ) {
-    return undefined;
-  }
-  return invocation.input.apiUrl;
-}
-
-type CliHandlerContext = {
-  readonly input: Record<string, unknown>;
-  readonly dependencies: CliDependencies;
-  readonly outcome: {
-    readonly failure: {
-      readonly apiError: (failure: ServiceCompatibilityFailure) => unknown;
-    };
-  };
-};
-
-function stripApiUrlFromHandlerInput(
-  handler: unknown,
-  checkHttpApiCompatibility: boolean,
-): unknown {
-  if (typeof handler !== "function") return handler;
-  return async (context: unknown) => {
-    if (!isRecord(context) || !isRecord(context.input)) {
-      throw new Error("CLI handler input 必须是对象。");
-    }
-    const { apiUrl: _apiUrl, ...input } = context.input;
-    const handlerContext = context as unknown as CliHandlerContext;
-    if (checkHttpApiCompatibility) {
-      const compatibilityFailure = await httpApiCompatibilityFailure(
-        handlerContext.dependencies,
-      );
-      if (compatibilityFailure !== undefined) {
-        return handlerContext.outcome.failure.apiError(compatibilityFailure);
-      }
-    }
-    return await Reflect.apply(handler, undefined, [
-      { ...handlerContext, input },
-    ]);
-  };
-}
-
-// Output modes capture the input schema at construction; command definitions must reuse it.
-const outputInputs = new WeakMap<object, z.ZodType>();
-
-// Query commands run their own compatibility checks; service info must inspect incompatible services.
-const commandsWithoutAutomaticProtocolCheck = new Set([
-  "serviceInfo",
-  "serviceQueryContract",
-  "archiveSearch",
-  "archiveBatchRead",
-]);
-
-function addApiUrlOption<Commands extends Record<string, unknown>>(
-  commands: Commands,
-): {
-  [Command in keyof Commands]: CommandWithApiUrlByName<
-    Command,
-    Commands[Command]
-  >;
-} {
-  const offlineCommands = new Set(["cliContract"]);
-  const extendedCommands = Object.fromEntries(
-    Object.entries(commands).map(([name, definition]) => {
-      if (!isRecord(definition) || definition.kind !== "command") {
-        return [name, definition];
-      }
-      if (offlineCommands.has(name)) return [name, definition];
-      if (!(definition.input instanceof z.ZodObject)) {
-        throw new Error(`CLI 命令 ${name} 的输入必须是对象 schema。`);
-      }
-      const input = outputInputs.get(definition.outputs as object);
-      if (input === undefined) {
-        throw new Error(
-          `CLI command ${name} must build output modes from its input schema.`,
-        );
-      }
-      return [
-        name,
-        {
-          ...definition,
-          fields: {
-            ...(isRecord(definition.fields) ? definition.fields : {}),
-            apiUrl: apiUrlOptionField,
-          },
-          // Output modes were assembled with the extended input; reuse the same schema object here.
-          input,
-        },
-      ];
-    }),
+function onlineInput<
+  Shape extends z.core.$ZodShape,
+  Config extends z.core.$ZodObjectConfig,
+>(
+  schema: z.ZodObject<Shape, Config> & {
+    readonly shape: { readonly apiUrl?: never };
+  },
+) {
+  return withPostgresJsonSchemaProjection(
+    schema.extend({ apiUrl: apiUrlValueSchema }),
   );
-  // 每条命令的解析字段与输入 schema 同步扩展，避免另写 argv 解析器。
-  return extendedCommands as {
-    [Command in keyof Commands]: CommandWithApiUrlByName<
-      Command,
-      Commands[Command]
-    >;
+}
+
+function omitApiUrl<Input extends { readonly apiUrl?: string | undefined }>(
+  input: Input,
+): Omit<Input, "apiUrl"> {
+  const { apiUrl: _apiUrl, ...businessInput } = input;
+  return businessInput;
+}
+
+function withHttpApiCheck<
+  Input extends { readonly apiUrl?: string | undefined },
+  Outcome extends {
+    readonly failure: {
+      readonly apiError: (payload: CliApiError) => FailureResult;
+    };
+  },
+  Result,
+  FailureResult,
+>(
+  handler: (context: {
+    readonly input: Omit<Input, "apiUrl">;
+    readonly dependencies: CliDependencies;
+    readonly outcome: Outcome;
+  }) => Promise<Result | FailureResult> | Result | FailureResult,
+): (context: {
+  readonly input: Input;
+  readonly dependencies: CliDependencies;
+  readonly outcome: Outcome;
+}) => Promise<Result | FailureResult> {
+  return async ({ input, dependencies, outcome }) => {
+    const compatibilityFailure =
+      await httpApiCompatibilityFailure(dependencies);
+    if (compatibilityFailure !== undefined) {
+      return outcome.failure.apiError(compatibilityFailure);
+    }
+    return await handler({
+      input: omitApiUrl(input),
+      dependencies,
+      outcome,
+    });
   };
 }
 
@@ -384,16 +314,7 @@ const cliScheduleUpdateInputSchema = withPostgresJsonSchemaProjection(
       params: jsonObjectTextSchema.optional(),
       overlapPolicy: scheduleOverlapPolicySchema.optional(),
     })
-    .strict()
-    .refine(
-      ({ expression, timeZone, action, params, overlapPolicy }) =>
-        expression !== undefined ||
-        timeZone !== undefined ||
-        action !== undefined ||
-        params !== undefined ||
-        overlapPolicy !== undefined,
-      { message: "至少提供一个需要修改的字段。" },
-    ),
+    .strict(),
 );
 const errorOutputSchema = z.union([
   // Keep the strict archive error first: earlier non-strict variants would
@@ -752,9 +673,20 @@ function serviceQueryContractData(
   };
 }
 
-function createCliContract(identity: CliCommandIdentity) {
+const cliContracts = new Map<string, ReturnType<typeof buildCliContract>>();
+
+/** Returns the compiled contract for an installed command name and version. */
+export function createCliContract(identity: CliCommandIdentity) {
+  const key = JSON.stringify([identity.commandName, identity.version]);
+  const cached = cliContracts.get(key);
+  if (cached !== undefined) return cached;
+  const contract = buildCliContract(identity);
+  cliContracts.set(key, contract);
+  return contract;
+}
+
+function buildCliContract(identity: CliCommandIdentity) {
   const define = defineCli<CliDependencies>();
-  const command = (id: string) => define.command(id);
   const outputText = (heading: string, payload: unknown) =>
     text.lines([heading, ...JSON.stringify(payload, null, 2).split("\n")]);
   const sourceTimeText = (sourceTime: SourceTime | null) =>
@@ -1310,121 +1242,6 @@ function createCliContract(identity: CliCommandIdentity) {
     ]);
   };
 
-  type Variants = Readonly<
-    Record<
-      string,
-      Readonly<{
-        description: string;
-        schema: z.ZodType;
-        exitCode: number;
-      }>
-    >
-  >;
-  type TextPresenters<Definitions extends Variants> = {
-    readonly [Variant in keyof Definitions]: Definitions[Variant] extends {
-      readonly schema: infer Schema extends z.ZodType;
-    }
-      ? AtomicTextPresenter<z.output<Schema>>
-      : never;
-  };
-  type Handler<
-    Command extends string,
-    InputSchema extends z.ZodType,
-    Success extends Variants,
-    Failures extends Variants,
-  > = (
-    context: Readonly<{
-      input: z.output<InputSchema>;
-      dependencies: CliDependencies;
-      outcome: DataOutcome<Command, Success> &
-        FailureOutcome<Command, Failures>;
-    }>,
-  ) => Promise<
-    DataFactUnion<Command, Success> | FailureFactUnion<Command, Failures>
-  >;
-
-  /**
-   * Defines the two public modes of a business command from one handler and one
-   * success/failure shape. The structured mode keeps only wire schemas; the text
-   * mode adds presenters. Each invocation still executes exactly one handler.
-   */
-  function businessOutputs<
-    const Command extends string,
-    const InputSchema extends z.ZodType,
-    const Success extends Variants,
-    const Failures extends Variants,
-  >(
-    commandId: Command,
-    input: InputSchema,
-    definition: Readonly<{
-      structuredDescription: string;
-      textDescription: string;
-      success: Success;
-      failures: Failures;
-      textSuccess: TextPresenters<Success>;
-      textFailures: TextPresenters<Failures>;
-      handler: Handler<Command, InputSchema, Success, Failures>;
-    }>,
-  ): OutputModesDefinition<Command, InputSchema> {
-    const handler = stripApiUrlFromHandlerInput(
-      definition.handler,
-      !commandsWithoutAutomaticProtocolCheck.has(commandId),
-    );
-    const textSuccess = Object.fromEntries(
-      Object.entries(definition.success).map(([variant, declaration]) => [
-        variant,
-        {
-          ...declaration,
-          text: definition.textSuccess[variant as keyof Success],
-        },
-      ]),
-    );
-    const textFailures = Object.fromEntries(
-      Object.entries(definition.failures).map(([variant, declaration]) => [
-        variant,
-        {
-          ...declaration,
-          text: definition.textFailures[variant as keyof Failures],
-        },
-      ]),
-    );
-    // The library's per-command generics cannot infer this shared handler shape;
-    // defineCli still validates the compiled contract at construction time.
-    const build = (mode: {
-      readonly atomic: (definition: unknown) => OutputModeDefinition;
-    }) => ({
-      default: "structured",
-      modes: {
-        structured: mode.atomic({
-          description: definition.structuredDescription,
-          format: "structured",
-          success: { kind: "data", variants: definition.success },
-          failures: definition.failures,
-          handler,
-        }),
-        text: mode.atomic({
-          description: definition.textDescription,
-          format: "text",
-          success: { kind: "data", variants: textSuccess },
-          failures: textFailures,
-          handler,
-        }),
-      },
-    });
-    const extendedInput = withPostgresJsonSchemaProjection(
-      (input as unknown as z.ZodObject).safeExtend({
-        apiUrl: z.string().url().optional(),
-      }),
-    ) as unknown as InputSchema;
-    const outputs = define.outputModes(
-      commandId,
-      extendedInput,
-      build as never,
-    ) as OutputModesDefinition<Command, InputSchema>;
-    outputInputs.set(outputs, extendedInput);
-    return outputs;
-  }
-
   const errorPathText = (parts: readonly (string | number)[]) =>
     parts.reduce<string>(
       (result, part) =>
@@ -1451,7 +1268,13 @@ function createCliContract(identity: CliCommandIdentity) {
     }`,
     ...(discovery.binId === undefined ? [] : [`Bin: ${discovery.binId}`]),
   ];
-  const apiErrorText = (error: CliApiError) => {
+  const apiErrorText = (error: CliApiError, option?: string) => {
+    const location =
+      option !== undefined
+        ? [`Option: ${option}`]
+        : "path" in error && error.path !== undefined
+          ? [`Path: ${errorPathText(error.path)}`]
+          : [];
     const diagnostic = "diagnostic" in error ? error.diagnostic : undefined;
     return text.lines([
       "Request failed: " + error.message,
@@ -1464,9 +1287,7 @@ function createCliContract(identity: CliCommandIdentity) {
       ...("attempts" in error && error.attempts !== undefined
         ? [`Attempts: ${String(error.attempts)}`]
         : []),
-      ...("path" in error && error.path !== undefined
-        ? [`Path: ${errorPathText(error.path)}`]
-        : []),
+      ...location,
       ...(diagnostic?.allowedValues === undefined
         ? []
         : [`Allowed values: ${candidateValuesText(diagnostic.allowedValues)}`]),
@@ -1517,13 +1338,13 @@ function createCliContract(identity: CliCommandIdentity) {
   };
   const failureSchemas = {
     apiError: {
-      description: "请求未能完成",
+      description: "Request failed",
       exitCode: 1,
       schema: errorOutputSchema,
     },
   } as const;
   const failureText = {
-    apiError: apiErrorText,
+    apiError: (error: CliApiError) => apiErrorText(error),
   } as const;
 
   const emptyInputSchema = z.object({});
@@ -1606,384 +1427,6 @@ function createCliContract(identity: CliCommandIdentity) {
     resourceId: archiveIdentifierSchema,
     saveTo: z.string().min(1),
   });
-
-  const serviceInfoSuccess = {
-    discovered: {
-      description: "Service metadata and contract links",
-      exitCode: 0,
-      schema: serviceMetadataSchema,
-    },
-  } as const;
-  const serviceInfoHandler: Handler<
-    "serviceInfo",
-    typeof emptyInputSchema,
-    typeof serviceInfoSuccess,
-    typeof failureSchemas
-  > = async ({ dependencies, outcome }) => {
-    const metadata = await dependencies.getServiceMetadata();
-    if (!metadata.ok) return outcome.failure.apiError(metadata.error);
-    return outcome.data.discovered(metadata.metadata);
-  };
-  const serviceInfoOutputs = businessOutputs("serviceInfo", emptyInputSchema, {
-    structuredDescription: "Machine-readable service metadata",
-    textDescription: "Readable service metadata",
-    success: serviceInfoSuccess,
-    failures: failureSchemas,
-    textSuccess: { discovered: serviceMetadataText },
-    textFailures: failureText,
-    handler: serviceInfoHandler,
-  });
-
-  const serviceQueryContractSuccess = {
-    discovered: {
-      description: "Selected archive query contract declared by the service",
-      exitCode: 0,
-      schema: serviceQueryContractOutputSchema,
-    },
-  } as const;
-  const serviceQueryContractHandler: Handler<
-    "serviceQueryContract",
-    typeof serviceQueryContractInputSchema,
-    typeof serviceQueryContractSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const read = await readServiceQueryContract(dependencies);
-    if (!read.ok) return outcome.failure.apiError(read.error);
-    const data = serviceQueryContractData(read, input.operation, input.part);
-    if ("code" in data) return outcome.failure.apiError(data);
-    return outcome.data.discovered(data);
-  };
-  const serviceQueryContractOutputs = businessOutputs(
-    "serviceQueryContract",
-    serviceQueryContractInputSchema,
-    {
-      structuredDescription: "Machine-readable selected service query contract",
-      textDescription: "Readable selected service query contract",
-      success: serviceQueryContractSuccess,
-      failures: failureSchemas,
-      textSuccess: { discovered: serviceQueryContractText },
-      textFailures: failureText,
-      handler: serviceQueryContractHandler,
-    },
-  );
-
-  const archiveSearchSuccess = {
-    found: {
-      description: "归档搜索结果页",
-      exitCode: 0,
-      schema: archiveSearchPageSchema,
-    },
-  } as const;
-  const archiveSearchHandler: Handler<
-    "archiveSearch",
-    typeof archiveSearchCliInputSchema,
-    typeof archiveSearchSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    let source: string;
-    if (input.query !== undefined) {
-      source = input.query;
-    } else if (input.queryFile !== undefined) {
-      try {
-        source = await readFile(input.queryFile, "utf8");
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        return outcome.failure.apiError({
-          code: "invalid_input",
-          message: `Cannot read search request file: ${detail}`,
-          path: ["queryFile"],
-        });
-      }
-    } else if (input.queryStdin === true) {
-      try {
-        if (dependencies.readStdin === undefined)
-          throw new Error("Standard input is not available.");
-        source = await dependencies.readStdin();
-      } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
-        return outcome.failure.apiError({
-          code: "invalid_input",
-          message: `Cannot read search request from standard input: ${detail}`,
-          path: ["queryStdin"],
-        });
-      }
-    } else {
-      throw new Error("The archive search source constraint was bypassed.");
-    }
-
-    let request: unknown;
-    try {
-      request = JSON.parse(source) as unknown;
-    } catch {
-      const error = {
-        code: "invalid_input" as const,
-        message: "Search request must be valid JSON.",
-        path: ["query"],
-      };
-      return outcome.failure.apiError(error);
-    }
-    const checked = archiveSearchInputSchema.safeParse(request);
-    if (!checked.success) {
-      const issue = archiveSearchInputIssue(request, checked.error.issues);
-      const failure = validationFailure(
-        issue === undefined ? checked.error.issues : [issue],
-        { preserveOriginalMessage: true },
-      );
-      const diagnostic = archiveSearchInputDiagnostic(request, issue);
-      return outcome.failure.apiError({
-        ...failure.error,
-        ...(diagnostic === undefined ? {} : { diagnostic }),
-      });
-    }
-    const compatibilityFailure = await queryCompatibilityFailure(
-      dependencies,
-      serviceCapabilities.archiveSearch,
-    );
-    if (compatibilityFailure !== undefined) {
-      return outcome.failure.apiError(compatibilityFailure);
-    }
-    const response = await dependencies
-      .createClient()
-      .archives.search.$post({ json: checked.data });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (response.status === 400 || response.status === 422)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档搜索状态。");
-  };
-  const archiveSearchOutputs = businessOutputs(
-    "archiveSearch",
-    archiveSearchCliInputSchema,
-    {
-      structuredDescription: "Machine-readable archive search page",
-      textDescription: "Readable archive search page",
-      success: archiveSearchSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: archiveSearchPageText },
-      textFailures: failureText,
-      handler: archiveSearchHandler,
-    },
-  );
-
-  const archiveBatchReadSuccess = {
-    read: {
-      description: "One exact read result for every supplied reference",
-      exitCode: 0,
-      schema: archiveBatchReadResponseSchema,
-    },
-  } as const;
-  const archiveBatchReadHandler: Handler<
-    "archiveBatchRead",
-    typeof archiveBatchReadCliInputSchema,
-    typeof archiveBatchReadSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    let request: unknown;
-    try {
-      request = {
-        references: JSON.parse(input.references) as unknown,
-      };
-    } catch {
-      return outcome.failure.apiError({
-        code: "invalid_input",
-        message: "Batch read references must be valid JSON.",
-        path: ["references"],
-      });
-    }
-    const checked = archiveBatchReadInputSchema.safeParse(request);
-    if (!checked.success) {
-      const failure = validationFailure(checked.error.issues, {
-        preserveOriginalMessage: true,
-      });
-      const diagnostic = archiveBatchReadInputDiagnostic(
-        request,
-        checked.error.issues[0],
-      );
-      return outcome.failure.apiError({
-        ...failure.error,
-        ...(diagnostic === undefined ? {} : { diagnostic }),
-      });
-    }
-    const compatibilityFailure = await queryCompatibilityFailure(
-      dependencies,
-      serviceCapabilities.archiveBatchRead,
-    );
-    if (compatibilityFailure !== undefined) {
-      return outcome.failure.apiError(compatibilityFailure);
-    }
-    const response = await dependencies
-      .createClient()
-      .archives["batch-read"].$post({ json: checked.data });
-    if (response.status === 200)
-      return outcome.data.read(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 413 ||
-      response.status === 422 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("The service returned an undeclared batch-read status.");
-  };
-  const archiveBatchReadOutputs = businessOutputs(
-    "archiveBatchRead",
-    archiveBatchReadCliInputSchema,
-    {
-      structuredDescription: "Machine-readable exact revision read",
-      textDescription: "Readable exact revision read",
-      success: archiveBatchReadSuccess,
-      failures: failureSchemas,
-      textSuccess: { read: archiveBatchReadText },
-      textFailures: failureText,
-      handler: archiveBatchReadHandler,
-    },
-  );
-
-  const binListSuccess = {
-    listed: {
-      description: "bin 列表",
-      exitCode: 0,
-      schema: cliBinListSchema,
-    },
-  } as const;
-  const binListHandler: Handler<
-    "binList",
-    typeof emptyInputSchema,
-    typeof binListSuccess,
-    typeof failureSchemas
-  > = async ({ dependencies, outcome }) => {
-    const response = await dependencies.createClient().bins.$get();
-    const result = await response.json();
-    return outcome.data.listed({ bins: [...result.bins] });
-  };
-  const binListOutputs = businessOutputs("binList", emptyInputSchema, {
-    structuredDescription: "Machine-readable bin list",
-    textDescription: "Readable bin list",
-    success: binListSuccess,
-    failures: failureSchemas,
-    textSuccess: { listed: binListText },
-    textFailures: failureText,
-    handler: binListHandler,
-  });
-
-  const binGetSuccess = {
-    found: {
-      description: "Bin configuration and status",
-      exitCode: 0,
-      schema: cliBinDetailsSchema,
-    },
-  } as const;
-  const binGetHandler: Handler<
-    "binGet",
-    typeof binIdInputSchema,
-    typeof binGetSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].$get({ param: { binId: input.id } });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的读取状态。");
-  };
-  const binGetOutputs = businessOutputs("binGet", binIdInputSchema, {
-    structuredDescription: "Machine-readable bin configuration and status",
-    textDescription: "Readable bin configuration and status",
-    success: binGetSuccess,
-    failures: failureSchemas,
-    textSuccess: { found: binDetailsText },
-    textFailures: failureText,
-    handler: binGetHandler,
-  });
-
-  const binActionsSuccess = {
-    discovered: {
-      description: "Action names or one selected action declaration",
-      exitCode: 0,
-      schema: cliBinActionDiscoverySchema,
-    },
-  } as const;
-  const binActionsHandler: Handler<
-    "binActions",
-    typeof binActionsInputSchema,
-    typeof binActionsSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].actions.$get({
-        param: { binId: input.id },
-        query: input.action === undefined ? {} : { action: input.action },
-      });
-    if (response.status === 200)
-      return outcome.data.discovered(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的动作查询状态。");
-  };
-  const binActionsOutputs = businessOutputs(
-    "binActions",
-    binActionsInputSchema,
-    {
-      structuredDescription: "Machine-readable action descriptions",
-      textDescription: "Readable action descriptions",
-      success: binActionsSuccess,
-      failures: failureSchemas,
-      textSuccess: { discovered: actionDiscoveryText },
-      textFailures: failureText,
-      handler: binActionsHandler,
-    },
-  );
-
-  const binExtensionFieldsSuccess = {
-    discovered: {
-      description: "Declared extension fields and supported operations",
-      exitCode: 0,
-      schema: sourceAdapterExtensionFieldsDiscoverySchema,
-    },
-  } as const;
-  const binExtensionFieldsHandler: Handler<
-    "binExtensionFields",
-    typeof binIdInputSchema,
-    typeof binExtensionFieldsSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"]["extension-fields"].$get({
-        param: { binId: input.id },
-      });
-    if (response.status === 200)
-      return outcome.data.discovered(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error(
-      "The service returned an undeclared extension-field status.",
-    );
-  };
-  const binExtensionFieldsOutputs = businessOutputs(
-    "binExtensionFields",
-    binIdInputSchema,
-    {
-      structuredDescription: "Machine-readable extension-field declaration",
-      textDescription: "Readable extension-field declaration",
-      success: binExtensionFieldsSuccess,
-      failures: failureSchemas,
-      textSuccess: { discovered: extensionFieldsText },
-      textFailures: failureText,
-      handler: binExtensionFieldsHandler,
-    },
-  );
-
-  const binConfigSchemaSuccess = {
-    discovered: {
-      description: "Configuration schema declaration",
-      exitCode: 0,
-      schema: cliBinConfigSchemaDiscoverySchema,
-    },
-  } as const;
   const binConfigSchemaText = (
     declaration: z.infer<typeof cliBinConfigSchemaDiscoverySchema>,
   ) =>
@@ -1992,246 +1435,7 @@ function createCliContract(identity: CliCommandIdentity) {
       "Configuration schema:",
       ...JSON.stringify(declaration.configSchema, null, 2).split("\n"),
     ]);
-  const binConfigSchemaHandler: Handler<
-    "binConfigSchema",
-    typeof binIdInputSchema,
-    typeof binConfigSchemaSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"]["config-schema"].$get({
-        param: { binId: input.id },
-      });
-    if (response.status === 200)
-      return outcome.data.discovered(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("The service returned an undeclared schema status.");
-  };
-  const binConfigSchemaOutputs = businessOutputs(
-    "binConfigSchema",
-    binIdInputSchema,
-    {
-      structuredDescription: "Machine-readable configuration schema",
-      textDescription: "Readable configuration schema",
-      success: binConfigSchemaSuccess,
-      failures: failureSchemas,
-      textSuccess: { discovered: binConfigSchemaText },
-      textFailures: failureText,
-      handler: binConfigSchemaHandler,
-    },
-  );
 
-  const binUpdateSuccess = {
-    updated: {
-      description: "Updated bin configuration and status",
-      exitCode: 0,
-      schema: cliBinDetailsSchema,
-    },
-  } as const;
-  const binUpdateHandler: Handler<
-    "binUpdate",
-    typeof binUpdateInputSchema,
-    typeof binUpdateSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const { id, idleTimeoutSeconds, ...fields } = input;
-    const runtimeSleepIdleTimeout =
-      idleTimeoutSeconds === undefined
-        ? undefined
-        : parseIdleTimeoutOption(idleTimeoutSeconds);
-    if (
-      runtimeSleepIdleTimeout !== undefined &&
-      "error" in runtimeSleepIdleTimeout
-    )
-      return outcome.failure.apiError(runtimeSleepIdleTimeout.error);
-    const patch = {
-      ...fields,
-      ...(runtimeSleepIdleTimeout === undefined
-        ? {}
-        : {
-            runtimeSleep: {
-              idleTimeoutSeconds: runtimeSleepIdleTimeout.value,
-            },
-          }),
-    };
-    const response = await dependencies.createClient().bins[":binId"].$patch({
-      param: { binId: id },
-      json: patch,
-    });
-    if (response.status === 200)
-      return outcome.data.updated(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的修改状态。");
-  };
-  const binUpdateOutputs = businessOutputs("binUpdate", binUpdateInputSchema, {
-    structuredDescription: "Machine-readable updated bin configuration",
-    textDescription: "Readable updated bin configuration",
-    success: binUpdateSuccess,
-    failures: failureSchemas,
-    textSuccess: { updated: binDetailsText },
-    textFailures: failureText,
-    handler: binUpdateHandler,
-  });
-
-  const binDisableSuccess = {
-    disabled: {
-      description: "Disabled bin configuration and status",
-      exitCode: 0,
-      schema: cliBinDetailsSchema,
-    },
-  } as const;
-  const binDisableHandler: Handler<
-    "binDisable",
-    typeof binIdInputSchema,
-    typeof binDisableSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].disable.$post({ param: { binId: input.id } });
-    if (response.status === 200)
-      return outcome.data.disabled(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的停用状态。");
-  };
-  const binDisableOutputs = businessOutputs("binDisable", binIdInputSchema, {
-    structuredDescription: "Machine-readable disabled bin configuration",
-    textDescription: "Readable disabled bin configuration",
-    success: binDisableSuccess,
-    failures: failureSchemas,
-    textSuccess: { disabled: binDetailsText },
-    textFailures: failureText,
-    handler: binDisableHandler,
-  });
-
-  const binEnableSuccess = {
-    enabled: {
-      description: "Enabled bin configuration and status",
-      exitCode: 0,
-      schema: cliBinDetailsSchema,
-    },
-  } as const;
-  const binEnableHandler: Handler<
-    "binEnable",
-    typeof binIdInputSchema,
-    typeof binEnableSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].enable.$post({ param: { binId: input.id } });
-    if (response.status === 200)
-      return outcome.data.enabled(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的启用状态。");
-  };
-  const binEnableOutputs = businessOutputs("binEnable", binIdInputSchema, {
-    structuredDescription: "Machine-readable enabled bin configuration",
-    textDescription: "Readable enabled bin configuration",
-    success: binEnableSuccess,
-    failures: failureSchemas,
-    textSuccess: { enabled: binDetailsText },
-    textFailures: failureText,
-    handler: binEnableHandler,
-  });
-
-  const binRemoveSuccess = {
-    removed: {
-      description: "已移除的 bin 配置",
-      exitCode: 0,
-      schema: z.object({ removed: z.literal(true), id: binIdSchema }),
-    },
-  } as const;
-  const binRemoveHandler: Handler<
-    "binRemove",
-    typeof binIdInputSchema,
-    typeof binRemoveSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].$delete({ param: { binId: input.id } });
-    if (response.status === 200)
-      return outcome.data.removed(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的移除状态。");
-  };
-  const binRemoveOutputs = businessOutputs("binRemove", binIdInputSchema, {
-    structuredDescription: "Machine-readable removed bin configuration",
-    textDescription: "Readable removed bin configuration",
-    success: binRemoveSuccess,
-    failures: failureSchemas,
-    textSuccess: {
-      removed: ({ id }) => text.line("已移除 bin 配置：" + id),
-    },
-    textFailures: failureText,
-    handler: binRemoveHandler,
-  });
-
-  const runTriggerSuccess = {
-    triggered: {
-      description: "已排队的运行",
-      exitCode: 0,
-      schema: manualRunSchema,
-    },
-  } as const;
-  const runTriggerHandler: Handler<
-    "runTrigger",
-    typeof runTriggerInputSchema,
-    typeof runTriggerSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].runs.$post({
-        param: { binId: input.binId },
-        json: { action: input.action, params: input.params ?? {} },
-      });
-    if (response.status === 202)
-      return outcome.data.triggered(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行触发状态。");
-  };
-  const runTriggerOutputs = businessOutputs(
-    "runTrigger",
-    runTriggerInputSchema,
-    {
-      structuredDescription: "Machine-readable queued run",
-      textDescription: "Readable queued run",
-      success: runTriggerSuccess,
-      failures: failureSchemas,
-      textSuccess: { triggered: (run) => outputText("已触发运行", run) },
-      textFailures: failureText,
-      handler: runTriggerHandler,
-    },
-  );
-
-  const runListSuccess = {
-    listed: {
-      description: "Run summaries and next-page cursor",
-      exitCode: 0,
-      schema: manualRunListPageSchema,
-    },
-  } as const;
   const runListText = (page: z.infer<typeof manualRunListPageSchema>) =>
     text.lines([
       "Runs",
@@ -2256,105 +1460,6 @@ function createCliContract(identity: CliCommandIdentity) {
         ? []
         : [`Next cursor: ${page.nextCursor}`]),
     ]);
-  const runListHandler: Handler<
-    "runList",
-    typeof manualRunListQuerySchema,
-    typeof runListSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .runs.$get({ query: input });
-    if (response.status === 200)
-      return outcome.data.listed(await response.json());
-    if (response.status === 400)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("Service returned an undeclared run-list status.");
-  };
-  const runListOutputs = businessOutputs("runList", manualRunListQuerySchema, {
-    structuredDescription: "Machine-readable run list",
-    textDescription: "Readable run list",
-    success: runListSuccess,
-    failures: failureSchemas,
-    textSuccess: { listed: runListText },
-    textFailures: failureText,
-    handler: runListHandler,
-  });
-
-  const runGetSuccess = {
-    found: {
-      description: "Run status and result",
-      exitCode: 0,
-      schema: manualRunSchema,
-    },
-  } as const;
-  const runGetHandler: Handler<
-    "runGet",
-    typeof runGetInputSchema,
-    typeof runGetSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].runs[":runId"].$get({
-        param: { binId: input.binId, runId: input.runId },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("Service returned an undeclared run-detail status.");
-  };
-  const runGetOutputs = businessOutputs("runGet", runGetInputSchema, {
-    structuredDescription: "Machine-readable run details",
-    textDescription: "Readable run details",
-    success: runGetSuccess,
-    failures: failureSchemas,
-    textSuccess: { found: runDetailText },
-    textFailures: failureText,
-    handler: runGetHandler,
-  });
-
-  const runCancelSuccess = {
-    cancellation: {
-      description: "取消请求及停止状态",
-      exitCode: 0,
-      schema: manualRunSchema,
-    },
-  } as const;
-  const runCancelHandler: Handler<
-    "runCancel",
-    typeof runGetInputSchema,
-    typeof runCancelSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].runs[":runId"].cancel.$post({
-        param: { binId: input.binId, runId: input.runId },
-      });
-    if (response.status === 200)
-      return outcome.data.cancellation(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行取消状态。");
-  };
-  const runCancelOutputs = businessOutputs("runCancel", runGetInputSchema, {
-    structuredDescription: "Machine-readable run cancellation status",
-    textDescription: "Readable run cancellation status",
-    success: runCancelSuccess,
-    failures: failureSchemas,
-    textSuccess: {
-      cancellation: (run) => outputText("运行取消状态", run),
-    },
-    textFailures: failureText,
-    handler: runCancelHandler,
-  });
-
   const humanOpenInputSchema = z.object({ binId: binIdSchema });
   const humanOpenWaitingText = (
     record: z.infer<typeof humanOpenWaitingRecordSchema>,
@@ -2426,337 +1531,7 @@ function createCliContract(identity: CliCommandIdentity) {
       ? hostname.slice(1, -1)
       : hostname;
   };
-  const humanOpenExtendedInput = withPostgresJsonSchemaProjection(
-    humanOpenInputSchema.safeExtend({
-      apiUrl: z.string().url().optional(),
-    }),
-  ) as unknown as typeof humanOpenInputSchema;
-  const humanOpenOutputs = define.outputModes(
-    "humanOpen",
-    humanOpenExtendedInput,
-    (mode) => {
-      const records = {
-        waiting: {
-          description: "Waiting status while waking or handing over browser",
-          schema: humanOpenWaitingRecordSchema,
-        },
-        ready: {
-          description: "Ready native VNC connection details",
-          schema: humanOpenReadyRecordSchema,
-        },
-      } as const;
-      const textRecords = {
-        waiting: {
-          ...records.waiting,
-          text: humanOpenWaitingText,
-        },
-        ready: {
-          ...records.ready,
-          text: humanOpenReadyText,
-        },
-      } as const;
-      const streamFailures = {
-        apiError: failureSchemas.apiError,
-      } as const;
-      const textStreamFailures = {
-        apiError: {
-          ...failureSchemas.apiError,
-          text: apiErrorText,
-        },
-      } as const;
-      const handler = async function* (context: {
-        readonly input: Record<string, unknown>;
-        readonly dependencies: CliDependencies;
-        readonly outcome: {
-          readonly record: {
-            readonly waiting: (
-              payload: z.input<typeof humanOpenWaitingRecordSchema>,
-            ) => unknown;
-            readonly ready: (
-              payload: z.input<typeof humanOpenReadyRecordSchema>,
-            ) => unknown;
-          };
-          readonly streamSuccess: () => unknown;
-          readonly failure: {
-            readonly apiError: (payload: CliApiError) => unknown;
-          };
-        };
-      }) {
-        const compatibilityFailure = await httpApiCompatibilityFailure(
-          context.dependencies,
-        );
-        if (compatibilityFailure !== undefined) {
-          return context.outcome.failure.apiError(compatibilityFailure);
-        }
-        const { binId } = context.input as z.output<
-          typeof humanOpenInputSchema
-        >;
-        const host = extractHostFromApiUrl(context.dependencies.apiUrl);
-        const client = context.dependencies.createClient();
-        const createdResponse = await client.bins[":binId"][
-          "human-sessions"
-        ].$post({
-          param: { binId },
-        });
-        if (
-          createdResponse.status === 400 ||
-          createdResponse.status === 404 ||
-          createdResponse.status === 409
-        ) {
-          return context.outcome.failure.apiError(
-            (await createdResponse.json()).error,
-          );
-        }
-        if (createdResponse.status !== 201) {
-          throw new Error(
-            "Service returned an undeclared human-session creation status.",
-          );
-        }
-        const created = await createdResponse.json();
-        const password = created.password;
-        let session: z.infer<typeof humanSessionSchema> = created;
-        let lastWaitingKey: string | undefined;
-        for (;;) {
-          if (session.status === "ready" && session.port !== undefined) {
-            yield context.outcome.record.ready({
-              sessionId: session.sessionId,
-              binId: session.binId,
-              status: "ready",
-              host,
-              port: session.port,
-              password,
-              requestedAt: session.requestedAt,
-              updatedAt: session.updatedAt,
-              readyAt: session.readyAt ?? session.updatedAt,
-            });
-            return context.outcome.streamSuccess();
-          }
-          if (session.status === "failed") {
-            return context.outcome.failure.apiError(
-              session.failure ?? {
-                code: "human_session_failed",
-                message: "Human session failed before becoming ready.",
-              },
-            );
-          }
-          if (session.status === "closed" || session.status === "closing") {
-            return context.outcome.failure.apiError({
-              code: "human_session_closed",
-              message: "Human session closed before becoming ready.",
-            });
-          }
-          if (session.status === "pending" || session.status === "opening") {
-            const waitingKey = `${session.status}:${session.queueReason ?? ""}:${session.lastWakeError?.at ?? ""}`;
-            if (waitingKey !== lastWaitingKey) {
-              lastWaitingKey = waitingKey;
-              yield context.outcome.record.waiting({
-                sessionId: session.sessionId,
-                binId: session.binId,
-                status: session.status,
-                ...(session.queueReason === undefined
-                  ? {}
-                  : { queueReason: session.queueReason }),
-                ...(session.lastWakeError === undefined
-                  ? {}
-                  : { lastWakeError: session.lastWakeError }),
-              });
-            }
-          }
-          await delay(250);
-          const pollResponse = await client.bins[":binId"]["human-sessions"][
-            ":sessionId"
-          ].$get({
-            param: { binId, sessionId: session.sessionId },
-          });
-          if (pollResponse.status === 200) {
-            session = await pollResponse.json();
-          } else if (
-            pollResponse.status === 400 ||
-            pollResponse.status === 404
-          ) {
-            return context.outcome.failure.apiError(
-              (await pollResponse.json()).error,
-            );
-          } else {
-            throw new Error(
-              "Service returned an undeclared human-session status.",
-            );
-          }
-        }
-      };
-      return {
-        default: "structured",
-        modes: {
-          structured: mode.stream({
-            description: "Machine-readable human session stream",
-            format: "structured",
-            success: { kind: "stream", records },
-            failures: streamFailures,
-            handler: handler as never,
-          }),
-          text: mode.stream({
-            description: "Readable human session stream",
-            format: "text",
-            success: {
-              kind: "stream",
-              records: textRecords,
-              text: () => text.silent,
-            },
-            failures: textStreamFailures,
-            handler: handler as never,
-          }),
-        },
-      };
-    },
-  ) as OutputModesDefinition<"humanOpen", typeof humanOpenInputSchema>;
-  outputInputs.set(humanOpenOutputs, humanOpenExtendedInput);
 
-  const humanGetSuccess = {
-    found: {
-      description: "Human session state",
-      exitCode: 0,
-      schema: humanSessionStateSchema,
-    },
-  } as const;
-  const humanGetHandler: Handler<
-    "humanGet",
-    typeof humanSessionInputSchema,
-    typeof humanGetSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"]["human-sessions"][":sessionId"].$get({
-        param: { binId: input.binId, sessionId: input.sessionId },
-      });
-    if (response.status === 200) {
-      const { port: _port, ...state } = await response.json();
-      return outcome.data.found(humanSessionStateSchema.parse(state));
-    }
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("Service returned an undeclared human-session status.");
-  };
-  const humanGetOutputs = businessOutputs("humanGet", humanSessionInputSchema, {
-    structuredDescription: "Machine-readable browser session state",
-    textDescription: "Readable browser session state",
-    success: humanGetSuccess,
-    failures: failureSchemas,
-    textSuccess: {
-      found: (session) => humanSessionStateText("Human session", session),
-    },
-    textFailures: failureText,
-    handler: humanGetHandler,
-  });
-
-  const humanCloseSuccess = {
-    closed: {
-      description: "Human session closure state",
-      exitCode: 0,
-      schema: humanSessionStateSchema,
-    },
-  } as const;
-  const humanCloseHandler: Handler<
-    "humanClose",
-    typeof humanSessionInputSchema,
-    typeof humanCloseSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"]["human-sessions"][":sessionId"].close.$post({
-        param: { binId: input.binId, sessionId: input.sessionId },
-      });
-    if (response.status === 200) {
-      const { port: _port, ...state } = await response.json();
-      return outcome.data.closed(humanSessionStateSchema.parse(state));
-    }
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error(
-      "Service returned an undeclared human-session closure status.",
-    );
-  };
-  const humanCloseOutputs = businessOutputs(
-    "humanClose",
-    humanSessionInputSchema,
-    {
-      structuredDescription: "Machine-readable browser session closure",
-      textDescription: "Readable browser session closure",
-      success: humanCloseSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        closed: (session) => humanSessionStateText("Human session", session),
-      },
-      textFailures: failureText,
-      handler: humanCloseHandler,
-    },
-  );
-
-  const scheduleCreateSuccess = {
-    created: {
-      description: "已声明的运行计划",
-      exitCode: 0,
-      schema: scheduleSchema,
-    },
-  } as const;
-  const scheduleCreateHandler: Handler<
-    "scheduleCreate",
-    typeof cliScheduleCreateInputSchema,
-    typeof scheduleCreateSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const json = scheduleCreateInputSchema.parse({
-      expression: input.expression,
-      timeZone: input.timeZone,
-      action: input.action,
-      params: input.params ?? {},
-      overlapPolicy: input.overlapPolicy,
-      enabled: !(input.disabled ?? false),
-    });
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].schedules.$post({
-        param: { binId: input.binId },
-        json,
-      });
-    if (response.status === 201)
-      return outcome.data.created(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行计划创建状态。");
-  };
-  const scheduleCreateOutputs = businessOutputs(
-    "scheduleCreate",
-    cliScheduleCreateInputSchema,
-    {
-      structuredDescription: "Machine-readable schedule details",
-      textDescription: "Readable schedule details",
-      success: scheduleCreateSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        created: (schedule) => outputText("已创建运行计划", schedule),
-      },
-      textFailures: failureText,
-      handler: scheduleCreateHandler,
-    },
-  );
-
-  const scheduleListSuccess = {
-    listed: {
-      description: "Schedule summaries and next-page cursor",
-      exitCode: 0,
-      schema: scheduleListPageSchema,
-    },
-  } as const;
   const scheduleListText = (page: z.infer<typeof scheduleListPageSchema>) =>
     text.lines([
       "Schedules",
@@ -2768,683 +1543,26 @@ function createCliContract(identity: CliCommandIdentity) {
         ? []
         : [`Next cursor: ${page.nextCursor}`]),
     ]);
-  const scheduleListHandler: Handler<
-    "scheduleList",
-    typeof scheduleListQuerySchema,
-    typeof scheduleListSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .schedules.$get({ query: input });
-    if (response.status === 200)
-      return outcome.data.listed(await response.json());
-    if (response.status === 400)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("Service returned an undeclared schedule-list status.");
-  };
-  const scheduleListOutputs = businessOutputs(
-    "scheduleList",
-    scheduleListQuerySchema,
-    {
-      structuredDescription: "Machine-readable schedule list",
-      textDescription: "Readable schedule list",
-      success: scheduleListSuccess,
-      failures: failureSchemas,
-      textSuccess: { listed: scheduleListText },
-      textFailures: failureText,
-      handler: scheduleListHandler,
-    },
-  );
-
-  const scheduleGetSuccess = {
-    found: {
-      description: "Schedule details and action parameters",
-      exitCode: 0,
-      schema: scheduleSchema,
-    },
-  } as const;
-  const scheduleGetHandler: Handler<
-    "scheduleGet",
-    typeof scheduleIdInputSchema,
-    typeof scheduleGetSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].schedules[":scheduleId"].$get({
-        param: input,
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("Service returned an undeclared schedule-detail status.");
-  };
-  const scheduleGetOutputs = businessOutputs(
-    "scheduleGet",
-    scheduleIdInputSchema,
-    {
-      structuredDescription: "Machine-readable schedule details",
-      textDescription: "Readable schedule details",
-      success: scheduleGetSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: scheduleDetailText },
-      textFailures: failureText,
-      handler: scheduleGetHandler,
-    },
-  );
-
-  const scheduleUpdateSuccess = {
-    updated: {
-      description: "已修改的运行计划",
-      exitCode: 0,
-      schema: scheduleSchema,
-    },
-  } as const;
-  const scheduleUpdateHandler: Handler<
-    "scheduleUpdate",
-    typeof cliScheduleUpdateInputSchema,
-    typeof scheduleUpdateSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const { binId, scheduleId, ...patch } = input;
-    const json = scheduleUpdateInputSchema.parse(patch);
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].schedules[":scheduleId"].$patch({
-        param: { binId, scheduleId },
-        json,
-      });
-    if (response.status === 200)
-      return outcome.data.updated(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行计划修改状态。");
-  };
-  const scheduleUpdateOutputs = businessOutputs(
-    "scheduleUpdate",
-    cliScheduleUpdateInputSchema,
-    {
-      structuredDescription: "Machine-readable updated schedule",
-      textDescription: "Readable updated schedule",
-      success: scheduleUpdateSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        updated: (schedule) => outputText("已修改运行计划", schedule),
-      },
-      textFailures: failureText,
-      handler: scheduleUpdateHandler,
-    },
-  );
-
-  const scheduleDisableSuccess = {
-    disabled: {
-      description: "已停用的运行计划",
-      exitCode: 0,
-      schema: scheduleSchema,
-    },
-  } as const;
-  const scheduleDisableHandler: Handler<
-    "scheduleDisable",
-    typeof scheduleIdInputSchema,
-    typeof scheduleDisableSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].schedules[":scheduleId"].disable.$post({
-        param: input,
-      });
-    if (response.status === 200)
-      return outcome.data.disabled(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行计划停用状态。");
-  };
-  const scheduleDisableOutputs = businessOutputs(
-    "scheduleDisable",
-    scheduleIdInputSchema,
-    {
-      structuredDescription: "Machine-readable disabled schedule",
-      textDescription: "Readable disabled schedule",
-      success: scheduleDisableSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        disabled: (schedule) => outputText("已停用运行计划", schedule),
-      },
-      textFailures: failureText,
-      handler: scheduleDisableHandler,
-    },
-  );
-
-  const scheduleEnableSuccess = {
-    enabled: {
-      description: "已启用的运行计划",
-      exitCode: 0,
-      schema: scheduleSchema,
-    },
-  } as const;
-  const scheduleEnableHandler: Handler<
-    "scheduleEnable",
-    typeof scheduleIdInputSchema,
-    typeof scheduleEnableSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].schedules[":scheduleId"].enable.$post({
-        param: input,
-      });
-    if (response.status === 200)
-      return outcome.data.enabled(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行计划启用状态。");
-  };
-  const scheduleEnableOutputs = businessOutputs(
-    "scheduleEnable",
-    scheduleIdInputSchema,
-    {
-      structuredDescription: "Machine-readable enabled schedule",
-      textDescription: "Readable enabled schedule",
-      success: scheduleEnableSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        enabled: (schedule) => outputText("已启用运行计划", schedule),
-      },
-      textFailures: failureText,
-      handler: scheduleEnableHandler,
-    },
-  );
-
-  const scheduleRemoveSuccess = {
-    removed: {
-      description: "已移除的运行计划",
-      exitCode: 0,
-      schema: scheduleDeleteResultSchema,
-    },
-  } as const;
-  const scheduleRemoveHandler: Handler<
-    "scheduleRemove",
-    typeof scheduleIdInputSchema,
-    typeof scheduleRemoveSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .bins[":binId"].schedules[":scheduleId"].$delete({
-        param: input,
-      });
-    if (response.status === 200)
-      return outcome.data.removed(await response.json());
-    if (response.status === 400 || response.status === 404)
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的运行计划移除状态。");
-  };
-  const scheduleRemoveOutputs = businessOutputs(
-    "scheduleRemove",
-    scheduleIdInputSchema,
-    {
-      structuredDescription: "Machine-readable removed schedule",
-      textDescription: "Readable removed schedule",
-      success: scheduleRemoveSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        removed: ({ scheduleId }) => text.line("已移除运行计划：" + scheduleId),
-      },
-      textFailures: failureText,
-      handler: scheduleRemoveHandler,
-    },
-  );
-
-  const archiveItemSuccess = {
-    found: {
-      description: "归档条目及观察历史",
-      exitCode: 0,
-      schema: archiveItemReadSchema,
-    },
-  } as const;
-  const archiveItemHandler: Handler<
-    "archiveItem",
-    typeof archiveItemInputSchema,
-    typeof archiveItemSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.items[":itemId"].$get({
-        param: { itemId: input.itemId },
-        query: {
-          ...(input.binId === undefined ? {} : { binId: input.binId }),
-          ...(input.asOf === undefined ? {} : { asOf: input.asOf }),
-        },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档条目读取状态。");
-  };
-  const archiveItemOutputs = businessOutputs(
-    "archiveItem",
-    archiveItemInputSchema,
-    {
-      structuredDescription: "Machine-readable archive item",
-      textDescription: "Readable archive item",
-      success: archiveItemSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: (item) => outputText("归档条目", item) },
-      textFailures: failureText,
-      handler: archiveItemHandler,
-    },
-  );
-
-  const archiveDeleteSuccess = {
-    deleted: {
-      description: "已删除的归档条目",
-      exitCode: 0,
-      schema: archiveItemDeletionResultSchema,
-    },
-  } as const;
-  const archiveDeleteHandler: Handler<
-    "archiveDelete",
-    typeof archiveDeleteInputSchema,
-    typeof archiveDeleteSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.items[":itemId"].$delete({
-        param: { itemId: input.itemId },
-      });
-    if (response.status === 200)
-      return outcome.data.deleted(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档条目删除状态。");
-  };
-  const archiveDeleteOutputs = businessOutputs(
-    "archiveDelete",
-    archiveDeleteInputSchema,
-    {
-      structuredDescription: "Machine-readable archive deletion result",
-      textDescription: "Readable archive deletion result",
-      success: archiveDeleteSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        deleted: ({ itemId, deletedItemIds }) =>
-          text.line(
-            "已删除归档条目：" +
-              itemId +
-              "；本次共删除 " +
-              String(deletedItemIds.length) +
-              " 项，包含各 bin 当前未撤回声明指向的条目。",
-          ),
-      },
-      textFailures: failureText,
-      handler: archiveDeleteHandler,
-    },
-  );
-
-  const archiveTimelineSuccess = {
-    found: {
-      description: "一页观察时间线",
-      exitCode: 0,
-      schema: archiveTimelinePageSchema,
-    },
-  } as const;
-  const archiveTimelineHandler: Handler<
-    "archiveTimeline",
-    typeof archiveTimelineInputSchema,
-    typeof archiveTimelineSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.items[":itemId"].timeline.$get({
-        param: { itemId: input.itemId },
-        query: {
-          ...(input.binId === undefined ? {} : { binId: input.binId }),
-          ...(input.asOf === undefined ? {} : { asOf: input.asOf }),
-          ...(input.limit === undefined ? {} : { limit: input.limit }),
-          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-        },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的时间线读取状态。");
-  };
-  const archiveTimelineOutputs = businessOutputs(
-    "archiveTimeline",
-    archiveTimelineInputSchema,
-    {
-      structuredDescription: "Machine-readable observation timeline",
-      textDescription: "Readable observation timeline",
-      success: archiveTimelineSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: (timeline) => outputText("观察时间线", timeline) },
-      textFailures: failureText,
-      handler: archiveTimelineHandler,
-    },
-  );
-
-  const archiveRelationsSuccess = {
-    found: {
-      description: "一页入向或出向关系",
-      exitCode: 0,
-      schema: archiveRelationPageSchema,
-    },
-  } as const;
-  const archiveRelationsHandler: Handler<
-    "archiveRelations",
-    typeof archiveRelationsInputSchema,
-    typeof archiveRelationsSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.items[":itemId"].relations.$get({
-        param: { itemId: input.itemId },
-        query: {
-          binId: input.binId,
-          direction: input.direction,
-          ...(input.asOf === undefined ? {} : { asOf: input.asOf }),
-          ...(input.limit === undefined ? {} : { limit: input.limit }),
-          ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
-        },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的关系读取状态。");
-  };
-  const archiveRelationsOutputs = businessOutputs(
-    "archiveRelations",
-    archiveRelationsInputSchema,
-    {
-      structuredDescription: "Machine-readable object relations",
-      textDescription: "Readable object relations",
-      success: archiveRelationsSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: (page) => outputText("对象关系", page) },
-      textFailures: failureText,
-      handler: archiveRelationsHandler,
-    },
-  );
-
-  const archiveRevisionSuccess = {
-    found: {
-      description: "不可变内容版本",
-      exitCode: 0,
-      schema: archiveRevisionReadSchema,
-    },
-  } as const;
-  const archiveRevisionHandler: Handler<
-    "archiveRevision",
-    typeof archiveRevisionInputSchema,
-    typeof archiveRevisionSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.revisions[":revisionId"].$get({
-        param: { revisionId: input.revisionId },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档版本读取状态。");
-  };
-  const archiveRevisionOutputs = businessOutputs(
-    "archiveRevision",
-    archiveRevisionInputSchema,
-    {
-      structuredDescription: "Machine-readable content revision",
-      textDescription: "Readable content revision",
-      success: archiveRevisionSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: (revision) => outputText("内容版本", revision) },
-      textFailures: failureText,
-      handler: archiveRevisionHandler,
-    },
-  );
-
-  const archiveRevisionDiffSuccess = {
-    found: {
-      description: "内容版本差异",
-      exitCode: 0,
-      schema: archiveRevisionDiffSchema,
-    },
-  } as const;
-  const archiveRevisionDiffHandler: Handler<
-    "archiveRevisionDiff",
-    typeof archiveRevisionDiffInputSchema,
-    typeof archiveRevisionDiffSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.revisions[":firstRevisionId"].diff[":secondRevisionId"].$get({
-        param: {
-          firstRevisionId: input.firstRevisionId,
-          secondRevisionId: input.secondRevisionId,
-        },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档版本比较状态。");
-  };
-  const archiveRevisionDiffOutputs = businessOutputs(
-    "archiveRevisionDiff",
-    archiveRevisionDiffInputSchema,
-    {
-      structuredDescription: "Machine-readable content revision diff",
-      textDescription: "Readable content revision diff",
-      success: archiveRevisionDiffSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: (diff) => outputText("内容版本差异", diff) },
-      textFailures: failureText,
-      handler: archiveRevisionDiffHandler,
-    },
-  );
-
-  const archiveCommitSuccess = {
-    found: {
-      description: "归档提交依据",
-      exitCode: 0,
-      schema: archiveCommitSchema,
-    },
-  } as const;
-  const archiveCommitHandler: Handler<
-    "archiveCommit",
-    typeof archiveCommitInputSchema,
-    typeof archiveCommitSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .archives.commits[":commitId"].$get({
-        param: { commitId: input.commitId },
-      });
-    if (response.status === 200)
-      return outcome.data.found(await response.json());
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档提交读取状态。");
-  };
-  const archiveCommitOutputs = businessOutputs(
-    "archiveCommit",
-    archiveCommitInputSchema,
-    {
-      structuredDescription: "Machine-readable archive commit",
-      textDescription: "Readable archive commit",
-      success: archiveCommitSuccess,
-      failures: failureSchemas,
-      textSuccess: { found: (commit) => outputText("归档提交", commit) },
-      textFailures: failureText,
-      handler: archiveCommitHandler,
-    },
-  );
-
-  const archiveResourceSuccess = {
-    downloaded: {
-      description: "归档资源元信息与本地保存位置",
-      exitCode: 0,
-      schema: archiveResourceMetadataSchema.extend({
-        savedTo: z.string(),
-      }),
-    },
-  } as const;
-  const archiveResourceHandler: Handler<
-    "archiveResource",
-    typeof archiveResourceInputSchema,
-    typeof archiveResourceSuccess,
-    typeof failureSchemas
-  > = async ({ input, dependencies, outcome }) => {
-    const response = await dependencies
-      .createClient()
-      .resources[":resourceId"].$get({
-        param: { resourceId: input.resourceId },
-      });
-    if (response.status === 200) {
-      const checkedMetadata = archiveResourceMetadataSchema.safeParse({
-        resourceId:
-          response.headers.get("x-binny-resource-id") ?? input.resourceId,
-        sha256: response.headers.get("etag")?.replace(/^"|"$/gu, ""),
-        mediaType: response.headers.get("content-type"),
-        size: Number(response.headers.get("content-length")),
-      });
-      if (!checkedMetadata.success) {
-        throw new Error("服务返回的归档资源元信息无效。");
-      }
-      await saveResourceBody(response, input.saveTo);
-      return outcome.data.downloaded({
-        ...checkedMetadata.data,
-        savedTo: input.saveTo,
-      });
-    }
-    if (
-      response.status === 400 ||
-      response.status === 404 ||
-      response.status === 409 ||
-      response.status === 503
-    )
-      return outcome.failure.apiError((await response.json()).error);
-    throw new Error("服务返回了未声明的归档资源读取状态。");
-  };
-  const archiveResourceOutputs = businessOutputs(
-    "archiveResource",
-    archiveResourceInputSchema,
-    {
-      structuredDescription: "Machine-readable saved archive resource",
-      textDescription: "Readable saved archive resource",
-      success: archiveResourceSuccess,
-      failures: failureSchemas,
-      textSuccess: {
-        downloaded: ({ savedTo, size }) =>
-          text.line(`已保存归档资源至 ${savedTo}（${size} 字节）。`),
-      },
-      textFailures: failureText,
-      handler: archiveResourceHandler,
-    },
-  );
-
-  let getFullContract:
-    | (() => {
-        readonly grammar: unknown;
-        readonly manifest: unknown;
-      })
-    | undefined;
-  const cliContractSuccess = {
-    exported: {
-      description: "Complete installed CLI grammar and manifest",
-      exitCode: 0,
-      schema: z.object({ grammar: z.unknown(), manifest: z.unknown() }),
-    },
-  } as const;
-  const cliContractOutputs = define.outputModes(
-    "cliContract",
-    emptyInputSchema,
-    (mode) => ({
-      default: "structured",
-      modes: {
-        structured: mode.atomic({
-          description: "Complete installed CLI contract",
-          format: "structured",
-          success: { kind: "data", variants: cliContractSuccess },
-          failures: {},
-          handler: ({ outcome }) => {
-            if (getFullContract === undefined)
-              throw new Error("The CLI contract is not ready.");
-            return outcome.data.exported(getFullContract());
-          },
-        }),
-      },
-    }),
-  );
 
   const contract = define({
     root: "cli",
     help: helpCapability({
       shortAlias: "-h",
       headings: {
-        usage: "用法",
-        commands: "命令",
-        arguments: "参数",
-        options: "选项",
+        usage: "Usage",
+        commands: "Commands",
+        arguments: "Arguments",
+        options: "Options",
         schema: "Schema",
         examples: "Examples",
       },
       wording: {
-        commandPlaceholder: "命令",
-        choices: "候选：{choices}",
-        default: "默认：{value}",
+        commandPlaceholder: "command",
+        outputModePlaceholder: "mode",
+        choices: "{usage} (choices: {choices})",
+        default: "{usage} (default: {value})",
+        choicesAndDefault: "{usage} (choices: {choices}, default: {value})",
+        list: "{left}, {right}",
         countAtLeast: "Provide at least {min} of: {fields}",
         countExactly:
           "Choose exactly {count} from these input sources: {fields}",
@@ -3458,13 +1576,12 @@ function createCliContract(identity: CliCommandIdentity) {
       description: text.line("Query the installed CLI contract offline."),
     }),
     usageFailureExitCode: 2,
-    commands: addApiUrlOption({
+    commands: {
       cli: {
         kind: "rootGroup",
         name: identity.commandName,
-        description: "配置和管理 Binny 垃圾桶。",
+        description: "Manage Binny and query its archive.",
         helpSupplement: text.lines([
-          "联网命令可在具体命令后添加 --url <服务地址>；未指定时读取 BINNY_API_URL，否则使用 http://localhost:3000。",
           "Use binny --schema to browse the offline command catalog, or --schema=<target> to read input, output, failure, and wire schemas; binny contract exports the complete contract.",
         ]),
       },
@@ -3485,7 +1602,8 @@ function createCliContract(identity: CliCommandIdentity) {
         kind: "commandGroup",
         parent: "cli",
         name: "service",
-        description: "发现服务版本、能力和公开查询契约。",
+        description:
+          "Discover the service version, capabilities, and public query contract.",
         helpSupplement: text.lines([
           "Examples:",
           `  ${identity.commandName} service info`,
@@ -3497,21 +1615,21 @@ function createCliContract(identity: CliCommandIdentity) {
         kind: "commandGroup",
         parent: "cli",
         name: "run",
-        description: "触发已声明的动作并查询运行结果。",
+        description: "Trigger declared actions and inspect runs.",
       },
       human: {
         kind: "commandGroup",
         parent: "cli",
         name: "human",
-        description: "开启或关闭浏览器人工维护会话。",
+        description: "Open, inspect, or close human browser sessions.",
       },
       schedule: {
         kind: "commandGroup",
         parent: "cli",
         name: "schedule",
-        description: "管理运行计划。",
+        description: "Manage run schedules.",
       },
-      ...command("serviceInfo")({
+      ...define.command("serviceInfo")({
         kind: "command",
         parent: "service",
         name: "info",
@@ -3519,11 +1637,43 @@ function createCliContract(identity: CliCommandIdentity) {
         helpSupplement: text.lines([
           "Use service query-contract --operation search to read the current service's search rules, or --operation batch-read to read its exact-read rules.",
         ]),
-        fields: {},
-        input: emptyInputSchema,
-        outputs: serviceInfoOutputs,
+        fields: onlineFields({}),
+        input: onlineInput(emptyInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                discovered: {
+                  description: "Service metadata and contract links",
+                  exitCode: 0,
+                  schema: serviceMetadataSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: async ({ dependencies, outcome }) => {
+              const metadata = await dependencies.getServiceMetadata();
+              if (!metadata.ok) return outcome.failure.apiError(metadata.error);
+              return outcome.data.discovered(metadata.metadata);
+            },
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable service metadata",
+              }),
+              text: execution.text({
+                description: "Readable service metadata",
+                success: { discovered: serviceMetadataText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("serviceQueryContract")({
+      ...define.command("serviceQueryContract")({
         kind: "command",
         parent: "service",
         name: "query-contract",
@@ -3531,23 +1681,24 @@ function createCliContract(identity: CliCommandIdentity) {
           "Read the connected service's search and batch-read query rules.",
         helpSupplement: text.lines([
           "Reads /meta/query from the selected service. The response carries the service version and the contract version returned by that service.",
-          "Uses the same service selection as other online commands: --url, then BINNY_API_URL, then http://localhost:3000.",
           "Without --operation and --part, returns search and batch-read request and response schemas. Narrow the selection to avoid unrelated large schemas.",
           "This command never falls back to the installed CLI's local declarations. Offline --schema and binny contract describe only the installed CLI.",
           "Fails with a structured error when the service is unreachable, its contract is invalid, or the selected operation or part is not declared.",
         ]),
-        fields: {
+        fields: onlineFields({
           operation: {
             kind: "valueOption",
+            placeholder: "operation",
             longOption: "--operation",
             description: "Limit discovery to search or batch-read",
           },
           part: {
             kind: "valueOption",
+            placeholder: "part",
             longOption: "--part",
             description: "Limit discovery to the request or response schema",
           },
-        },
+        }),
         examples: [
           { input: { operation: "search" } },
           { input: { operation: "batch-read", part: "request" } },
@@ -3556,19 +1707,57 @@ function createCliContract(identity: CliCommandIdentity) {
             outputMode: "text",
           },
         ],
-        input: serviceQueryContractInputSchema,
-        outputs: serviceQueryContractOutputs,
+        input: onlineInput(serviceQueryContractInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                discovered: {
+                  description:
+                    "Selected archive query contract declared by the service",
+                  exitCode: 0,
+                  schema: serviceQueryContractOutputSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: async ({ input, dependencies, outcome }) => {
+              const read = await readServiceQueryContract(dependencies);
+              if (!read.ok) return outcome.failure.apiError(read.error);
+              const data = serviceQueryContractData(
+                read,
+                input.operation,
+                input.part,
+              );
+              if ("code" in data) return outcome.failure.apiError(data);
+              return outcome.data.discovered(data);
+            },
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable selected service query contract",
+              }),
+              text: execution.text({
+                description: "Readable selected service query contract",
+                success: { discovered: serviceQueryContractText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("archiveSearch")({
+      ...define.command("archiveSearch")({
         kind: "command",
         parent: "archive",
         name: "search",
         description:
           "Search archived items with literal text groups and optional bin, extension, time-window, distribution, and related-item options.",
         helpSupplement: text.lines([
-          "Provide exactly one request source: --query <json>, --query-file <path>, or --query-stdin.",
           "Examples validate the CLI input contract only; the service still validates the search request JSON.",
-          "File and stdin examples expect a request prepared as described in the README; native examples do not carry file contents or stdin bytes.",
+          "For the search request format, run binny service query-contract --operation search --part request. File and stdin examples require the request JSON as input.",
           "Text matching is case-insensitive and literal. Values in one group use OR; multiple groups use AND.",
           "Extension filters require an explicit bin and the sourceAdapterId declared by bin extension-fields <bin-id>. String, number, integer, and boolean fields use eq/in; scalar arrays use has/hasAny. All filters combine with AND; missing and null extension values do not match.",
           "Optional related reads ({ sourceAdapterId, include }) resolve adapter-declared searchRelations in each matched bin view and snapshot without changing matches, order, counts, or cursors, returning deduplicated full revisions in relatedRevisions.",
@@ -3619,25 +1808,27 @@ function createCliContract(identity: CliCommandIdentity) {
           { input: { queryFile: "./search.json" } },
           { input: { queryStdin: true } },
         ],
-        fields: {
+        fields: onlineFields({
           query: {
             kind: "valueOption",
-            longOption: "--query",
+            placeholder: "json",
+            longOption: queryOption,
             description:
               'Fixed search request JSON. Time windows use [from, until) bounds (local calendar dates with timeZone, or explicit-offset instants without timeZone); candidates sort by observedAt descending without a timeWindow or by timeWindow.field descending with one. Distribution groups sort by key ascending ("key", default) or numeric itemCount descending ("count"). Optional related reads ({ sourceAdapterId, include }) resolve adapter-declared searchRelations within matched bin views and return deduplicated full revisions in relatedRevisions. Reuse snapshot.asOf for a consistent cut; use top-level nextCursor for candidate pages or distribution.nextCursor for distribution pages.',
           },
           queryFile: {
             kind: "valueOption",
-            longOption: "--query-file",
+            placeholder: "path",
+            longOption: queryFileOption,
             description:
               "Read the fixed search request from a UTF-8 JSON file.",
           },
           queryStdin: {
             kind: "flag",
-            longOption: "--query-stdin",
+            longOption: queryStdinOption,
             description: "Read the fixed search request from standard input.",
           },
-        },
+        }),
         usageConstraints: [
           {
             kind: "count",
@@ -3646,10 +1837,142 @@ function createCliContract(identity: CliCommandIdentity) {
             max: 1,
           },
         ],
-        input: archiveSearchCliInputSchema,
-        outputs: archiveSearchOutputs,
+        input: onlineInput(archiveSearchCliInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Archive search results page",
+                  exitCode: 0,
+                  schema: archiveSearchPageSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: async ({ input, dependencies, outcome }) => {
+              let source: string;
+              if (input.query !== undefined) {
+                source = input.query;
+              } else if (input.queryFile !== undefined) {
+                try {
+                  source = await readFile(input.queryFile, "utf8");
+                } catch (error) {
+                  const detail =
+                    error instanceof Error ? error.message : String(error);
+                  return outcome.failure.apiError({
+                    code: "invalid_input",
+                    message: `Cannot read search request file: ${detail}`,
+                    path: ["queryFile"],
+                  });
+                }
+              } else if (input.queryStdin === true) {
+                try {
+                  if (dependencies.readStdin === undefined)
+                    throw new Error("Standard input is not available.");
+                  source = await dependencies.readStdin();
+                } catch (error) {
+                  const detail =
+                    error instanceof Error ? error.message : String(error);
+                  return outcome.failure.apiError({
+                    code: "invalid_input",
+                    message: `Cannot read search request from standard input: ${detail}`,
+                    path: ["queryStdin"],
+                  });
+                }
+              } else {
+                throw new Error(
+                  "The archive search source constraint was bypassed.",
+                );
+              }
+
+              let request: unknown;
+              try {
+                request = JSON.parse(source) as unknown;
+              } catch {
+                return outcome.failure.apiError({
+                  code: "invalid_input" as const,
+                  message: "Search request must be valid JSON.",
+                  path: ["query"],
+                });
+              }
+              const checked = archiveSearchInputSchema.safeParse(request);
+              if (!checked.success) {
+                const issue = archiveSearchInputIssue(
+                  request,
+                  checked.error.issues,
+                );
+                const failure = validationFailure(
+                  issue === undefined ? checked.error.issues : [issue],
+                  { preserveOriginalMessage: true },
+                );
+                const diagnostic = archiveSearchInputDiagnostic(request, issue);
+                return outcome.failure.apiError({
+                  ...failure.error,
+                  ...(diagnostic === undefined ? {} : { diagnostic }),
+                });
+              }
+              const compatibilityFailure = await queryCompatibilityFailure(
+                dependencies,
+                serviceCapabilities.archiveSearch,
+              );
+              if (compatibilityFailure !== undefined) {
+                return outcome.failure.apiError(compatibilityFailure);
+              }
+              const response = await dependencies
+                .createClient()
+                .archives.search.$post({ json: checked.data });
+              if (response.status === 200)
+                return outcome.data.found(await response.json());
+              if (response.status === 400 || response.status === 422)
+                return outcome.failure.apiError((await response.json()).error);
+              throw new Error(
+                "The service returned an undocumented status for archive search.",
+              );
+            },
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable archive search page",
+              }),
+              text: execution.text({
+                description: "Readable archive search page",
+                success: { found: archiveSearchPageText },
+                failures: {
+                  apiError: (error, { input }) => {
+                    if (
+                      error.code === "invalid_input" &&
+                      "path" in error &&
+                      error.path?.length === 1
+                    ) {
+                      const [field] = error.path;
+                      if (
+                        field === "query" ||
+                        field === "queryFile" ||
+                        field === "queryStdin"
+                      ) {
+                        // Invalid JSON retains the wire key "query" for every input source.
+                        const option =
+                          input.queryFile !== undefined
+                            ? queryFileOption
+                            : input.queryStdin === true
+                              ? queryStdinOption
+                              : queryOption;
+                        return apiErrorText(error, option);
+                      }
+                    }
+                    return apiErrorText(error);
+                  },
+                },
+              }),
+            },
+          };
+        },
       }),
-      ...command("archiveBatchRead")({
+      ...define.command("archiveBatchRead")({
         kind: "command",
         parent: "archive",
         name: "batch-read",
@@ -3660,27 +1983,149 @@ function createCliContract(identity: CliCommandIdentity) {
           "A request accepts 1 to 50 references and returns every result in input order, including duplicates and unreadable references. Complete responses are limited to 16 MiB; split the request into smaller batches if it exceeds the limit, or read an oversized single revision directly with archive revision <revision-id>.",
           "Stored body representations are returned in full. Missing media is reported per resource and does not prevent an available body from being read.",
         ]),
-        fields: {
+        fields: onlineFields({
           references: {
             kind: "valueOption",
-            longOption: "--references",
+            placeholder: "json",
+            longOption: referencesOption,
             description:
               "JSON array of exact references copied from archive search results.",
           },
+        }),
+        input: onlineInput(archiveBatchReadCliInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                read: {
+                  description:
+                    "One exact read result for every supplied reference",
+                  exitCode: 0,
+                  schema: archiveBatchReadResponseSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: async ({ input, dependencies, outcome }) => {
+              let request: unknown;
+              try {
+                request = {
+                  references: JSON.parse(input.references) as unknown,
+                };
+              } catch {
+                return outcome.failure.apiError({
+                  code: "invalid_input",
+                  message: "Batch read references must be valid JSON.",
+                  path: ["references"],
+                });
+              }
+              const checked = archiveBatchReadInputSchema.safeParse(request);
+              if (!checked.success) {
+                const failure = validationFailure(checked.error.issues, {
+                  preserveOriginalMessage: true,
+                });
+                const diagnostic = archiveBatchReadInputDiagnostic(
+                  request,
+                  checked.error.issues[0],
+                );
+                return outcome.failure.apiError({
+                  ...failure.error,
+                  ...(diagnostic === undefined ? {} : { diagnostic }),
+                });
+              }
+              const compatibilityFailure = await queryCompatibilityFailure(
+                dependencies,
+                serviceCapabilities.archiveBatchRead,
+              );
+              if (compatibilityFailure !== undefined) {
+                return outcome.failure.apiError(compatibilityFailure);
+              }
+              const response = await dependencies
+                .createClient()
+                .archives["batch-read"].$post({ json: checked.data });
+              if (response.status === 200)
+                return outcome.data.read(await response.json());
+              if (
+                response.status === 400 ||
+                response.status === 413 ||
+                response.status === 422 ||
+                response.status === 503
+              )
+                return outcome.failure.apiError((await response.json()).error);
+              throw new Error(
+                "The service returned an undeclared batch-read status.",
+              );
+            },
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable exact revision read",
+              }),
+              text: execution.text({
+                description: "Readable exact revision read",
+                success: { read: archiveBatchReadText },
+                failures: {
+                  apiError: (error) =>
+                    apiErrorText(
+                      error,
+                      error.code === "invalid_input" &&
+                        "path" in error &&
+                        error.path?.length === 1 &&
+                        error.path[0] === "references"
+                        ? referencesOption
+                        : undefined,
+                    ),
+                },
+              }),
+            },
+          };
         },
-        input: archiveBatchReadCliInputSchema,
-        outputs: archiveBatchReadOutputs,
       }),
-      ...command("binList")({
+      ...define.command("binList")({
         kind: "command",
         parent: "bin",
         name: "list",
-        description: "列出已配置的 bin。",
-        input: emptyInputSchema,
-        fields: {},
-        outputs: binListOutputs,
+        description: "List configured bins.",
+        fields: onlineFields({}),
+        input: onlineInput(emptyInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                listed: {
+                  description: "List of bins",
+                  exitCode: 0,
+                  schema: cliBinListSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(async ({ dependencies, outcome }) => {
+              const response = await dependencies.createClient().bins.$get();
+              const result = await response.json();
+              return outcome.data.listed({ bins: [...result.bins] });
+            }),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable bin list",
+              }),
+              text: execution.text({
+                description: "Readable bin list",
+                success: { listed: binListText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("binGet")({
+      ...define.command("binGet")({
         kind: "command",
         parent: "bin",
         name: "get",
@@ -3690,11 +2135,60 @@ function createCliContract(identity: CliCommandIdentity) {
           "An online runtime connection with a stopped browser is normal: browser runtimes start and stop their browser on demand.",
           "A completed run or current snapshot freshness does not imply complete historical coverage.",
         ]),
-        fields: { id: { kind: "positional", description: "bin 标识" } },
-        input: binIdInputSchema,
-        outputs: binGetOutputs,
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+        }),
+        input: onlineInput(binIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Bin configuration and status",
+                  exitCode: 0,
+                  schema: cliBinDetailsSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].$get({ param: { binId: input.id } });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading the bin.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable bin configuration and status",
+              }),
+              text: execution.text({
+                description: "Readable bin configuration and status",
+                success: { found: binDetailsText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("binActions")({
+      ...define.command("binActions")({
         kind: "command",
         parent: "bin",
         name: "actions",
@@ -3702,17 +2196,72 @@ function createCliContract(identity: CliCommandIdentity) {
         helpSupplement: text.lines([
           "Discovery reads saved declarations only. Inspect an action description before running it; actions may access their source or write archived content.",
         ]),
-        fields: {
-          id: { kind: "positional", description: "Bin identifier" },
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin identifier",
+          },
           action: {
             kind: "positional",
+            placeholder: "action",
             description: "Optional declared action name",
           },
+        }),
+        input: onlineInput(binActionsInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                discovered: {
+                  description:
+                    "Action names or one selected action declaration",
+                  exitCode: 0,
+                  schema: cliBinActionDiscoverySchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].actions.$get({
+                    param: { binId: input.id },
+                    query:
+                      input.action === undefined
+                        ? {}
+                        : { action: input.action },
+                  });
+                if (response.status === 200)
+                  return outcome.data.discovered(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while listing bin actions.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable action descriptions",
+              }),
+              text: execution.text({
+                description: "Readable action descriptions",
+                success: { discovered: actionDiscoveryText },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: binActionsInputSchema,
-        outputs: binActionsOutputs,
       }),
-      ...command("binExtensionFields")({
+      ...define.command("binExtensionFields")({
         kind: "command",
         parent: "bin",
         name: "extension-fields",
@@ -3721,11 +2270,63 @@ function createCliContract(identity: CliCommandIdentity) {
           "This reads the saved adapter declaration and does not contact the source.",
           "Use the returned top-level field names and operations in archive search with an explicit bin scope.",
         ]),
-        fields: { id: { kind: "positional", description: "Bin identifier" } },
-        input: binIdInputSchema,
-        outputs: binExtensionFieldsOutputs,
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin identifier",
+          },
+        }),
+        input: onlineInput(binIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                discovered: {
+                  description:
+                    "Declared extension fields and supported operations",
+                  exitCode: 0,
+                  schema: sourceAdapterExtensionFieldsDiscoverySchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"]["extension-fields"].$get({
+                    param: { binId: input.id },
+                  });
+                if (response.status === 200)
+                  return outcome.data.discovered(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undeclared extension-field status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable extension-field declaration",
+              }),
+              text: execution.text({
+                description: "Readable extension-field declaration",
+                success: { discovered: extensionFieldsText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("binConfigSchema")({
+      ...define.command("binConfigSchema")({
         kind: "command",
         parent: "bin",
         name: "config-schema",
@@ -3733,36 +2334,94 @@ function createCliContract(identity: CliCommandIdentity) {
         helpSupplement: text.lines([
           "This command reads the saved schema declaration only and does not contact the source.",
         ]),
-        fields: { id: { kind: "positional", description: "Bin identifier" } },
-        input: binIdInputSchema,
-        outputs: binConfigSchemaOutputs,
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin identifier",
+          },
+        }),
+        input: onlineInput(binIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                discovered: {
+                  description: "Configuration schema declaration",
+                  exitCode: 0,
+                  schema: cliBinConfigSchemaDiscoverySchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"]["config-schema"].$get({
+                    param: { binId: input.id },
+                  });
+                if (response.status === 200)
+                  return outcome.data.discovered(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undeclared schema status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable configuration schema",
+              }),
+              text: execution.text({
+                description: "Readable configuration schema",
+                success: { discovered: binConfigSchemaText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("binUpdate")({
+      ...define.command("binUpdate")({
         kind: "command",
         parent: "bin",
         name: "update",
         description:
           "Update access identity, persistent configuration, or runtime sleep policy.",
-        fields: {
-          id: { kind: "positional", description: "bin 标识" },
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
           identityId: {
             kind: "valueOption",
+            placeholder: "identity-id",
             longOption: "--identity",
-            description: "访问身份标识",
+            description: "Access identity ID",
           },
           config: {
             kind: "valueOption",
+            placeholder: "json",
             longOption: "--config",
             description:
               "Persistent configuration JSON; see bin config-schema <bin-id> for its schema.",
           },
           idleTimeoutSeconds: {
             kind: "valueOption",
-            longOption: "--idle-timeout-seconds",
+            placeholder: "seconds",
+            longOption: idleTimeoutOption,
             description:
               "Idle seconds before runtime container sleep; 0 sleeps right after work finishes, disabled keeps resident",
           },
-        },
+        }),
         usageConstraints: [
           {
             kind: "count",
@@ -3770,37 +2429,279 @@ function createCliContract(identity: CliCommandIdentity) {
             min: 1,
           },
         ],
-        input: binUpdateInputSchema,
-        outputs: binUpdateOutputs,
+        input: onlineInput(binUpdateInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                updated: {
+                  description: "Updated bin configuration and status",
+                  exitCode: 0,
+                  schema: cliBinDetailsSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const { id, idleTimeoutSeconds, ...fields } = input;
+                const runtimeSleepIdleTimeout =
+                  idleTimeoutSeconds === undefined
+                    ? undefined
+                    : parseIdleTimeoutOption(idleTimeoutSeconds);
+                if (
+                  runtimeSleepIdleTimeout !== undefined &&
+                  "error" in runtimeSleepIdleTimeout
+                )
+                  return outcome.failure.apiError(
+                    runtimeSleepIdleTimeout.error,
+                  );
+                const patch = {
+                  ...fields,
+                  ...(runtimeSleepIdleTimeout === undefined
+                    ? {}
+                    : {
+                        runtimeSleep: {
+                          idleTimeoutSeconds: runtimeSleepIdleTimeout.value,
+                        },
+                      }),
+                };
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].$patch({
+                    param: { binId: id },
+                    json: patch,
+                  });
+                if (response.status === 200)
+                  return outcome.data.updated(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while updating the bin.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable updated bin configuration",
+              }),
+              text: execution.text({
+                description: "Readable updated bin configuration",
+                success: { updated: binDetailsText },
+                failures: {
+                  apiError: (error, { input }) =>
+                    apiErrorText(
+                      error,
+                      input.idleTimeoutSeconds !== undefined &&
+                        error.code === "invalid_input" &&
+                        "path" in error &&
+                        error.path?.length === 2 &&
+                        error.path[0] === "runtimeSleep" &&
+                        error.path[1] === "idleTimeoutSeconds"
+                        ? idleTimeoutOption
+                        : undefined,
+                    ),
+                },
+              }),
+            },
+          };
+        },
       }),
-      ...command("binDisable")({
+      ...define.command("binDisable")({
         kind: "command",
         parent: "bin",
         name: "disable",
-        description: "停用信源适配器配置，但保留已归档内容。",
-        fields: { id: { kind: "positional", description: "bin 标识" } },
-        input: binIdInputSchema,
-        outputs: binDisableOutputs,
+        description: "Disable a bin and retain its archived content.",
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+        }),
+        input: onlineInput(binIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                disabled: {
+                  description: "Disabled bin configuration and status",
+                  exitCode: 0,
+                  schema: cliBinDetailsSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].disable.$post({ param: { binId: input.id } });
+                if (response.status === 200)
+                  return outcome.data.disabled(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while disabling the bin.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable disabled bin configuration",
+              }),
+              text: execution.text({
+                description: "Readable disabled bin configuration",
+                success: { disabled: binDetailsText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("binEnable")({
+      ...define.command("binEnable")({
         kind: "command",
         parent: "bin",
         name: "enable",
-        description: "重新启用信源适配器配置。",
-        fields: { id: { kind: "positional", description: "bin 标识" } },
-        input: binIdInputSchema,
-        outputs: binEnableOutputs,
+        description: "Re-enable a bin.",
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+        }),
+        input: onlineInput(binIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                enabled: {
+                  description: "Enabled bin configuration and status",
+                  exitCode: 0,
+                  schema: cliBinDetailsSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].enable.$post({ param: { binId: input.id } });
+                if (response.status === 200)
+                  return outcome.data.enabled(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while enabling the bin.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable enabled bin configuration",
+              }),
+              text: execution.text({
+                description: "Readable enabled bin configuration",
+                success: { enabled: binDetailsText },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("binRemove")({
+      ...define.command("binRemove")({
         kind: "command",
         parent: "bin",
         name: "remove",
-        description: "移除配置，不删除已归档内容。",
-        fields: { id: { kind: "positional", description: "bin 标识" } },
-        input: binIdInputSchema,
-        outputs: binRemoveOutputs,
+        description: "Remove a bin and retain its archived content.",
+        fields: onlineFields({
+          id: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+        }),
+        input: onlineInput(binIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                removed: {
+                  description: "Removed bin configuration",
+                  exitCode: 0,
+                  schema: z.object({
+                    removed: z.literal(true),
+                    id: binIdSchema,
+                  }),
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].$delete({ param: { binId: input.id } });
+                if (response.status === 200)
+                  return outcome.data.removed(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while removing the bin.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable removed bin configuration",
+              }),
+              text: execution.text({
+                description: "Readable removed bin configuration",
+                success: {
+                  removed: ({ id }) =>
+                    text.line("Removed bin configuration: " + id),
+                },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("runTrigger")({
+      ...define.command("runTrigger")({
         kind: "command",
         parent: "run",
         name: "trigger",
@@ -3808,24 +2709,82 @@ function createCliContract(identity: CliCommandIdentity) {
         helpSupplement: text.lines([
           "The selected action may make network requests to its source and may write archived content. Inspect bin actions <bin-id> <action> before triggering it.",
         ]),
-        fields: {
-          binId: { kind: "positional", description: "Bin identifier" },
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin identifier",
+          },
           action: {
             kind: "positional",
+            placeholder: "action",
             description:
               "Declared action name; discover actions with bin actions <bin-id>",
           },
           params: {
             kind: "valueOption",
+            placeholder: "json",
             longOption: "--params",
             description:
               "JSON parameters for this run; use bin actions <bin-id> <action> to inspect the declaration",
           },
+        }),
+        input: onlineInput(runTriggerInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                triggered: {
+                  description: "Queued run",
+                  exitCode: 0,
+                  schema: manualRunSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].runs.$post({
+                    param: { binId: input.binId },
+                    json: { action: input.action, params: input.params ?? {} },
+                  });
+                if (response.status === 202)
+                  return outcome.data.triggered(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while triggering the run.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable queued run",
+              }),
+              text: execution.text({
+                description: "Readable queued run",
+                success: {
+                  triggered: (run) => outputText("Run triggered", run),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: runTriggerInputSchema,
-        outputs: runTriggerOutputs,
       }),
-      ...command("runList")({
+      ...define.command("runList")({
         kind: "command",
         parent: "run",
         name: "list",
@@ -3840,47 +2799,97 @@ function createCliContract(identity: CliCommandIdentity) {
           { input: { status: "failed", limit: "10" } },
           { input: { createdFrom: "2026-11-01T00:00:00Z" } },
         ],
-        fields: {
+        fields: onlineFields({
           binId: {
             kind: "valueOption",
+            placeholder: "bin-id",
             longOption: "--bin-id",
             description: "Limit results to one bin; defaults to all bins",
           },
           action: {
             kind: "valueOption",
+            placeholder: "action",
             longOption: "--action",
             description: "Filter by action name",
           },
           status: {
             kind: "valueOption",
+            placeholder: "status",
             longOption: "--status",
             description: "Filter by run status",
           },
           createdFrom: {
             kind: "valueOption",
+            placeholder: "timestamp",
             longOption: "--created-from",
             description: "Inclusive lower bound for run creation time",
           },
           createdBefore: {
             kind: "valueOption",
+            placeholder: "timestamp",
             longOption: "--created-before",
             description: "Exclusive upper bound for run creation time",
           },
           limit: {
             kind: "valueOption",
+            placeholder: "count",
             longOption: "--limit",
             description: "Rows per page; default 20, maximum 100",
           },
           cursor: {
             kind: "valueOption",
+            placeholder: "cursor",
             longOption: "--cursor",
             description: "Cursor returned by the previous page",
           },
+        }),
+        input: onlineInput(manualRunListQuerySchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                listed: {
+                  description: "Run summaries and next-page cursor",
+                  exitCode: 0,
+                  schema: manualRunListPageSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .runs.$get({ query: input });
+                if (response.status === 200)
+                  return outcome.data.listed(await response.json());
+                if (response.status === 400)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "Service returned an undeclared run-list status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable run list",
+              }),
+              text: execution.text({
+                description: "Readable run list",
+                success: { listed: runListText },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: manualRunListQuerySchema,
-        outputs: runListOutputs,
       }),
-      ...command("runGet")({
+      ...define.command("runGet")({
         kind: "command",
         parent: "run",
         name: "get",
@@ -3889,105 +2898,558 @@ function createCliContract(identity: CliCommandIdentity) {
           "When available, run get surfaces the failing or cancelled stage, target, and abortCause in result.error or report.",
           "abortCause distinguishes user_cancelled, source_request_timeout, and action_budget_exhausted only when direct evidence exists; underlying aborts without such evidence remain unknown.",
         ]),
-        fields: {
-          binId: { kind: "positional", description: "Bin ID" },
-          runId: { kind: "positional", description: "Run ID" },
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          runId: {
+            kind: "positional",
+            placeholder: "run-id",
+            description: "Run ID",
+          },
+        }),
+        input: onlineInput(runGetInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Run status and result",
+                  exitCode: 0,
+                  schema: manualRunSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].runs[":runId"].$get({
+                    param: { binId: input.binId, runId: input.runId },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "Service returned an undeclared run-detail status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable run details",
+              }),
+              text: execution.text({
+                description: "Readable run details",
+                success: { found: runDetailText },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: runGetInputSchema,
-        outputs: runGetOutputs,
       }),
-      ...command("runCancel")({
+      ...define.command("runCancel")({
         kind: "command",
         parent: "run",
         name: "cancel",
-        description: "请求取消运行并查看停止确认状态。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          runId: { kind: "positional", description: "运行标识" },
+        description: "Request run cancellation and inspect the stop status.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          runId: {
+            kind: "positional",
+            placeholder: "run-id",
+            description: "Run ID",
+          },
+        }),
+        input: onlineInput(runGetInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                cancellation: {
+                  description: "Cancellation request and stop status",
+                  exitCode: 0,
+                  schema: manualRunSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].runs[":runId"].cancel.$post({
+                    param: { binId: input.binId, runId: input.runId },
+                  });
+                if (response.status === 200)
+                  return outcome.data.cancellation(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while cancelling the run.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable run cancellation status",
+              }),
+              text: execution.text({
+                description: "Readable run cancellation status",
+                success: {
+                  cancellation: (run) =>
+                    outputText("Run cancellation status", run),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: runGetInputSchema,
-        outputs: runCancelOutputs,
       }),
-      ...command("humanOpen")({
+      ...define.command("humanOpen")({
         kind: "command",
         parent: "human",
         name: "open",
-        description: "开启同一持久浏览器的临时维护入口。",
-        fields: { binId: { kind: "positional", description: "bin 标识" } },
-        input: humanOpenInputSchema,
-        outputs: humanOpenOutputs,
+        description: "Open temporary access to the bin's persistent browser.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+        }),
+        input: onlineInput(humanOpenInputSchema),
+        outputs: ({ stream }) => {
+          const execution = stream({
+            records: {
+              waiting: {
+                description:
+                  "Waiting status while waking or handing over browser",
+                schema: humanOpenWaitingRecordSchema,
+              },
+              ready: {
+                description: "Ready native VNC connection details",
+                schema: humanOpenReadyRecordSchema,
+              },
+            },
+            failures: failureSchemas,
+            async *handler({ input, dependencies, outcome }) {
+              const compatibilityFailure =
+                await httpApiCompatibilityFailure(dependencies);
+              if (compatibilityFailure !== undefined) {
+                return outcome.failure.apiError(compatibilityFailure);
+              }
+              const { binId } = input;
+              const host = extractHostFromApiUrl(dependencies.apiUrl);
+              const client = dependencies.createClient();
+              const createdResponse = await client.bins[":binId"][
+                "human-sessions"
+              ].$post({
+                param: { binId },
+              });
+              if (
+                createdResponse.status === 400 ||
+                createdResponse.status === 404 ||
+                createdResponse.status === 409
+              ) {
+                return outcome.failure.apiError(
+                  (await createdResponse.json()).error,
+                );
+              }
+              if (createdResponse.status !== 201) {
+                throw new Error(
+                  "Service returned an undeclared human-session creation status.",
+                );
+              }
+              const created = await createdResponse.json();
+              const password = created.password;
+              let session: z.infer<typeof humanSessionSchema> = created;
+              let lastWaitingKey: string | undefined;
+              for (;;) {
+                if (session.status === "ready" && session.port !== undefined) {
+                  yield outcome.record.ready({
+                    sessionId: session.sessionId,
+                    binId: session.binId,
+                    status: "ready",
+                    host,
+                    port: session.port,
+                    password,
+                    requestedAt: session.requestedAt,
+                    updatedAt: session.updatedAt,
+                    readyAt: session.readyAt ?? session.updatedAt,
+                  });
+                  return outcome.streamSuccess();
+                }
+                if (session.status === "failed") {
+                  return outcome.failure.apiError(
+                    session.failure ?? {
+                      code: "human_session_failed",
+                      message: "Human session failed before becoming ready.",
+                    },
+                  );
+                }
+                if (
+                  session.status === "closed" ||
+                  session.status === "closing"
+                ) {
+                  return outcome.failure.apiError({
+                    code: "human_session_closed",
+                    message: "Human session closed before becoming ready.",
+                  });
+                }
+                if (
+                  session.status === "pending" ||
+                  session.status === "opening"
+                ) {
+                  const waitingKey = `${session.status}:${session.queueReason ?? ""}:${session.lastWakeError?.at ?? ""}`;
+                  if (waitingKey !== lastWaitingKey) {
+                    lastWaitingKey = waitingKey;
+                    yield outcome.record.waiting({
+                      sessionId: session.sessionId,
+                      binId: session.binId,
+                      status: session.status,
+                      ...(session.queueReason === undefined
+                        ? {}
+                        : { queueReason: session.queueReason }),
+                      ...(session.lastWakeError === undefined
+                        ? {}
+                        : { lastWakeError: session.lastWakeError }),
+                    });
+                  }
+                }
+                await delay(250);
+                const pollResponse = await client.bins[":binId"][
+                  "human-sessions"
+                ][":sessionId"].$get({
+                  param: { binId, sessionId: session.sessionId },
+                });
+                if (pollResponse.status === 200) {
+                  session = await pollResponse.json();
+                } else if (
+                  pollResponse.status === 400 ||
+                  pollResponse.status === 404
+                ) {
+                  return outcome.failure.apiError(
+                    (await pollResponse.json()).error,
+                  );
+                } else {
+                  throw new Error(
+                    "Service returned an undeclared human-session status.",
+                  );
+                }
+              }
+            },
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable human session stream",
+              }),
+              text: execution.text({
+                description: "Readable human session stream",
+                records: {
+                  waiting: humanOpenWaitingText,
+                  ready: humanOpenReadyText,
+                },
+                failures: failureText,
+                terminal: () => text.silent,
+              }),
+            },
+          };
+        },
       }),
-      ...command("humanGet")({
+      ...define.command("humanGet")({
         kind: "command",
         parent: "human",
         name: "get",
-        description: "读取浏览器人工会话状态。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          sessionId: { kind: "positional", description: "人工会话标识" },
+        description: "Read the status of a human browser session.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          sessionId: {
+            kind: "positional",
+            placeholder: "session-id",
+            description: "Human session ID",
+          },
+        }),
+        input: onlineInput(humanSessionInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Human session state",
+                  exitCode: 0,
+                  schema: humanSessionStateSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"]["human-sessions"][":sessionId"].$get({
+                    param: { binId: input.binId, sessionId: input.sessionId },
+                  });
+                if (response.status === 200) {
+                  const { port: _port, ...state } = await response.json();
+                  return outcome.data.found(
+                    humanSessionStateSchema.parse(state),
+                  );
+                }
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "Service returned an undeclared human-session status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable browser session state",
+              }),
+              text: execution.text({
+                description: "Readable browser session state",
+                success: {
+                  found: (session) =>
+                    humanSessionStateText("Human session", session),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: humanSessionInputSchema,
-        outputs: humanGetOutputs,
       }),
-      ...command("humanClose")({
+      ...define.command("humanClose")({
         kind: "command",
         parent: "human",
         name: "close",
-        description: "关闭人工入口并回收实际连接。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          sessionId: { kind: "positional", description: "人工会话标识" },
+        description:
+          "Close a human browser session and release its connection.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          sessionId: {
+            kind: "positional",
+            placeholder: "session-id",
+            description: "Human session ID",
+          },
+        }),
+        input: onlineInput(humanSessionInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                closed: {
+                  description: "Human session closure state",
+                  exitCode: 0,
+                  schema: humanSessionStateSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"]["human-sessions"][":sessionId"].close.$post({
+                    param: { binId: input.binId, sessionId: input.sessionId },
+                  });
+                if (response.status === 200) {
+                  const { port: _port, ...state } = await response.json();
+                  return outcome.data.closed(
+                    humanSessionStateSchema.parse(state),
+                  );
+                }
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "Service returned an undeclared human-session closure status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable browser session closure",
+              }),
+              text: execution.text({
+                description: "Readable browser session closure",
+                success: {
+                  closed: (session) =>
+                    humanSessionStateText("Human session", session),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: humanSessionInputSchema,
-        outputs: humanCloseOutputs,
       }),
-      ...command("scheduleCreate")({
+      ...define.command("scheduleCreate")({
         kind: "command",
         parent: "schedule",
         name: "create",
         description: "Create a run schedule in an IANA time zone.",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
           expression: {
             kind: "valueOption",
+            placeholder: "cron",
             longOption: "--expression",
-            description: "六字段 cron 表达式",
+            description: "Six-field cron expression",
           },
           timeZone: {
             kind: "valueOption",
+            placeholder: "time-zone",
             longOption: "--time-zone",
-            description: "IANA 时区名称，例如 Europe/London",
+            description: "IANA time zone, for example Europe/London",
           },
           action: {
             kind: "valueOption",
+            placeholder: "action",
             longOption: "--action",
             description:
               "Declared action name; discover actions with bin actions <bin-id>",
           },
           params: {
             kind: "valueOption",
+            placeholder: "json",
             longOption: "--params",
             description:
               "JSON parameters for this action; use bin actions <bin-id> <action> to inspect the declaration",
           },
           overlapPolicy: {
             kind: "valueOption",
+            placeholder: "policy",
             longOption: "--overlap-policy",
-            description: "同计划仍有未完成运行时排队或跳过本次触发，默认 queue",
+            description:
+              "Policy for ticks while a run from this schedule is unfinished",
           },
           disabled: {
             kind: "flag",
             longOption: "--disabled",
-            description: "先停用计划",
+            description: "Create the schedule in a disabled state",
           },
-        },
-        input: cliScheduleCreateInputSchema,
+        }),
+        input: onlineInput(cliScheduleCreateInputSchema),
         helpSupplement: text.lines([
           "A scheduled action may make network requests to its source and may write archived content whenever it runs.",
         ]),
-        outputs: scheduleCreateOutputs,
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                created: {
+                  description: "Created run schedule",
+                  exitCode: 0,
+                  schema: scheduleSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const json = scheduleCreateInputSchema.parse({
+                  expression: input.expression,
+                  timeZone: input.timeZone,
+                  action: input.action,
+                  params: input.params ?? {},
+                  overlapPolicy: input.overlapPolicy,
+                  enabled: !(input.disabled ?? false),
+                });
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].schedules.$post({
+                    param: { binId: input.binId },
+                    json,
+                  });
+                if (response.status === 201)
+                  return outcome.data.created(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while creating the schedule.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable schedule details",
+              }),
+              text: execution.text({
+                description: "Readable schedule details",
+                success: {
+                  created: (schedule) =>
+                    outputText("Schedule created", schedule),
+                },
+                failures: failureText,
+              }),
+            },
+          };
+        },
       }),
-      ...command("scheduleList")({
+      ...define.command("scheduleList")({
         kind: "command",
         parent: "schedule",
         name: "list",
@@ -3997,282 +3459,1161 @@ function createCliContract(identity: CliCommandIdentity) {
           "Continue with the same filters and page size to read every matching schedule.",
         ]),
         examples: [{ input: { enabled: "true", limit: "10" } }],
-        fields: {
+        fields: onlineFields({
           binId: {
             kind: "valueOption",
+            placeholder: "bin-id",
             longOption: "--bin-id",
             description: "Limit results to one bin; defaults to all bins",
           },
           action: {
             kind: "valueOption",
+            placeholder: "action",
             longOption: "--action",
             description: "Filter by action name",
           },
           enabled: {
             kind: "valueOption",
+            placeholder: "boolean",
             longOption: "--enabled",
             description: "Filter by enabled state using true or false",
           },
           limit: {
             kind: "valueOption",
+            placeholder: "count",
             longOption: "--limit",
             description: "Rows per page; default 20, maximum 100",
           },
           cursor: {
             kind: "valueOption",
+            placeholder: "cursor",
             longOption: "--cursor",
             description: "Cursor returned by the previous page",
           },
+        }),
+        input: onlineInput(scheduleListQuerySchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                listed: {
+                  description: "Schedule summaries and next-page cursor",
+                  exitCode: 0,
+                  schema: scheduleListPageSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .schedules.$get({ query: input });
+                if (response.status === 200)
+                  return outcome.data.listed(await response.json());
+                if (response.status === 400)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "Service returned an undeclared schedule-list status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable schedule list",
+              }),
+              text: execution.text({
+                description: "Readable schedule list",
+                success: { listed: scheduleListText },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: scheduleListQuerySchema,
-        outputs: scheduleListOutputs,
       }),
-      ...command("scheduleGet")({
+      ...define.command("scheduleGet")({
         kind: "command",
         parent: "schedule",
         name: "get",
         description: "Read one schedule and its action parameters.",
-        fields: {
-          binId: { kind: "positional", description: "Bin ID" },
-          scheduleId: { kind: "positional", description: "Schedule ID" },
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          scheduleId: {
+            kind: "positional",
+            placeholder: "schedule-id",
+            description: "Schedule ID",
+          },
+        }),
+        input: onlineInput(scheduleIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Schedule details and action parameters",
+                  exitCode: 0,
+                  schema: scheduleSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].schedules[":scheduleId"].$get({
+                    param: input,
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "Service returned an undeclared schedule-detail status.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable schedule details",
+              }),
+              text: execution.text({
+                description: "Readable schedule details",
+                success: { found: scheduleDetailText },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: scheduleIdInputSchema,
-        outputs: scheduleGetOutputs,
       }),
-      ...command("scheduleUpdate")({
+      ...define.command("scheduleUpdate")({
         kind: "command",
         parent: "schedule",
         name: "update",
-        description: "修改计划表达式、时区、动作、参数或重叠策略。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          scheduleId: { kind: "positional", description: "计划标识" },
+        description:
+          "Update the schedule expression, time zone, action, parameters, or overlap policy.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          scheduleId: {
+            kind: "positional",
+            placeholder: "schedule-id",
+            description: "Schedule ID",
+          },
           expression: {
             kind: "valueOption",
+            placeholder: "cron",
             longOption: "--expression",
-            description: "六字段 cron 表达式",
+            description: "Six-field cron expression",
           },
           timeZone: {
             kind: "valueOption",
+            placeholder: "time-zone",
             longOption: "--time-zone",
-            description: "IANA 时区名称",
+            description: "IANA time zone",
           },
           action: {
             kind: "valueOption",
+            placeholder: "action",
             longOption: "--action",
             description:
-              "已声明的信源适配器动作；可用动作见 bin actions <binId>",
+              "Declared action name. Discover actions with bin actions <bin-id>.",
           },
           params: {
             kind: "valueOption",
+            placeholder: "json",
             longOption: "--params",
             description:
-              "动作参数 JSON 字符串；结构见 bin actions <binId> 的对应动作声明",
+              "JSON parameters for this action. Inspect its declaration with bin actions <bin-id> <action>.",
           },
           overlapPolicy: {
             kind: "valueOption",
+            placeholder: "policy",
             longOption: "--overlap-policy",
-            description: "同计划仍有未完成运行时排队或跳过本次触发",
+            description:
+              "Policy for ticks while a run from this schedule is unfinished",
           },
+        }),
+        usageConstraints: [
+          {
+            kind: "count",
+            fields: [
+              "expression",
+              "timeZone",
+              "action",
+              "params",
+              "overlapPolicy",
+            ],
+            min: 1,
+          },
+        ],
+        input: onlineInput(cliScheduleUpdateInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                updated: {
+                  description: "Updated run schedule",
+                  exitCode: 0,
+                  schema: scheduleSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const { binId, scheduleId, ...patch } = input;
+                const json = scheduleUpdateInputSchema.parse(patch);
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].schedules[":scheduleId"].$patch({
+                    param: { binId, scheduleId },
+                    json,
+                  });
+                if (response.status === 200)
+                  return outcome.data.updated(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while updating the schedule.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable updated schedule",
+              }),
+              text: execution.text({
+                description: "Readable updated schedule",
+                success: {
+                  updated: (schedule) =>
+                    outputText("Schedule updated", schedule),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: cliScheduleUpdateInputSchema,
-        outputs: scheduleUpdateOutputs,
       }),
-      ...command("scheduleDisable")({
+      ...define.command("scheduleDisable")({
         kind: "command",
         parent: "schedule",
         name: "disable",
-        description: "停用计划并跳过停用期间的到期触发。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          scheduleId: { kind: "positional", description: "计划标识" },
+        description:
+          "Disable a schedule and skip ticks that fall while it is disabled.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          scheduleId: {
+            kind: "positional",
+            placeholder: "schedule-id",
+            description: "Schedule ID",
+          },
+        }),
+        input: onlineInput(scheduleIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                disabled: {
+                  description: "Disabled run schedule",
+                  exitCode: 0,
+                  schema: scheduleSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].schedules[":scheduleId"].disable.$post({
+                    param: input,
+                  });
+                if (response.status === 200)
+                  return outcome.data.disabled(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while disabling the schedule.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable disabled schedule",
+              }),
+              text: execution.text({
+                description: "Readable disabled schedule",
+                success: {
+                  disabled: (schedule) =>
+                    outputText("Schedule disabled", schedule),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: scheduleIdInputSchema,
-        outputs: scheduleDisableOutputs,
       }),
-      ...command("scheduleEnable")({
+      ...define.command("scheduleEnable")({
         kind: "command",
         parent: "schedule",
         name: "enable",
-        description: "重新启用计划，从下一个未来时间点开始触发。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          scheduleId: { kind: "positional", description: "计划标识" },
+        description: "Re-enable a schedule starting with its next future tick.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          scheduleId: {
+            kind: "positional",
+            placeholder: "schedule-id",
+            description: "Schedule ID",
+          },
+        }),
+        input: onlineInput(scheduleIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                enabled: {
+                  description: "Enabled run schedule",
+                  exitCode: 0,
+                  schema: scheduleSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].schedules[":scheduleId"].enable.$post({
+                    param: input,
+                  });
+                if (response.status === 200)
+                  return outcome.data.enabled(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while enabling the schedule.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable enabled schedule",
+              }),
+              text: execution.text({
+                description: "Readable enabled schedule",
+                success: {
+                  enabled: (schedule) =>
+                    outputText("Schedule enabled", schedule),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: scheduleIdInputSchema,
-        outputs: scheduleEnableOutputs,
       }),
-      ...command("scheduleRemove")({
+      ...define.command("scheduleRemove")({
         kind: "command",
         parent: "schedule",
         name: "remove",
-        description: "移除计划并保留它已创建的运行来源。",
-        fields: {
-          binId: { kind: "positional", description: "bin 标识" },
-          scheduleId: { kind: "positional", description: "计划标识" },
+        description: "Remove a schedule and retain the provenance of its runs.",
+        fields: onlineFields({
+          binId: {
+            kind: "positional",
+            placeholder: "bin-id",
+            description: "Bin ID",
+          },
+          scheduleId: {
+            kind: "positional",
+            placeholder: "schedule-id",
+            description: "Schedule ID",
+          },
+        }),
+        input: onlineInput(scheduleIdInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                removed: {
+                  description: "Removed run schedule",
+                  exitCode: 0,
+                  schema: scheduleDeleteResultSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .bins[":binId"].schedules[":scheduleId"].$delete({
+                    param: input,
+                  });
+                if (response.status === 200)
+                  return outcome.data.removed(await response.json());
+                if (response.status === 400 || response.status === 404)
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while removing the schedule.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable removed schedule",
+              }),
+              text: execution.text({
+                description: "Readable removed schedule",
+                success: {
+                  removed: ({ scheduleId }) =>
+                    text.line("Removed schedule: " + scheduleId),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: scheduleIdInputSchema,
-        outputs: scheduleRemoveOutputs,
       }),
-      ...command("archiveItem")({
+      ...define.command("archiveItem")({
         kind: "command",
         parent: "archive",
         name: "item",
-        description: "读取条目及各 bin 的归档视图。",
-        fields: {
-          itemId: { kind: "positional", description: "归档条目 ID" },
+        description: "Read an item and its archived views by bin.",
+        fields: onlineFields({
+          itemId: {
+            kind: "positional",
+            placeholder: "item-id",
+            description: "Archive item ID",
+          },
           binId: {
             kind: "valueOption",
+            placeholder: "bin-id",
             longOption: "--bin",
-            description: "只读取这个 bin 的视图和历史",
+            description: "Read views and history for this bin only",
           },
           asOf: {
             kind: "valueOption",
+            placeholder: "archive-seq",
             longOption: "--as-of",
-            description: "使用这个归档序号作为读取截点",
+            description: "Read the archive as of this sequence",
           },
+        }),
+        input: onlineInput(archiveItemInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Archive item and observation history",
+                  exitCode: 0,
+                  schema: archiveItemReadSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.items[":itemId"].$get({
+                    param: { itemId: input.itemId },
+                    query: {
+                      ...(input.binId === undefined
+                        ? {}
+                        : { binId: input.binId }),
+                      ...(input.asOf === undefined ? {} : { asOf: input.asOf }),
+                    },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading the item.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable archive item",
+              }),
+              text: execution.text({
+                description: "Readable archive item",
+                success: { found: (item) => outputText("Archive item", item) },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveItemInputSchema,
-        outputs: archiveItemOutputs,
       }),
-      ...command("archiveDelete")({
+      ...define.command("archiveDelete")({
         kind: "command",
         parent: "archive",
         name: "delete",
-        description: "删除归档条目及当前有效级联声明指向的条目。",
-        fields: {
-          itemId: { kind: "positional", description: "归档条目 ID" },
+        description:
+          "Delete an archive item and items referenced by its active cascade declarations.",
+        fields: onlineFields({
+          itemId: {
+            kind: "positional",
+            placeholder: "item-id",
+            description: "Archive item ID",
+          },
+        }),
+        input: onlineInput(archiveDeleteInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                deleted: {
+                  description: "Deleted archive item",
+                  exitCode: 0,
+                  schema: archiveItemDeletionResultSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.items[":itemId"].$delete({
+                    param: { itemId: input.itemId },
+                  });
+                if (response.status === 200)
+                  return outcome.data.deleted(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while deleting the item.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable archive deletion result",
+              }),
+              text: execution.text({
+                description: "Readable archive deletion result",
+                success: {
+                  deleted: ({ itemId, deletedItemIds }) =>
+                    text.line(
+                      `Deleted archive item ${itemId}. Total items deleted, including items referenced by current cascade declarations: ${deletedItemIds.length}.`,
+                    ),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveDeleteInputSchema,
-        outputs: archiveDeleteOutputs,
       }),
-      ...command("archiveTimeline")({
+      ...define.command("archiveTimeline")({
         kind: "command",
         parent: "archive",
         name: "timeline",
-        description: "按归档顺序读取观察及其来源时间线。",
-        fields: {
-          itemId: { kind: "positional", description: "归档条目 ID" },
+        description: "Read observations and their sources in archive order.",
+        fields: onlineFields({
+          itemId: {
+            kind: "positional",
+            placeholder: "item-id",
+            description: "Archive item ID",
+          },
           binId: {
             kind: "valueOption",
+            placeholder: "bin-id",
             longOption: "--bin",
-            description: "只读取这个 bin 的观察",
+            description: "Read observations for this bin only",
           },
           asOf: {
             kind: "valueOption",
+            placeholder: "archive-seq",
             longOption: "--as-of",
-            description: "固定归档截点，跨页继续使用同一截点",
+            description: "Read all pages against the same archive sequence",
           },
           limit: {
             kind: "valueOption",
+            placeholder: "count",
             longOption: "--limit",
-            description: "每页观察数量（1 到 100）",
+            description: "Observations per page (1 to 100)",
           },
           cursor: {
             kind: "valueOption",
+            placeholder: "cursor",
             longOption: "--cursor",
-            description: "继续读取上一页返回的游标",
+            description:
+              "Continue from the cursor returned on the previous page",
           },
+        }),
+        input: onlineInput(archiveTimelineInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Observation timeline page",
+                  exitCode: 0,
+                  schema: archiveTimelinePageSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.items[":itemId"].timeline.$get({
+                    param: { itemId: input.itemId },
+                    query: {
+                      ...(input.binId === undefined
+                        ? {}
+                        : { binId: input.binId }),
+                      ...(input.asOf === undefined ? {} : { asOf: input.asOf }),
+                      ...(input.limit === undefined
+                        ? {}
+                        : { limit: input.limit }),
+                      ...(input.cursor === undefined
+                        ? {}
+                        : { cursor: input.cursor }),
+                    },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading the timeline.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable observation timeline",
+              }),
+              text: execution.text({
+                description: "Readable observation timeline",
+                success: {
+                  found: (timeline) =>
+                    outputText("Observation timeline", timeline),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveTimelineInputSchema,
-        outputs: archiveTimelineOutputs,
       }),
-      ...command("archiveRelations")({
+      ...define.command("archiveRelations")({
         kind: "command",
         parent: "archive",
         name: "relations",
-        description: "按方向、bin 和归档截点读取对象关系。",
-        fields: {
-          itemId: { kind: "positional", description: "归档条目 ID" },
+        description:
+          "Read item relations by direction, bin, and archive sequence.",
+        fields: onlineFields({
+          itemId: {
+            kind: "positional",
+            placeholder: "item-id",
+            description: "Archive item ID",
+          },
           binId: {
             kind: "valueOption",
+            placeholder: "bin-id",
             longOption: "--bin",
-            description: "读取这个 bin 所知的关系状态",
+            description: "Read relations known to this bin",
           },
           direction: {
             kind: "valueOption",
+            placeholder: "direction",
             longOption: "--direction",
-            description: "关系方向：outgoing 或 incoming",
+            description: "Relation direction",
           },
           asOf: {
             kind: "valueOption",
+            placeholder: "archive-seq",
             longOption: "--as-of",
-            description: "固定关系与目标解析的归档截点",
+            description:
+              "Resolve relations and targets as of this archive sequence",
           },
           limit: {
             kind: "valueOption",
+            placeholder: "count",
             longOption: "--limit",
-            description: "每页关系数量（1 到 100）",
+            description: "Relations per page (1 to 100)",
           },
           cursor: {
             kind: "valueOption",
+            placeholder: "cursor",
             longOption: "--cursor",
-            description: "继续读取上一页返回的游标",
+            description:
+              "Continue from the cursor returned on the previous page",
           },
+        }),
+        input: onlineInput(archiveRelationsInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Page of incoming or outgoing relations",
+                  exitCode: 0,
+                  schema: archiveRelationPageSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.items[":itemId"].relations.$get({
+                    param: { itemId: input.itemId },
+                    query: {
+                      binId: input.binId,
+                      direction: input.direction,
+                      ...(input.asOf === undefined ? {} : { asOf: input.asOf }),
+                      ...(input.limit === undefined
+                        ? {}
+                        : { limit: input.limit }),
+                      ...(input.cursor === undefined
+                        ? {}
+                        : { cursor: input.cursor }),
+                    },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading relations.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable object relations",
+              }),
+              text: execution.text({
+                description: "Readable object relations",
+                success: {
+                  found: (page) => outputText("Item relations", page),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveRelationsInputSchema,
-        outputs: archiveRelationsOutputs,
       }),
-      ...command("archiveRevision")({
+      ...define.command("archiveRevision")({
         kind: "command",
         parent: "archive",
         name: "revision",
-        description: "读取一个不可变内容版本。",
+        description: "Read an immutable content revision.",
         helpSupplement: text.lines([
           "Reads one complete immutable content revision without the 16 MiB batch-read response limit; use this fallback when archive batch-read rejects a single oversized revision.",
         ]),
-        fields: {
-          revisionId: { kind: "positional", description: "内容版本 ID" },
+        fields: onlineFields({
+          revisionId: {
+            kind: "positional",
+            placeholder: "revision-id",
+            description: "Content revision ID",
+          },
+        }),
+        input: onlineInput(archiveRevisionInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Immutable content revision",
+                  exitCode: 0,
+                  schema: archiveRevisionReadSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.revisions[":revisionId"].$get({
+                    param: { revisionId: input.revisionId },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading the revision.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable content revision",
+              }),
+              text: execution.text({
+                description: "Readable content revision",
+                success: {
+                  found: (revision) => outputText("Content revision", revision),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveRevisionInputSchema,
-        outputs: archiveRevisionOutputs,
       }),
-      ...command("archiveRevisionDiff")({
+      ...define.command("archiveRevisionDiff")({
         kind: "command",
         parent: "archive",
         name: "diff",
-        description: "查看同一条目的两个不可变内容版本差异。",
-        fields: {
+        description: "Compare two immutable revisions of the same item.",
+        fields: onlineFields({
           firstRevisionId: {
             kind: "positional",
-            description: "第一个比较位置的内容版本 ID",
+            placeholder: "first-revision-id",
+            description: "First content revision ID",
           },
           secondRevisionId: {
             kind: "positional",
-            description: "第二个比较位置的内容版本 ID",
+            placeholder: "second-revision-id",
+            description: "Second content revision ID",
           },
+        }),
+        input: onlineInput(archiveRevisionDiffInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Content revision diff",
+                  exitCode: 0,
+                  schema: archiveRevisionDiffSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.revisions[":firstRevisionId"].diff[
+                    ":secondRevisionId"
+                  ].$get({
+                    param: {
+                      firstRevisionId: input.firstRevisionId,
+                      secondRevisionId: input.secondRevisionId,
+                    },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while comparing the revisions.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable content revision diff",
+              }),
+              text: execution.text({
+                description: "Readable content revision diff",
+                success: {
+                  found: (diff) => outputText("Content revision diff", diff),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveRevisionDiffInputSchema,
-        outputs: archiveRevisionDiffOutputs,
       }),
-      ...command("archiveCommit")({
+      ...define.command("archiveCommit")({
         kind: "command",
         parent: "archive",
         name: "commit",
-        description: "读取一批归档资料的来源、时间和版本依据。",
-        fields: {
-          commitId: { kind: "positional", description: "归档提交 ID" },
+        description:
+          "Read the source, timestamp, and revision evidence of an archive commit.",
+        fields: onlineFields({
+          commitId: {
+            kind: "positional",
+            placeholder: "commit-id",
+            description: "Archive commit ID",
+          },
+        }),
+        input: onlineInput(archiveCommitInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                found: {
+                  description: "Archive commit evidence",
+                  exitCode: 0,
+                  schema: archiveCommitSchema,
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .archives.commits[":commitId"].$get({
+                    param: { commitId: input.commitId },
+                  });
+                if (response.status === 200)
+                  return outcome.data.found(await response.json());
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading the archive commit.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable archive commit",
+              }),
+              text: execution.text({
+                description: "Readable archive commit",
+                success: {
+                  found: (commit) => outputText("Archive commit", commit),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveCommitInputSchema,
-        outputs: archiveCommitOutputs,
       }),
-      ...command("archiveResource")({
+      ...define.command("archiveResource")({
         kind: "command",
         parent: "archive",
         name: "resource",
-        description: "将归档资源保存到本地文件。",
-        fields: {
-          resourceId: { kind: "positional", description: "归档资源 ID" },
+        description: "Save an archive resource to a local file.",
+        fields: onlineFields({
+          resourceId: {
+            kind: "positional",
+            placeholder: "resource-id",
+            description: "Archive resource ID",
+          },
           saveTo: {
             kind: "valueOption",
+            placeholder: "path",
             longOption: "--save-to",
             description: "Local file path for the resource bytes",
           },
+        }),
+        input: onlineInput(archiveResourceInputSchema),
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                downloaded: {
+                  description: "Archive resource metadata and local path",
+                  exitCode: 0,
+                  schema: archiveResourceMetadataSchema.extend({
+                    savedTo: z.string(),
+                  }),
+                },
+              },
+            },
+            failures: failureSchemas,
+            handler: withHttpApiCheck(
+              async ({ input, dependencies, outcome }) => {
+                const response = await dependencies
+                  .createClient()
+                  .resources[":resourceId"].$get({
+                    param: { resourceId: input.resourceId },
+                  });
+                if (response.status === 200) {
+                  const checkedMetadata =
+                    archiveResourceMetadataSchema.safeParse({
+                      resourceId:
+                        response.headers.get("x-binny-resource-id") ??
+                        input.resourceId,
+                      sha256: response.headers
+                        .get("etag")
+                        ?.replace(/^"|"$/gu, ""),
+                      mediaType: response.headers.get("content-type"),
+                      size: Number(response.headers.get("content-length")),
+                    });
+                  if (!checkedMetadata.success) {
+                    throw new Error(
+                      "The service returned invalid archive resource metadata.",
+                    );
+                  }
+                  await saveResourceBody(response, input.saveTo);
+                  return outcome.data.downloaded({
+                    ...checkedMetadata.data,
+                    savedTo: input.saveTo,
+                  });
+                }
+                if (
+                  response.status === 400 ||
+                  response.status === 404 ||
+                  response.status === 409 ||
+                  response.status === 503
+                )
+                  return outcome.failure.apiError(
+                    (await response.json()).error,
+                  );
+                throw new Error(
+                  "The service returned an undocumented status while reading the archive resource.",
+                );
+              },
+            ),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Machine-readable saved archive resource",
+              }),
+              text: execution.text({
+                description: "Readable saved archive resource",
+                success: {
+                  downloaded: ({ savedTo, size }) =>
+                    text.line(
+                      `Saved archive resource to ${savedTo} (${size} bytes).`,
+                    ),
+                },
+                failures: failureText,
+              }),
+            },
+          };
         },
-        input: archiveResourceInputSchema,
-        outputs: archiveResourceOutputs,
       }),
-      ...command("cliContract")({
+      ...define.command("cliContract")({
         kind: "command",
         parent: "cli",
         name: "contract",
@@ -4283,13 +4624,45 @@ function createCliContract(identity: CliCommandIdentity) {
         ]),
         fields: {},
         input: emptyInputSchema,
-        outputs: cliContractOutputs,
+        outputs: ({ atomic }) => {
+          const execution = atomic({
+            success: {
+              kind: "data",
+              variants: {
+                exported: {
+                  description: "Complete installed CLI grammar and manifest",
+                  exitCode: 0,
+                  schema: z.object({
+                    grammar: z.unknown(),
+                    manifest: z.unknown(),
+                  }),
+                },
+              },
+            },
+            failures: {},
+            handler: ({
+              outcome,
+            }): DataFact<
+              "cliContract",
+              "exported",
+              { grammar: unknown; manifest: unknown }
+            > =>
+              outcome.data.exported({
+                grammar: contract.grammar,
+                manifest: contract.manifest,
+              }),
+          });
+          return {
+            default: "structured",
+            modes: {
+              structured: execution.structured({
+                description: "Complete installed CLI contract",
+              }),
+            },
+          };
+        },
       }),
-    } as const),
-  });
-  getFullContract = () => ({
-    grammar: contract.grammar,
-    manifest: contract.manifest,
+    },
   });
   return contract;
 }
@@ -4298,8 +4671,11 @@ export async function runCli(runtime: CliRuntime): Promise<number> {
   try {
     const contract = createCliContract(runtime.identity);
     const invocation = parseCliInvocation(contract, runtime.argv.slice(2));
-    const apiUrl =
-      parsedApiUrl(invocation) ?? runtime.apiUrl ?? "http://localhost:3000";
+    const selectedApiUrl =
+      invocation.kind === "parsed" && "apiUrl" in invocation.input
+        ? invocation.input.apiUrl
+        : undefined;
+    const apiUrl = selectedApiUrl ?? runtime.apiUrl ?? "http://localhost:3000";
     const createClient = (fetchOverride?: typeof globalThis.fetch) => {
       const effectiveFetch = fetchOverride ?? runtime.fetch;
       return createApiClient(
@@ -4364,7 +4740,7 @@ export async function runCli(runtime: CliRuntime): Promise<number> {
           "Command execution aborted due to an unexpected internal error.\n",
       });
     } catch {
-      // 诊断通道故障不能改变原定退出类别。
+      // A diagnostic write failure must preserve the original exit code.
     }
     return 70;
   }

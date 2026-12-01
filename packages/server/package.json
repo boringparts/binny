@@ -2,7 +2,7 @@
   "name": "@binny/server",
   "version": "0.0.0",
   "private": true,
-  "description": "核心与 HTTP 的组装、配置及服务启动。",
+  "description": "Wires core operations into HTTP routes and configures and starts the server.",
   "files": [
     "dist"
   ],
@@ -41,10 +41,7 @@
     "@types/node": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
+    "tsrs": "catalog:",
     "typescript-7": "catalog:"
-  },
-  "engines": {
-    "node": "26.13.0"
   }
 }

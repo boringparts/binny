@@ -1306,7 +1306,7 @@ export function isAcceptableMediaResponse(
     if (isHtml || isJson) {
       return {
         acceptable: false,
-        reason: `内嵌媒体「${candidate.url}」返回了 ${normalizedMediaType} 正文而非媒体字节。`,
+        reason: `Inline media at ${candidate.url} returned ${normalizedMediaType} content instead of media bytes.`,
       };
     }
     return { acceptable: true };
@@ -1335,7 +1335,7 @@ export function isAcceptableMediaResponse(
     if (!isExplicitHtmlAttachment) {
       return {
         acceptable: false,
-        reason: `附件「${candidate.url}」不是 HTML 附件但响应返回了 text/html。`,
+        reason: `Attachment at ${candidate.url} returned text/html where a different content type was expected.`,
       };
     }
     if (
@@ -1344,7 +1344,7 @@ export function isAcceptableMediaResponse(
     ) {
       return {
         acceptable: false,
-        reason: `HTML 附件「${candidate.url}」是人机验证或登录错误页面。`,
+        reason: `The HTML attachment at ${candidate.url} is a bot challenge or login error page.`,
       };
     }
     return { acceptable: true };
@@ -1354,7 +1354,7 @@ export function isAcceptableMediaResponse(
     if (!isExplicitJsonAttachment) {
       return {
         acceptable: false,
-        reason: `附件「${candidate.url}」不是 JSON 附件但响应返回了 application/json。`,
+        reason: `Attachment at ${candidate.url} returned application/json where a different content type was expected.`,
       };
     }
     if (bodyText !== undefined && bodyText.trim().startsWith("{")) {
@@ -1370,7 +1370,7 @@ export function isAcceptableMediaResponse(
         ) {
           return {
             acceptable: false,
-            reason: `JSON 附件「${candidate.url}」是错误响应负载。`,
+            reason: `The JSON attachment at ${candidate.url} contains an error response.`,
           };
         }
       } catch {

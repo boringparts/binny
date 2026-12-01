@@ -35,7 +35,7 @@ async function run(
   assert.equal(
     code,
     0,
-    `${command} ${args.join(" ")} 执行失败${signal === null ? "" : `（信号 ${signal}）`}：${error}`,
+    `${command} ${args.join(" ")} failed${signal === null ? "" : ` (signal ${signal})`}: ${error}`,
   );
   return `${output}${error}`;
 }
@@ -51,13 +51,15 @@ async function waitForManifest(baseUrl: string): Promise<unknown> {
       if (response.ok) {
         return await response.json();
       }
-      lastError = new Error(`运行器返回 HTTP ${response.status}`);
+      lastError = new Error(`The runtime returned HTTP ${response.status}`);
     } catch (error) {
       lastError = error;
     }
     await delay(250);
   }
-  throw new Error(`轻量运行器未发布清单：${String(lastError)}`);
+  throw new Error(
+    `The lightweight runtime did not publish a manifest. ${String(lastError)}`,
+  );
 }
 
 try {
@@ -137,7 +139,7 @@ try {
       },
       actions: {
         check: {
-          description: "报告配置验证测试状态。",
+          description: "Report the configuration validation test status.",
           params: {
             $schema: "https://json-schema.org/draft/2020-12/schema",
             properties: {},
@@ -152,7 +154,7 @@ try {
           },
         },
         collect: {
-          description: "报告配置验证测试范围。",
+          description: "Report the configuration validation test scope.",
           params: {
             $schema: "https://json-schema.org/draft/2020-12/schema",
             properties: {},
@@ -206,7 +208,7 @@ try {
     valid: false,
     error: {
       code: "invalid_configuration",
-      message: "该板块不可用。",
+      message: "This category is unavailable.",
       path: ["section"],
     },
   });
@@ -228,7 +230,8 @@ try {
     valid: false,
     error: {
       code: "source_adapter_version_mismatch",
-      message: "配置验证请求与当前运行器的信源适配器版本不一致。",
+      message:
+        "The configuration validation request does not match this runtime's source adapter version.",
     },
   });
 } finally {

@@ -1,4 +1,4 @@
-// 共享资料、查询、运行与信源适配器契约，不依赖 HTTP 或业务实现。
+// Shared contracts for archives, queries, runs, and source adapters, independent of HTTP and business implementations.
 import * as z from "zod";
 
 import {
@@ -23,16 +23,16 @@ import { sourceAdapterIdSchema } from "./source-adapter-id.ts";
 export { sourceAdapterIdSchema };
 
 export const binIdSchema = postgresTextSchema
-  .min(1, "bin 标识不能为空。")
-  .max(128, "bin 标识不能超过 128 个字符。")
+  .min(1, "The bin ID must not be empty.")
+  .max(128, "The bin ID must not exceed 128 characters.")
   .regex(
     /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u,
-    "bin 标识只能包含字母、数字、点、下划线和连字符。",
+    "The bin ID can contain only letters, digits, periods, underscores, and hyphens.",
   );
 
 export const identityIdSchema = postgresTextSchema
-  .min(1, "访问身份标识不能为空。")
-  .max(256, "访问身份标识不能超过 256 个字符。");
+  .min(1, "The access identity ID must not be empty.")
+  .max(256, "The access identity ID must not exceed 256 characters.");
 
 function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -44,10 +44,10 @@ function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
 
 const jsonObjectBaseSchema = z.custom<Record<string, unknown>>(
   isPlainJsonObject,
-  { message: "字段必须是 JSON 对象。" },
+  { message: "This field must be a JSON object." },
 );
 
-/** 线上 JSON 对象；配置本身由对应信源适配器声明的动态 JSON Schema 校验。 */
+/** JSON object on the wire. The source adapter's declared JSON Schema validates the configuration. */
 export const jsonObjectSchema = withPostgresJsonSchemaProjection(
   jsonObjectBaseSchema.superRefine((object, context) => {
     validatePostgresJsonText(object, context);
@@ -60,17 +60,20 @@ registerPostgresJsonSchemaProjection(
   z.record(postgresTextSchema, z.unknown()),
 );
 
-/** 信源适配器以 JSON Schema 声明运行时才知道的配置、动作参数和输出。 */
+/** A source adapter uses JSON Schema to declare its runtime configuration, action parameters, and output. */
 export const jsonSchemaDocumentSchema = jsonObjectSchema;
 
 export const sourceAdapterActionNameSchema = postgresTextSchema.regex(
   /^[a-z][a-z0-9-]*$/u,
-  "动作名称必须使用小写字母、数字和连字符。",
+  "The action name can contain only lowercase letters, digits, and hyphens.",
 );
 
 export const sourceAdapterActionSchema = withPostgresJsonSchemaProjection(
   z.object({
-    description: postgresTextSchema.min(1, "动作说明不能为空。"),
+    description: postgresTextSchema.min(
+      1,
+      "The action description must not be empty.",
+    ),
     params: jsonSchemaDocumentSchema,
     output: jsonSchemaDocumentSchema,
     report: jsonSchemaDocumentSchema.optional(),
@@ -130,7 +133,10 @@ const sourceAdapterManifestActionsSchema = sourceAdapterActionsRecordSchema.and(
 
 const sourceAdapterManifestStoredFieldsSchema = z.object({
   id: sourceAdapterIdSchema,
-  version: postgresTextSchema.min(1, "信源适配器版本不能为空。"),
+  version: postgresTextSchema.min(
+    1,
+    "The source adapter version must not be empty.",
+  ),
   description: postgresTextSchema.optional(),
   configSchema: jsonSchemaDocumentSchema,
   extensionsSchema: jsonSchemaDocumentSchema,
@@ -154,7 +160,10 @@ const sourceAdapterManifestStoredFieldsSchema = z.object({
 
 const sourceAdapterManifestInputFieldsSchema = z.object({
   id: sourceAdapterIdSchema,
-  version: postgresTextSchema.min(1, "信源适配器版本不能为空。"),
+  version: postgresTextSchema.min(
+    1,
+    "The source adapter version must not be empty.",
+  ),
   description: postgresTextSchema.optional(),
   configSchema: jsonSchemaDocumentSchema,
   extensionsSchema: jsonSchemaDocumentSchema,
@@ -172,7 +181,7 @@ const sourceAdapterManifestInputFieldsSchema = z.object({
       required: z.boolean(),
       profileReuseAfterRestart: z.boolean(),
       profileReuseUnavailableReason: postgresTextSchema
-        .min(1, "不支持原因不能为空。")
+        .min(1, "The reason must not be empty.")
         .optional(),
     }),
   }),
@@ -190,7 +199,8 @@ const sourceAdapterManifestCheckedSchema =
         context.addIssue({
           code: "custom",
           path: ["environment", "browser", "profileReuseUnavailableReason"],
-          message: "不支持关闭后复用浏览器配置文件时必须说明原因。",
+          message:
+            "Provide a reason when the browser profile cannot be reused after shutdown.",
         });
       }
       if (sourceAdapter.searchSummaryFields !== undefined) {
@@ -214,11 +224,11 @@ registerPostgresJsonSchemaProjection(
   sourceAdapterManifestInputFieldsSchema,
 );
 
-/** 持久化清单解析器保留旧版允许为空或缺失的复用原因。 */
+/** The persisted manifest parser accepts the blank or missing profile reuse reason allowed by earlier versions. */
 export const sourceAdapterManifestStoredSchema =
   withPostgresJsonSchemaProjection(sourceAdapterManifestStoredFieldsSchema);
 
-/** 新建或更新清单时使用；必需浏览器不支持复用 profile 时必须给出原因。 */
+/** Validates new and updated manifests. If the required browser cannot reuse its profile, the manifest must give a reason. */
 export const sourceAdapterManifestSchema = withPostgresJsonSchemaProjection(
   sourceAdapterManifestCheckedSchema,
 );
@@ -285,13 +295,14 @@ const browserPowerCheckedSchema = browserPowerFieldsSchema.superRefine(
       context.addIssue({
         code: "custom",
         path: ["error"],
-        message: "浏览器状态未知时必须说明原因。",
+        message: "Provide a reason when the browser state is unknown.",
       });
     } else if (power.status !== "unknown" && power.error !== undefined) {
       context.addIssue({
         code: "custom",
         path: ["error"],
-        message: "只有浏览器状态未知时才能附带生命周期错误。",
+        message:
+          "A lifecycle error is allowed only when the browser state is unknown.",
       });
     }
   },
@@ -309,7 +320,7 @@ export const browserPowerSchema = withPostgresJsonSchemaProjection(
 
 export type BrowserPower = z.infer<typeof browserPowerSchema>;
 
-/** 持久化 bin 的运行配置切片，不将旧清单误当作新建输入重新校验。 */
+/** Persisted bin runtime configuration. It accepts existing manifests under the stored-data rules. */
 export const binConfigurationSettingsSchema = withPostgresJsonSchemaProjection(
   z.object({
     id: binIdSchema,
@@ -328,7 +339,7 @@ export const binUpdateInputSchema = withPostgresJsonSchemaProjection(
     })
     .strict()
     .refine((value) => Object.keys(value).length > 0, {
-      message: "至少提供一个需要修改的字段。",
+      message: "Provide at least one field to update.",
     }),
 );
 
@@ -343,17 +354,21 @@ const sourceAccessSnapshotGroupSchema = z
     lastAdmittedAt: z.iso
       .datetime()
       .optional()
-      .describe("该来源组最近一次主动访问许可时间。"),
+      .describe("Most recent active access permit for this source group."),
     cooldownUntil: z.iso
       .datetime()
       .optional()
-      .describe("服务端 Retry-After 冷却结束的最早准入时间。"),
+      .describe(
+        "Earliest admission time after the server's Retry-After cooldown.",
+      ),
     latestLimitStatus: z
       .union([z.literal(429), z.literal(503)])
       .optional()
-      .describe("形成当前冷却的最近 HTTP 状态。"),
+      .describe("Most recent HTTP status that set the current cooldown."),
   })
-  .describe("来源组最近确认的主动访问与服务端冷却事实。");
+  .describe(
+    "Most recent confirmed active access and server cooldown for the source group.",
+  );
 
 export const sourceAccessRuntimeSnapshotSchema = z.discriminatedUnion(
   "status",
@@ -365,63 +380,81 @@ export const sourceAccessRuntimeSnapshotSchema = z.discriminatedUnion(
           z.string().regex(/^[a-z][a-z0-9-]{0,63}$/u),
           sourceAccessSnapshotGroupSchema,
         )
-        .describe("以适配器稳定来源组标识为键的已知访问事实。"),
+        .describe(
+          "Known access state by the adapter's stable source group IDs.",
+        ),
     }),
     z.object({
       status: z.literal("unavailable"),
       reason: z
         .literal("persistent_state_unavailable")
-        .describe("运行器无法读取或持久保存来源访问状态，已拒绝后续主动访问。"),
+        .describe(
+          "The runtime could not read or persist source access state and blocked later active requests.",
+        ),
     }),
   ],
 );
 
-/** 运行器通过心跳发布的来源状态事实；核心只保存并投影它。 */
+/** Source state reported in runtime heartbeats. Core stores it and exposes a read projection. */
 export const runtimeSourceStateSnapshotSchema = z
   .object({
-    updatedAt: z.iso.datetime().describe("运行器生成此状态快照的 UTC 时间。"),
+    updatedAt: z.iso
+      .datetime()
+      .describe("UTC time when the runtime created this snapshot."),
     sourceAccess: sourceAccessRuntimeSnapshotSchema.describe(
-      "SDK共享来源访问协调器报告的当前状态。",
+      "Current state reported by the SDK's shared source access coordinator.",
     ),
     sync: jsonObjectSchema
       .optional()
-      .describe("适配器声明的增量同步公开状态；由运行器同一快照投影。"),
+      .describe(
+        "Public incremental sync state declared by the adapter and reported in the same runtime snapshot.",
+      ),
   })
   .strict();
 
-/** bin get 将最后快照的新鲜度与其中报告的来源状态分开表达。 */
+/** The bin get response reports the source state and the freshness of its snapshot separately. */
 export const sourceStateSnapshotSchema = z
   .discriminatedUnion("freshness", [
     z.object({
       freshness: z
         .literal("unknown")
-        .describe("该 bin 从未报告过来源状态快照。"),
+        .describe("This bin has never reported a source state snapshot."),
       sourceAccess: z.object({ status: z.literal("unknown") }).strict(),
     }),
     z.object({
-      freshness: z.literal("current").describe("运行器仍在线且快照新鲜。"),
-      updatedAt: z.iso.datetime().describe("运行器最近生成该快照的 UTC 时间。"),
+      freshness: z
+        .literal("current")
+        .describe("The runtime is online and the snapshot is current."),
+      updatedAt: z.iso
+        .datetime()
+        .describe("UTC time when the runtime generated the latest snapshot."),
       sourceAccess: sourceAccessRuntimeSnapshotSchema,
       sync: jsonObjectSchema.optional(),
     }),
     z.object({
-      freshness: z.literal("stale").describe("运行器离线或心跳已超时。"),
-      updatedAt: z.iso.datetime().describe("运行器最后生成该快照的 UTC 时间。"),
+      freshness: z
+        .literal("stale")
+        .describe("The runtime is offline or its heartbeat has expired."),
+      updatedAt: z.iso
+        .datetime()
+        .describe("UTC time when the runtime generated its last snapshot."),
       sourceAccess: sourceAccessRuntimeSnapshotSchema,
       sync: jsonObjectSchema.optional(),
     }),
   ])
-  .describe("bin get 对运行器最后来源状态快照的新鲜度和内容的公开投影。");
+  .describe(
+    "Freshness and contents of the last source state snapshot as returned by bin get.",
+  );
 export const runtimeConfigurationValidationPath =
   "/internal/configuration/validate";
 export const runtimeActionParametersValidationPath =
   "/internal/action-params/validate";
 export const runtimeControlUrlSchema = z
-  .url("运行器内部控制地址必须是 HTTP URL。")
+  .url("The runtime control address must be an HTTP URL.")
   .refine((value) => {
     const protocol = new URL(value).protocol;
     return protocol === "http:" || protocol === "https:";
-  }, "运行器内部控制地址必须使用 HTTP 或 HTTPS。");
+  }, "The runtime control address must use HTTP or HTTPS.");
 
 export const runtimeConfigurationValidationInputSchema = z
   .object({
@@ -493,7 +526,7 @@ const runtimeEnvironmentBrowserFieldsSchema = z.object({
   profileReuseAfterRestart: z.boolean(),
 });
 
-/** 旧协议持久快照可以没有 power；该缺省不能用于校验新心跳。 */
+/** Persisted snapshots from older protocols can omit power. New heartbeat validation requires it. */
 export const runtimeEnvironmentStoredSchema = z.object({
   kind: runtimeEnvironmentKindSchema,
   browser: runtimeEnvironmentBrowserFieldsSchema.extend({
@@ -509,12 +542,15 @@ export const runtimeEnvironmentSchema = z.object({
 });
 
 const runtimeOwnerGenerationSchema = postgresTextSchema
-  .regex(/^[1-9][0-9]*$/u, "运行器所有权代际必须是正十进制整数。")
+  .regex(
+    /^[1-9][0-9]*$/u,
+    "The runtime ownership generation must be a positive decimal integer.",
+  )
   .refine(
     (value) =>
       value.length < 19 ||
       (value.length === 19 && value <= "9223372036854775807"),
-    "运行器所有权代际超出 PostgreSQL bigint 范围。",
+    "The runtime ownership generation exceeds the PostgreSQL bigint range.",
   );
 
 const runtimeHeartbeatFieldsSchema = z.object({
@@ -766,7 +802,7 @@ export type RuntimeDisconnectInput = z.infer<
   typeof runtimeDisconnectInputSchema
 >;
 export const runtimeOwnershipClaimInputSchema = z.object({
-  runtimeId: postgresTextSchema.min(1, "运行器标识不能为空。"),
+  runtimeId: postgresTextSchema.min(1, "The runtime ID must not be empty."),
   runtimeControlUrl: runtimeControlUrlSchema,
   sourceAdapter: sourceAdapterManifestSchema,
 });
@@ -775,15 +811,21 @@ export type RuntimeOwnershipClaimInput = z.infer<
 >;
 
 export const runtimeOwnershipClaimResultSchema = z.object({
-  ownerGeneration: postgresTextSchema.min(1, "运行器所有权代际不能为空。"),
+  ownerGeneration: postgresTextSchema.min(
+    1,
+    "The runtime ownership generation must not be empty.",
+  ),
 });
 export type RuntimeOwnershipClaimResult = z.infer<
   typeof runtimeOwnershipClaimResultSchema
 >;
 
 export const runtimeStateQuerySchema = z.object({
-  runtimeId: postgresTextSchema.min(1, "运行器标识不能为空。"),
-  ownerGeneration: postgresTextSchema.min(1, "运行器所有权代际不能为空。"),
+  runtimeId: postgresTextSchema.min(1, "The runtime ID must not be empty."),
+  ownerGeneration: postgresTextSchema.min(
+    1,
+    "The runtime ownership generation must not be empty.",
+  ),
 });
 export type RuntimeStateQuery = z.infer<typeof runtimeStateQuerySchema>;
 
@@ -794,8 +836,11 @@ export const runtimeStateResultSchema = z.object({
 export type RuntimeStateResult = z.infer<typeof runtimeStateResultSchema>;
 
 export const runtimeStateUpdateInputSchema = z.object({
-  runtimeId: postgresTextSchema.min(1, "运行器标识不能为空。"),
-  ownerGeneration: postgresTextSchema.min(1, "运行器所有权代际不能为空。"),
+  runtimeId: postgresTextSchema.min(1, "The runtime ID must not be empty."),
+  ownerGeneration: postgresTextSchema.min(
+    1,
+    "The runtime ownership generation must not be empty.",
+  ),
   persistentState: jsonObjectSchema.optional(),
   sourceAccess: z.unknown().optional(),
 });
@@ -871,7 +916,7 @@ export type RuntimeHeartbeatResult = z.infer<
   typeof runtimeHeartbeatResultSchema
 >;
 
-/** 使用与运行时校验相同的 Zod 4 原生接口生成输入 JSON Schema。 */
+/** Generates input JSON Schema using the same native Zod 4 interface as runtime validation. */
 export function toInputJsonSchema(schema: z.ZodType): Record<string, unknown> {
   return toPostgresJsonSchema(schema, "input");
 }

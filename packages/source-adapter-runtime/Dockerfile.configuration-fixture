@@ -9,7 +9,7 @@ RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
     --filter @binny/source-adapter-runtime... --filter '!binny'
 RUN pnpm --filter @binny/source-adapter-runtime... build \
   && pnpm --filter @binny/source-adapter-runtime build:fixture \
-  && pnpm --filter @binny/source-adapter-runtime --prod deploy --config.allow-unused-patches=true /adapter-deploy \
+  && pnpm --filter @binny/source-adapter-runtime --prod deploy /adapter-deploy \
   && mkdir -p /adapter-deploy/fixture-dist \
   && cp packages/source-adapter-runtime/fixture-dist/config-validation-source-adapter.js /adapter-deploy/fixture-dist/config-validation-source-adapter.js
 

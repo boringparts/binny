@@ -36,7 +36,7 @@ export async function openPersistentSourceAccessCoordinator(
         }
         if (!response.ok) {
           throw new Error(
-            `无法从核心读取来源准入持久状态（HTTP ${response.status}）。`,
+            `Could not read persistent source admission state from Binny (HTTP ${response.status}).`,
           );
         }
         const data = (await response.json()) as { sourceAccess?: unknown };
@@ -65,7 +65,7 @@ export async function openPersistentSourceAccessCoordinator(
         }
         if (!putResponse.ok) {
           throw new Error(
-            `无法向核心保存来源准入持久状态（HTTP ${putResponse.status}）。`,
+            `Could not save persistent source admission state to Binny (HTTP ${putResponse.status}).`,
           );
         }
       },

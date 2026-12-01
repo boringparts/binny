@@ -40,16 +40,15 @@ export function validationFailure(
   );
   const message =
     options.preserveOriginalMessage === true
-      ? (issue?.message ?? "字段值不符合要求。")
+      ? (issue?.message ?? "The field value is invalid.")
       : (explicitExtensionScopeIssue?.message ??
         (issue?.code === "unrecognized_keys"
-          ? "请求包含未支持的字段。"
+          ? "The request contains unsupported fields."
           : issue?.code === "invalid_type"
-            ? "必填字段缺失或字段类型无效。"
-            : issue?.message.includes("。") === true ||
-                issue?.message.endsWith(".") === true
+            ? "A required field is missing or has an invalid type."
+            : issue?.message.endsWith(".") === true
               ? issue.message
-              : "字段值不符合要求。"));
+              : "The field value is invalid."));
   return {
     error: {
       code: "invalid_input",

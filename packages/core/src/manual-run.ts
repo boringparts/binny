@@ -151,12 +151,12 @@ function statusReason(
       code,
       message:
         startedAt === null
-          ? "运行在开始前已取消。"
-          : "执行进程已停止，运行取消完成。",
+          ? "The run was canceled before it started."
+          : "The worker has stopped and the run was canceled.",
     };
   }
   return failureValue === null
-    ? { code, message: "动作已完成。" }
+    ? { code, message: "The action completed." }
     : { code, message: failureValue.message };
 }
 
@@ -217,7 +217,7 @@ async function readRun(
             and(
               eq(runtimeConnections.binId, manualRuns.binId),
               eq(runtimeConnections.disconnected, false),
-              // 心跳时限依赖 PostgreSQL 服务端时钟，Drizzle 无原生 interval 算子。
+              // Keep the heartbeat deadline on the PostgreSQL server clock and use SQL interval arithmetic because Drizzle has no interval operator.
               gt(
                 runtimeConnections.lastHeartbeatAt,
                 sql`now() - ${runtimeHeartbeatTimeoutMs} * interval '1 millisecond'`,
@@ -521,7 +521,9 @@ type RunOutputRow = Pick<RunRow, keyof typeof runSelection> & {
 function runTrigger(row: RunOutputRow): ManualRunTrigger {
   if (row.triggerType === "manual") return { kind: "manual" };
   if (row.scheduleId === null || row.scheduledFor === null) {
-    throw new Error("计划触发的运行缺少不可变来源信息。");
+    throw new Error(
+      "The scheduled run is missing its immutable trigger information.",
+    );
   }
   return {
     kind: "schedule",
@@ -623,7 +625,7 @@ type RunBinSnapshot = {
   readonly status: "active" | "disabled";
 };
 
-/** 手动与计划触发共用同一套动作校验、快照和排队记录。 */
+/** Validates actions, freezes input snapshots, and queues runs for both manual and scheduled triggers. */
 export async function createQueuedRunInTransaction(
   transaction: Transaction,
   bin: RunBinSnapshot,
@@ -636,7 +638,7 @@ export async function createQueuedRunInTransaction(
     return failure(
       400,
       "invalid_input",
-      issue?.message ?? "运行请求格式无效。",
+      issue?.message ?? "The run request has an invalid format.",
       issue === undefined ? undefined : pathParts(issue.path),
     );
   }
@@ -646,14 +648,17 @@ export async function createQueuedRunInTransaction(
     return failure(
       400,
       "invalid_input",
-      issue?.message ?? "运行触发来源无效。",
+      issue?.message ?? "The run trigger is invalid.",
       issue === undefined ? undefined : pathParts(issue.path),
     );
   }
   if (bin.status === "disabled") {
-    return failure(409, "bin_disabled", "这个 bin 已停用，不能触发新的运行。", [
-      "binId",
-    ]);
+    return failure(
+      409,
+      "bin_disabled",
+      "This bin is disabled and cannot start new runs.",
+      ["binId"],
+    );
   }
   if (!bin.configNativeValid) {
     return failure(
@@ -717,7 +722,7 @@ export async function createQueuedRunInTransaction(
       status: "queued",
     })
     .returning(runSelection);
-  if (row === undefined) throw new Error("运行创建后没有返回记录。");
+  if (row === undefined) throw new Error("Run creation returned no record.");
   return {
     ok: true,
     value: await rowToRun(transaction, { ...row, queueReason: null }),
@@ -737,7 +742,7 @@ export function createManualRunStore(
         return failure(
           400,
           "invalid_input",
-          issue?.message ?? "运行请求格式无效。",
+          issue?.message ?? "The run request has an invalid format.",
           issue === undefined ? undefined : pathParts(issue.path),
         );
       }
@@ -767,7 +772,7 @@ export function createManualRunStore(
             .where(eq(binConfigurations.id, binId))
             .for("update");
           if (bin === undefined)
-            return failure(404, "bin_not_found", "没有找到这个 bin。", [
+            return failure(404, "bin_not_found", "The bin was not found.", [
               "binId",
             ]);
 
@@ -800,7 +805,7 @@ export function createManualRunStore(
             return created;
           const row = await readRun(transaction, binId, created.value.runId);
           if (row === undefined)
-            throw new Error("新建运行后没有找到其排队状态。");
+            throw new Error("The new run has no queued state.");
           return { ok: true, value: await rowToRun(transaction, row) };
         });
       };
@@ -834,7 +839,7 @@ export function createManualRunStore(
         await interruptExpiredManualRuns(transaction, binId);
         const row = await readRun(transaction, binId, runId);
         return row === undefined
-          ? failure(404, "run_not_found", "没有找到这个运行。", ["runId"])
+          ? failure(404, "run_not_found", "The run was not found.", ["runId"])
           : { ok: true, value: await rowToRun(transaction, row) };
       });
     },
@@ -852,7 +857,7 @@ export function createManualRunStore(
           return failure<ManualRun>(
             404,
             "run_not_found",
-            "没有找到这个运行。",
+            "The run was not found.",
             ["runId"],
           );
 
@@ -894,13 +899,14 @@ export function createManualRunStore(
           return failure<ManualRun>(
             409,
             "run_not_cancellable",
-            "这个运行已经终结，不能再请求取消。",
+            "The run has already ended and can no longer be canceled.",
             ["runId"],
           );
         }
 
         const row = await readRun(transaction, binId, runId);
-        if (row === undefined) throw new Error("取消运行后记录意外消失。");
+        if (row === undefined)
+          throw new Error("The run record disappeared after cancellation.");
         return { ok: true as const, value: await rowToRun(transaction, row) };
       });
       if (result.ok && cancelledQueued) {
@@ -916,7 +922,7 @@ export function createManualRunStore(
         return failure(
           400,
           "invalid_input",
-          issue?.message ?? "运行报告格式无效。",
+          issue?.message ?? "The run report has an invalid format.",
           issue === undefined ? undefined : pathParts(issue.path),
         );
       }
@@ -932,19 +938,21 @@ export function createManualRunStore(
           .where(and(eq(manualRuns.binId, binId), eq(manualRuns.runId, runId)))
           .for("update");
         if (current === undefined)
-          return failure(404, "run_not_found", "没有找到这个运行。", ["runId"]);
+          return failure(404, "run_not_found", "The run was not found.", [
+            "runId",
+          ]);
         if (current.status !== "executing" && current.status !== "cancelling")
           return failure(
             409,
             "run_not_executing",
-            "只有仍由运行器执行或正在停止的运行可以更新报告。",
+            "A run report can be updated only while the run is executing or stopping.",
             ["runId"],
           );
         if (current.runtimeId !== checked.data.runtimeId)
           return failure(
             409,
             "runtime_mismatch",
-            "运行器不能更新其他运行器的报告。",
+            "A runtime cannot update another runtime's report.",
             ["runtimeId"],
           );
         if (
@@ -957,7 +965,7 @@ export function createManualRunStore(
           return failure(
             409,
             "runtime_owner_unconfirmed",
-            "运行器尚未确认它仍持有这个 bin 的执行权。",
+            "The runtime has not confirmed that it still holds execution ownership of this bin.",
             ["runtimeId"],
           );
 
@@ -966,7 +974,10 @@ export function createManualRunStore(
           .set({ report: checked.data.report })
           .where(and(eq(manualRuns.runId, runId), eq(manualRuns.binId, binId)));
         const row = await readRun(transaction, binId, runId);
-        if (row === undefined) throw new Error("运行报告写入后记录意外消失。");
+        if (row === undefined)
+          throw new Error(
+            "The run record disappeared after writing the report.",
+          );
         return { ok: true, value: await rowToRun(transaction, row) };
       });
     },
@@ -978,7 +989,7 @@ export function createManualRunStore(
         return failure(
           400,
           "invalid_input",
-          issue?.message ?? "运行器领取请求无效。",
+          issue?.message ?? "The runtime claim request is invalid.",
           issue === undefined ? undefined : pathParts(issue.path),
         );
       }
@@ -994,7 +1005,9 @@ export function createManualRunStore(
           .where(eq(binConfigurations.id, binId))
           .for("update");
         if (bin === undefined)
-          return failure(404, "bin_not_found", "没有找到这个 bin。", ["binId"]);
+          return failure(404, "bin_not_found", "The bin was not found.", [
+            "binId",
+          ]);
 
         if (bin.status === "disabled") {
           await failQueuedRuns(transaction, binId, "bin_disabled");
@@ -1053,7 +1066,7 @@ export function createManualRunStore(
           .limit(1);
         if (run === undefined) return { ok: true, value: null };
 
-        // sourceAdapter 更新后，排队中的旧动作不能被新版本代码误执行。
+        // Reject queued runs for the previous manifest so a new adapter version cannot execute stale actions.
         const [snapshot] = await transaction
           .select({
             matches: eq(manualRuns.sourceAdapterSnapshot, sourceAdapter),
@@ -1063,8 +1076,9 @@ export function createManualRunStore(
         if (snapshot?.matches !== true) {
           await failOneQueuedRun(transaction, run.runId, {
             code: "source_adapter_changed_before_execution",
-            message: "信源适配器清单在运行排队期间发生变化，本次动作没有执行。",
-            impact: "本次运行未执行。",
+            message:
+              "The source adapter manifest changed while the run was queued. The action did not execute.",
+            impact: "This run did not execute.",
             requiresHuman: false,
           });
           return { ok: true, value: null };
@@ -1115,7 +1129,7 @@ export function createManualRunStore(
           .set({
             status: "executing",
             runtimeId: checked.data.runtimeId,
-            // 运行开始时间使用 PostgreSQL 墙钟，而非事务开始时间。
+            // Use PostgreSQL wall-clock time for the run start timestamp because the transaction may have started earlier.
             startedAt: sql`clock_timestamp()`,
           })
           .where(
@@ -1149,7 +1163,7 @@ export function createManualRunStore(
         return failure(
           400,
           "invalid_input",
-          issue?.message ?? "运行结果格式无效。",
+          issue?.message ?? "The run result has an invalid format.",
           issue === undefined ? undefined : pathParts(issue.path),
         );
       }
@@ -1167,26 +1181,28 @@ export function createManualRunStore(
           .where(and(eq(manualRuns.binId, binId), eq(manualRuns.runId, runId)))
           .for("update");
         if (current === undefined)
-          return failure(404, "run_not_found", "没有找到这个运行。", ["runId"]);
+          return failure(404, "run_not_found", "The run was not found.", [
+            "runId",
+          ]);
         if (current.status === "cancelling")
           return failure(
             409,
             "run_cancellation_pending",
-            "取消请求已受理；确认执行进程停止前不能提交其他结果。",
+            "Cancellation has been accepted. Wait for confirmation that the worker stopped before submitting another result.",
             ["runId"],
           );
         if (current.status !== "executing")
           return failure(
             409,
             "run_not_executing",
-            "这个运行当前不能提交结果。",
+            "This run cannot accept a result in its current state.",
             ["runId"],
           );
         if (current.runtimeId !== checked.data.runtimeId)
           return failure(
             409,
             "runtime_mismatch",
-            "运行器不能提交其他运行器的结果。",
+            "A runtime cannot submit another runtime's result.",
             ["runtimeId"],
           );
         if (
@@ -1199,7 +1215,7 @@ export function createManualRunStore(
           return failure(
             409,
             "runtime_owner_unconfirmed",
-            "运行器尚未确认它仍持有这个 bin 的执行权。",
+            "The runtime has not confirmed that it still holds execution ownership of this bin.",
             ["runtimeId"],
           );
 
@@ -1217,7 +1233,7 @@ export function createManualRunStore(
             failure: runFailure,
             output:
               completion.status === "completed" ? completion.output : null,
-            // 结果终结时间使用 PostgreSQL 墙钟，而非事务开始时间。
+            // Use PostgreSQL wall-clock time for the result completion timestamp.
             finishedAt: sql`clock_timestamp()`,
             stopConfirmedAt: sql`clock_timestamp()`,
           })
@@ -1227,7 +1243,10 @@ export function createManualRunStore(
       if (!completionResult.ok) return completionResult;
       await containerCoordinator?.markWorkCompleted(binId);
       const row = await readRun(database, binId, completionResult.value);
-      if (row === undefined) throw new Error("运行结果提交后记录意外消失。");
+      if (row === undefined)
+        throw new Error(
+          "The run record disappeared after submitting the result.",
+        );
       return { ok: true, value: await rowToRun(database, row) };
     },
   };
@@ -1243,7 +1262,7 @@ async function failOneQueuedRun(
     .set({
       status: "failed",
       failure: failureValue,
-      // 运行终结时间使用 PostgreSQL 墙钟，而非事务开始时间。
+      // Use PostgreSQL wall-clock time for the run completion timestamp.
       finishedAt: sql`clock_timestamp()`,
     })
     .where(and(eq(manualRuns.runId, runId), eq(manualRuns.status, "queued")));
@@ -1256,8 +1275,8 @@ async function failQueuedRuns(
 ): Promise<void> {
   const failureValue: ManualRunFailure = {
     code,
-    message: "bin 已停用，排队中的运行没有执行。",
-    impact: "排队中的运行已结束。",
+    message: "The bin was disabled before the queued run started.",
+    impact: "The queued run has ended.",
     requiresHuman: false,
   };
   await transaction
@@ -1265,7 +1284,7 @@ async function failQueuedRuns(
     .set({
       status: "failed",
       failure: failureValue,
-      // 运行终结时间使用 PostgreSQL 墙钟，而非事务开始时间。
+      // Use PostgreSQL wall-clock time for the run completion timestamp.
       finishedAt: sql`clock_timestamp()`,
     })
     .where(and(eq(manualRuns.binId, binId), eq(manualRuns.status, "queued")));

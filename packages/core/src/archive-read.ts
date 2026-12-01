@@ -72,7 +72,7 @@ export type ResolvedSnapshot = {
 };
 
 /**
- * 读取调用者须先用 repeatable read、read only 配置事务；本函数在该快照中读取写时钟。
+ * Call within a repeatable-read, read-only transaction to read the write clock in the same snapshot.
  */
 export async function resolveSnapshot(
   transaction: ArchiveTransaction,
@@ -85,7 +85,7 @@ export async function resolveSnapshot(
     .limit(1);
   const currentSequence = clocks[0]?.lastSequence;
   if (currentSequence === undefined) {
-    throw new Error("归档写入时钟尚未初始化。");
+    throw new Error("The archive write clock is not initialized.");
   }
   const currentSequenceText = currentSequence.toString();
   const checkedAsOf =
@@ -102,9 +102,12 @@ export async function resolveSnapshot(
   }
   const asOf = checkedAsOf?.data ?? currentSequenceText;
   if (BigInt(asOf) > currentSequence) {
-    return failure(400, "invalid_input", "归档截点不能晚于当前已记录的资料。", [
-      "asOf",
-    ]);
+    return failure(
+      400,
+      "invalid_input",
+      "The archive cutoff cannot be later than the latest recorded data.",
+      ["asOf"],
+    );
   }
   return {
     ok: true,
@@ -240,7 +243,7 @@ function nullableColumn<TColumn extends AnyColumn>(
   column: TColumn,
   aliasName: string,
 ) {
-  // UNION 分支会以 NULL 补齐该列；保留原列解码器并显式标记可空性。
+  // Keep the source column decoder and mark it nullable so UNION branches can supply NULL.
   return sql`${column}`.mapWith(column).nullable().as(aliasName);
 }
 
@@ -248,12 +251,12 @@ function nullColumn<TColumn extends AnyColumn>(
   decoder: TColumn,
   aliasName: string,
 ) {
-  // RC 没有无表空值选择器；此处只生成 UNION 所需的 NULL 列，并沿用目标列解码器。
+  // Use the destination column decoder for the NULL column required by UNION because Drizzle RC has no table-free null selector.
   return sql`NULL`.mapWith(decoder).nullable().as(aliasName);
 }
 
 function textLiteral(value: string) {
-  // UNION／CTE 沿用左分支 decoder；所有文本标记共用实际文本列 decoder，公开结果由契约解析。
+  // UNION and CTE use the left branch decoder. Text markers share a text column decoder, and the contract parses the public result.
   return sql`${value}::text`.mapWith(archiveCommits.binId);
 }
 
@@ -286,7 +289,9 @@ export async function readCommit(
     .limit(1);
   const commit = commitRows[0];
   if (commit === undefined) {
-    throw new Error("幂等回执引用的归档提交不存在。");
+    throw new Error(
+      "The archive commit referenced by the idempotency receipt is missing.",
+    );
   }
 
   const items = await transaction
@@ -421,11 +426,13 @@ async function readItem(
       return failure(
         404,
         "item_deleted",
-        "这个条目已硬删除；历史只保留删除缺口，原资料不再可读。",
+        "This item was permanently deleted. History records the deletion gap, and the original content is no longer available.",
         ["itemId"],
       );
     }
-    return failure(404, "item_not_found", "没有找到这个归档条目。", ["itemId"]);
+    return failure(404, "item_not_found", "The archive item was not found.", [
+      "itemId",
+    ]);
   }
 
   const asOf = BigInt(snapshot.asOf);
@@ -444,9 +451,12 @@ async function readItem(
     )
     .limit(1);
   if (visibleRows[0] === undefined) {
-    return failure(404, "item_not_found", "这个条目在所选归档截点尚未记录。", [
-      "itemId",
-    ]);
+    return failure(
+      404,
+      "item_not_found",
+      "The item was not recorded by the selected archive cutoff.",
+      ["itemId"],
+    );
   }
 
   const revisionRows = await transaction
@@ -480,7 +490,7 @@ async function readItem(
       asc(archiveRevisions.revisionId),
     );
 
-  // Drizzle RC 没有 JSON 文本提取构建器；这里只保留单个投影表达式。
+  // Keep JSON text extraction in one projection expression because Drizzle RC lacks a builder for it.
   const sourceModifiedAt =
     sql`${archiveRevisions.stateData}->'sourceModifiedAt'`
       .mapWith(archiveRevisions.stateData)
@@ -692,9 +702,12 @@ async function readTimelinePage(
     .where(visible)
     .limit(1);
   if (visibleRows[0] === undefined) {
-    return failure(404, "item_not_found", "这个条目在所选归档截点尚未记录。", [
-      "itemId",
-    ]);
+    return failure(
+      404,
+      "item_not_found",
+      "The item was not recorded by the selected archive cutoff.",
+      ["itemId"],
+    );
   }
 
   const itemEvents = transaction
@@ -719,7 +732,7 @@ async function readTimelinePage(
       ),
       revisionId: nullableColumn(archiveObservations.revisionId, "revisionId"),
       ordinal: archiveObservations.ordinal,
-      // RC 没有 JSON 文本提取构建器；只对来源时间字段保留局部运算符。
+      // Use the JSON text operator for source timestamps because Drizzle RC lacks a builder for it.
       sourceModifiedAt: sql`${archiveRevisions.stateData}->'sourceModifiedAt'`
         .mapWith(archiveRevisions.stateData)
         .nullable()
@@ -983,7 +996,9 @@ async function readTimelinePage(
         };
         if (row.kind === "item") {
           if (row.itemId === null || row.revisionId === null) {
-            throw new Error("条目时间线事件缺少条目或内容版本。");
+            throw new Error(
+              "The item timeline event is missing its item or revision.",
+            );
           }
           return {
             ...metadata,
@@ -1000,7 +1015,9 @@ async function readTimelinePage(
               row.gapNamespace === null ||
               row.gapSourceKey === null
             ) {
-              throw new Error("条目删除缺口缺少来源身份。");
+              throw new Error(
+                "The item deletion gap is missing its source identity.",
+              );
             }
             return {
               ...metadata,
@@ -1016,7 +1033,9 @@ async function readTimelinePage(
             };
           }
           if (row.gapSubjectKind !== "relation" || row.relationId === null) {
-            throw new Error("关系删除缺口缺少关系身份。");
+            throw new Error(
+              "The relationship deletion gap is missing its relationship identity.",
+            );
           }
           return {
             ...metadata,
@@ -1028,7 +1047,9 @@ async function readTimelinePage(
           };
         }
         if (row.kind !== "relation" || row.relationId === null) {
-          throw new Error("关系时间线事件缺少关系身份。");
+          throw new Error(
+            "The relationship timeline event is missing its relationship identity.",
+          );
         }
         if (row.relationRevisionId === null) {
           return {
@@ -1039,7 +1060,9 @@ async function readTimelinePage(
           };
         }
         if (row.relationStateData === null) {
-          throw new Error("已观察关系缺少不可变关系版本。");
+          throw new Error(
+            "The observed relationship is missing its immutable revision.",
+          );
         }
         return {
           ...metadata,
@@ -1100,7 +1123,7 @@ async function readRelationsPage(
       ),
       stateData: nullColumn(archiveRelationRevisions.stateData, "stateData"),
       relationCommitId: nullableColumn(gapCommit.commitId, "relationCommitId"),
-      // UNION CTE 的可空 lateral bigint 类型在此 RC 无法推导；转为 text 并用实际文本解码器保留精度。
+      // Cast the nullable lateral BIGINT to text and use the text decoder to keep its precision because Drizzle RC cannot infer its type in this UNION CTE.
       relationArchiveSequence: sql`${gapCommit.archiveSequence}::text`
         .mapWith(archiveCommits.binId)
         .nullable()
@@ -1168,7 +1191,7 @@ async function readRelationsPage(
         "stateData",
       ),
       relationCommitId: nullableColumn(latest.commitId, "relationCommitId"),
-      // 与删除缺口分支使用相同的精确十进制序号表示。
+      // Use the same exact decimal sequence representation as the deletion-gap branch.
       relationArchiveSequence: sql`${latest.archiveSequence}::text`
         .mapWith(archiveCommits.binId)
         .nullable()
@@ -1189,7 +1212,7 @@ async function readRelationsPage(
       ),
     })
     .from(archiveRelations)
-    // RC 的 lateral join 要求显式 on 表达式；true 表示保留子查询的单行或空结果。
+    // Drizzle RC requires an explicit ON expression for a lateral join. ON true keeps the outer row whether or not the subquery finds a row.
     .leftJoinLateral(latest, sql`true`)
     .leftJoinLateral(currentGap, sql`true`)
     .leftJoin(
@@ -1242,7 +1265,9 @@ async function readRelationsPage(
       pageRows.flatMap((row) => {
         if (row.kind === "deleted") return [];
         if (row.fromItemId === null) {
-          throw new Error("关系来源端点缺少身份。");
+          throw new Error(
+            "The relationship source endpoint is missing its identity.",
+          );
         }
         return row.targetItemId === null
           ? [row.fromItemId]
@@ -1296,7 +1321,9 @@ async function readRelationsPage(
         relationObservedAt === null ||
         relationRecordedAt === null
       ) {
-        throw new Error("关系观察缺少提交溯源信息。");
+        throw new Error(
+          "The relationship observation is missing its commit provenance.",
+        );
       }
       return {
         commitId: relationCommitId,
@@ -1320,11 +1347,15 @@ async function readRelationsPage(
     }
     const fromItemId = row.fromItemId;
     if (fromItemId === null) {
-      throw new Error("关系来源端点在读取期间消失。");
+      throw new Error(
+        "The relationship source endpoint disappeared during the read.",
+      );
     }
     const fromRow = endpoints.get(fromItemId);
     if (fromRow === undefined) {
-      throw new Error("关系来源端点在读取期间消失。");
+      throw new Error(
+        "The relationship source endpoint disappeared during the read.",
+      );
     }
     const endpoint = (item: typeof fromRow) => ({
       kind: "item" as const,
@@ -1340,7 +1371,9 @@ async function readRelationsPage(
       targetItemId === null
         ? targetSourceRef === null
           ? (() => {
-              throw new Error("关系目标缺少条目或来源引用。");
+              throw new Error(
+                "The relationship target is missing its item or source reference.",
+              );
             })()
           : {
               kind: "sourceRef" as const,
@@ -1349,7 +1382,9 @@ async function readRelationsPage(
         : (() => {
             const targetRow = endpoints.get(targetItemId);
             if (targetRow === undefined) {
-              throw new Error("关系目标端点在读取期间消失。");
+              throw new Error(
+                "The relationship target endpoint disappeared during the read.",
+              );
             }
             return endpoint(targetRow);
           })();
@@ -1373,7 +1408,9 @@ async function readRelationsPage(
     const revisionId = row.relationRevisionId;
     const stateData = row.stateData;
     if (revisionId === null || stateData === null) {
-      throw new Error("已观察关系缺少不可变关系版本。");
+      throw new Error(
+        "The observed relationship is missing its immutable revision.",
+      );
     }
     return archiveRelationEntrySchema.parse({
       relationId: row.relationId,
@@ -1466,9 +1503,12 @@ export function createArchiveReadOperations(
       }
       const limit = options.limit ?? 50;
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-        return failure(400, "invalid_input", "关系每页必须读取 1 到 100 项。", [
-          "limit",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The relationship page size must be between 1 and 100.",
+          ["limit"],
+        );
       }
 
       const cursor =
@@ -1476,30 +1516,44 @@ export function createArchiveReadOperations(
           ? undefined
           : decodeRelationCursor(options.cursor);
       if (options.cursor !== undefined && cursor === undefined) {
-        return failure(400, "invalid_input", "关系游标格式无效。", ["cursor"]);
+        return failure(
+          400,
+          "invalid_input",
+          "The relationship cursor has an invalid format.",
+          ["cursor"],
+        );
       }
       if (cursor !== undefined && cursor.itemId !== checkedId.data) {
-        return failure(400, "invalid_input", "关系游标不属于这个条目。", [
-          "cursor",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The relationship cursor belongs to a different item.",
+          ["cursor"],
+        );
       }
       if (
         cursor !== undefined &&
         (cursor.binId !== checkedBinId.data ||
           cursor.direction !== options.direction)
       ) {
-        return failure(400, "invalid_input", "关系游标的来源或方向不匹配。", [
-          "cursor",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The relationship cursor does not match the selected source or direction.",
+          ["cursor"],
+        );
       }
       if (
         cursor !== undefined &&
         options.asOf !== undefined &&
         options.asOf !== cursor.snapshot.asOf
       ) {
-        return failure(400, "invalid_input", "关系游标的归档截点不匹配。", [
-          "asOf",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The relationship cursor does not match the selected archive cutoff.",
+          ["asOf"],
+        );
       }
 
       const requestedAsOf = cursor?.snapshot.asOf ?? options.asOf;
@@ -1518,9 +1572,12 @@ export function createArchiveReadOperations(
           )
           .limit(1);
         if (items[0] === undefined) {
-          return failure(404, "item_not_found", "没有找到这个归档条目。", [
-            "itemId",
-          ]);
+          return failure(
+            404,
+            "item_not_found",
+            "The archive item was not found.",
+            ["itemId"],
+          );
         }
         return await readRelationsPage(
           transaction,
@@ -1563,9 +1620,12 @@ export function createArchiveReadOperations(
           .limit(1);
         const row = rows[0];
         if (row === undefined) {
-          return failure(404, "revision_not_found", "没有找到这个内容版本。", [
-            "revisionId",
-          ]);
+          return failure(
+            404,
+            "revision_not_found",
+            "The revision was not found.",
+            ["revisionId"],
+          );
         }
         return {
           ok: true,
@@ -1600,7 +1660,7 @@ export function createArchiveReadOperations(
           })),
         );
       }
-      // UUID 输入大小写等价；PostgreSQL 返回的小写规范形式用于内存键查询。
+      // Use PostgreSQL's canonical lowercase UUID as the lookup key so upper- and lowercase input are equivalent.
       const normalizedFirstId = checkedFirstId.data.toLowerCase();
       const normalizedSecondId = checkedSecondId.data.toLowerCase();
       return await withArchiveReadTransaction(database, async (transaction) => {
@@ -1641,7 +1701,7 @@ export function createArchiveReadOperations(
           return failure(
             404,
             "revision_not_found",
-            "没有找到第一个内容版本。",
+            "The first revision was not found.",
             ["firstRevisionId"],
           );
         }
@@ -1650,7 +1710,7 @@ export function createArchiveReadOperations(
           return failure(
             404,
             "revision_not_found",
-            "没有找到第二个内容版本。",
+            "The second revision was not found.",
             ["secondRevisionId"],
           );
         }
@@ -1658,7 +1718,7 @@ export function createArchiveReadOperations(
           return failure(
             409,
             "revision_item_mismatch",
-            "只能比较同一归档条目的内容版本。",
+            "Only revisions of the same archive item can be compared.",
             ["secondRevisionId"],
           );
         }
@@ -1696,7 +1756,7 @@ export function createArchiveReadOperations(
         return failure(
           400,
           "invalid_input",
-          "时间线每页必须读取 1 到 100 条观察。",
+          "The timeline page size must be between 1 and 100 observations.",
           ["limit"],
         );
       }
@@ -1706,32 +1766,44 @@ export function createArchiveReadOperations(
           ? undefined
           : decodeTimelineCursor(options.cursor);
       if (options?.cursor !== undefined && cursor === undefined) {
-        return failure(400, "invalid_input", "时间线游标格式无效。", [
-          "cursor",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The timeline cursor has an invalid format.",
+          ["cursor"],
+        );
       }
       if (cursor !== undefined && cursor.itemId !== checkedId.data) {
-        return failure(400, "invalid_input", "时间线游标不属于这个条目。", [
-          "cursor",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The timeline cursor belongs to a different item.",
+          ["cursor"],
+        );
       }
       if (
         cursor !== undefined &&
         checkedBinId?.data !== undefined &&
         checkedBinId.data !== (cursor.binId ?? undefined)
       ) {
-        return failure(400, "invalid_input", "时间线游标的来源范围不匹配。", [
-          "binId",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The timeline cursor does not match the selected source scope.",
+          ["binId"],
+        );
       }
       if (
         cursor !== undefined &&
         options?.asOf !== undefined &&
         options.asOf !== cursor.snapshot.asOf
       ) {
-        return failure(400, "invalid_input", "时间线游标的归档截点不匹配。", [
-          "asOf",
-        ]);
+        return failure(
+          400,
+          "invalid_input",
+          "The timeline cursor does not match the selected archive cutoff.",
+          ["asOf"],
+        );
       }
 
       const binId = cursor?.binId ?? checkedBinId?.data;
@@ -1743,9 +1815,12 @@ export function createArchiveReadOperations(
           cursor !== undefined &&
           BigInt(cursor.after.archiveSeq) > BigInt(snapshot.value.asOf)
         ) {
-          return failure(400, "invalid_input", "时间线游标超出归档截点。", [
-            "cursor",
-          ]);
+          return failure(
+            400,
+            "invalid_input",
+            "The timeline cursor is later than the archive cutoff.",
+            ["cursor"],
+          );
         }
         return await readTimelinePage(
           transaction,
@@ -1775,9 +1850,12 @@ export function createArchiveReadOperations(
           .where(eq(archiveCommits.commitId, checkedId.data))
           .limit(1);
         if (rows[0] === undefined) {
-          return failure(404, "commit_not_found", "没有找到这个归档提交。", [
-            "commitId",
-          ]);
+          return failure(
+            404,
+            "commit_not_found",
+            "The archive commit was not found.",
+            ["commitId"],
+          );
         }
         return {
           ok: true,

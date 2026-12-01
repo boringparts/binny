@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const outputDirectory = process.argv[2];
 if (outputDirectory === undefined)
-  throw new Error("请提供隔离消费者的临时目录。");
+  throw new Error("Provide a temporary directory for the isolated consumer.");
 
 const fixtureDirectory = fileURLToPath(
   new URL("../test-consumer/", import.meta.url),

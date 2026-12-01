@@ -1,13 +1,9 @@
 {
   "extends": "@binny/tooling-config/node.json",
   "compilerOptions": {
+    "declaration": false,
+    "declarationMap": false,
     "types": ["node"]
   },
-  "include": [
-    "scripts/**/*.ts",
-    "src/**/*.ts",
-    "test/**/*.ts",
-    "*.config.ts",
-    "template/**/*.ts"
-  ]
+  "include": ["scripts/**/*.ts", "src/**/*.ts", "test/**/*.ts", "*.config.ts"]
 }

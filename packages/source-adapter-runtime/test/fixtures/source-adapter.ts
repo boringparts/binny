@@ -32,19 +32,21 @@ export default defineSourceAdapter({
   extensionsSchema,
   actions: {
     check: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "说明轻量测试环境未配置真实信源。",
+      description:
+        "Report that the lightweight test environment has no real source configured.",
       params: z.object({}),
       output: diagnosticOutputSchema,
       async execute() {
         return {
           availability: "unknown" as const,
           scope: ["sample"],
-          basis: "测试信源适配器没有配置可检查的外部信源。",
+          basis: "The test source adapter has no external source to check.",
           problems: [
             {
               code: "sample_source_unconfigured",
-              message: "测试信源适配器没有连接外部信源。",
-              impact: "无法判断真实信源是否可用。",
+              message:
+                "The test source adapter is not connected to an external source.",
+              impact: "Real source availability could not be determined.",
               requiresHuman: false,
             },
           ],
@@ -52,7 +54,7 @@ export default defineSourceAdapter({
       },
     }),
     collect: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "运行轻量测试采集动作。",
+      description: "Run the lightweight test collection action.",
       params: z.object({}),
       output: z.object({ completedScopes: z.array(z.string()) }),
       async execute() {

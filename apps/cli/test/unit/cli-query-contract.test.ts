@@ -9,7 +9,7 @@ import {
   publicApiProtocolVersion,
 } from "@binny/contracts";
 
-import { runCli } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 const matchingMetadata = {
   product: { name: "Binny", version: "1.2.3" },
@@ -114,7 +114,7 @@ function fakeService(options: {
           {
             error: {
               code: "action_not_found",
-              message: "信源适配器没有声明这个动作。",
+              message: "The source adapter does not declare this action.",
               path: ["action"],
             },
           },
@@ -122,7 +122,7 @@ function fakeService(options: {
         );
       }
       const action = {
-        description: "读取 feed 中的新内容。",
+        description: "Read new content from the feed.",
         params: { type: "object", properties: {} },
         output: { type: "object", properties: {} },
         report: { type: "object", properties: {} },
@@ -229,18 +229,12 @@ async function run(
   apiUrl: string | null = "http://service.test",
   readStdin?: () => Promise<string>,
 ) {
-  let output = "";
-  const exitCode = await runCli({
-    argv: ["node", "binny", ...argv],
-    identity: { commandName: "binny", version },
+  return captureCli(argv, {
+    version,
     fetch,
     ...(apiUrl === null ? {} : { apiUrl }),
     ...(readStdin === undefined ? {} : { readStdin }),
-    write: async ({ chunk }) => {
-      output += chunk;
-    },
   });
-  return { exitCode, output };
 }
 
 function failureData(output: string): Record<string, unknown> {
@@ -254,7 +248,7 @@ function failureData(output: string): Record<string, unknown> {
   return wire.data;
 }
 
-void describe("查询服务发现", () => {
+void describe("archive query and service discovery", () => {
   void it("service info reads metadata without fetching the full query contract", async () => {
     const service = fakeService({});
     const result = await run(["service", "info"], service.fetch);
@@ -820,6 +814,89 @@ void describe("查询服务发现", () => {
     }
   });
 
+  void it("names the search input option when its source cannot be read or parsed", async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "binny-search-input-"));
+    try {
+      const emptyFile = path.join(directory, "empty.json");
+      await writeFile(emptyFile, "", "utf8");
+      const service = fakeService({});
+      const cases = [
+        {
+          title: "unreadable file",
+          args: ["--query-file", path.join(directory, "missing.json")],
+          structuredPath: "queryFile",
+        },
+        {
+          title: "failed standard input read",
+          args: ["--query-stdin"],
+          readStdin: async () => {
+            throw new Error("The read failed.");
+          },
+          structuredPath: "queryStdin",
+        },
+        {
+          title: "empty file",
+          args: ["--query-file", emptyFile],
+          structuredPath: "query",
+        },
+        {
+          title: "empty standard input",
+          args: ["--query-stdin"],
+          readStdin: async () => "",
+          structuredPath: "query",
+        },
+        {
+          title: "malformed inline JSON",
+          args: ["--query", "{"],
+          structuredPath: "query",
+        },
+      ] as const;
+      for (const { title, args, structuredPath, ...options } of cases) {
+        await t.test(title, async () => {
+          const command = ["archive", "search", ...args];
+          const runtime = { fetch: service.fetch, ...options };
+          const structured = await captureCli(command, runtime);
+          assert.equal(structured.exitCode, 1);
+          assert.deepEqual(failureData(structured.stderr).path, [
+            structuredPath,
+          ]);
+
+          const readable = await captureCli(
+            [...command, "--output", "text"],
+            runtime,
+          );
+          assert.equal(readable.exitCode, 1);
+          assert.ok(
+            readable.stderr.split("\n").includes(`Option: ${args[0]}`),
+            readable.stderr,
+          );
+          assert.doesNotMatch(readable.stderr, /^Path:/mu);
+        });
+      }
+      assert.deepEqual(service.requests, []);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  void it("distinguishes malformed references JSON from an invalid document field", async () => {
+    const service = fakeService({});
+    const command = ["archive", "batch-read", "--references"];
+    const malformed = await captureCli([...command, "[", "--output", "text"], {
+      fetch: service.fetch,
+    });
+    assert.equal(malformed.exitCode, 1);
+    assert.match(malformed.stderr, /^Option: --references$/mu);
+
+    const invalidField = await captureCli(
+      [...command, "[{}]", "--output", "text"],
+      { fetch: service.fetch },
+    );
+    assert.equal(invalidField.exitCode, 1);
+    assert.match(invalidField.stderr, /^Path: references\[0\]\.itemId$/mu);
+    assert.deepEqual(service.requests, []);
+  });
+
   void it("renders local fixed-search candidates and paths as readable text", async () => {
     const service = fakeService({});
     const result = await run(
@@ -1108,7 +1185,7 @@ void describe("查询服务发现", () => {
     assert.equal(result.exitCode, 1, result.output);
     assert.deepEqual(failureData(result.output), {
       code: "invalid_input",
-      message: "信源适配器标识不能为空。",
+      message: "Source adapter ID must not be empty.",
       path: ["extensions", "sourceAdapterId"],
     });
     assert.deepEqual(service.requests, []);
@@ -1131,7 +1208,10 @@ void describe("查询服务发现", () => {
       service.fetch,
     );
     assert.equal(text.exitCode, 1, text.output);
-    assert.match(text.output, /Request failed: 信源适配器标识不能为空。/u);
+    assert.match(
+      text.output,
+      /Request failed: Source adapter ID must not be empty\./u,
+    );
     assert.match(text.output, /Path: extensions\.sourceAdapterId/u);
     assert.doesNotMatch(
       text.output,
@@ -1196,7 +1276,7 @@ void describe("查询服务发现", () => {
     assert.deepEqual(service.requests, []);
   });
 
-  void it("产品版本不同但公开协议兼容时仍执行查询", async () => {
+  void it("executes a query when the public protocol matches despite a different product version", async () => {
     const service = fakeService({ productVersion: "2.4.0" });
     const result = await run(
       [
@@ -1220,7 +1300,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("显式 --url 覆盖服务地址环境变量", async () => {
+  void it("prefers --url over the environment service URL", async () => {
     const service = fakeService({});
     const result = await run(
       [
@@ -1245,7 +1325,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("未提供显式地址时使用环境地址", async () => {
+  void it("uses the environment URL when no explicit URL is supplied", async () => {
     const service = fakeService({});
     const result = await run(
       [
@@ -1268,7 +1348,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("未提供显式地址或环境地址时使用默认服务地址", async () => {
+  void it("uses the default service URL without an explicit or environment URL", async () => {
     const service = fakeService({});
     const result = await run(
       [
@@ -1348,7 +1428,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("不兼容的公开 HTTP 协议会在查询前给出可读错误", async () => {
+  void it("reports an incompatible public HTTP protocol before querying", async () => {
     const service = fakeService({ httpApiVersion: 99 });
     const result = await run(
       [
@@ -1374,7 +1454,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("旧版公开 HTTP 协议会在动作声明读取前被拒绝", async () => {
+  void it("rejects an older public HTTP protocol before reading action declarations", async () => {
     const service = fakeService({ httpApiVersion: 1 });
     const result = await run(["bin", "actions", "rss-main"], service.fetch);
 
@@ -1390,7 +1470,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("不兼容的公开 HTTP 协议会阻止普通读取", async () => {
+  void it("blocks reads when the public HTTP protocol is incompatible", async () => {
     const listService = fakeService({ httpApiVersion: 99 });
     const listed = await run(["bin", "list"], listService.fetch);
 
@@ -1402,7 +1482,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("不兼容的公开 HTTP 协议会阻止普通写入", async () => {
+  void it("blocks writes when the public HTTP protocol is incompatible", async () => {
     const updateService = fakeService({ httpApiVersion: 99 });
     const updated = await run(
       ["bin", "update", "rss-main", "--identity", "account-primary"],
@@ -1417,7 +1497,7 @@ void describe("查询服务发现", () => {
     );
   });
 
-  void it("兼容协议的普通命令按选定服务地址读取", async () => {
+  void it("reads from the selected service when its protocol is compatible", async () => {
     const service = fakeService({});
     const result = await run(
       ["bin", "list", "--url", "http://selected.test"],
@@ -1458,7 +1538,7 @@ void describe("查询服务发现", () => {
     ]);
     assert.equal(
       listedWire.data.actions.collect?.description,
-      "读取 feed 中的新内容。",
+      "Read new content from the feed.",
     );
     assert.equal("params" in listedWire.data.actions.collect, false);
 
@@ -1467,7 +1547,10 @@ void describe("查询服务发现", () => {
       service.fetch,
     );
     assert.equal(listedText.exitCode, 0, listedText.output);
-    assert.match(listedText.output, /- collect: 读取 feed 中的新内容。/u);
+    assert.match(
+      listedText.output,
+      /- collect: Read new content from the feed\./u,
+    );
     assert.doesNotMatch(listedText.output, /"kind"\s*:/u);
 
     const selected = await run(
@@ -1494,7 +1577,7 @@ void describe("查询服务发现", () => {
     assert.deepEqual(Object.keys(selectedWire.data.actions), ["collect"]);
     assert.equal(
       selectedWire.data.actions.collect?.description,
-      "读取 feed 中的新内容。",
+      "Read new content from the feed.",
     );
     assert.equal(selectedWire.data.actions.collect?.report?.type, "object");
     assert.equal(Object.hasOwn(selectedWire.data, "execution"), false);
@@ -1515,7 +1598,7 @@ void describe("查询服务发现", () => {
       service.fetch,
     );
     assert.equal(missing.exitCode, 1);
-    assert.match(missing.output, /动作/);
+    assert.match(missing.output, /action/);
     assert.deepEqual(
       service.requests.map(({ method, path, search }) => [
         method,

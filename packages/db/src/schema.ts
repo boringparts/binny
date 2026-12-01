@@ -58,7 +58,7 @@ const humanSessionStatuses = [
   "failed",
 ] as const;
 
-// PostgreSQL 内置目录视图只读时区名称；`.existing()` 防止 Kit 为系统对象生成迁移。
+// This catalog view lists time zone names. `.existing()` excludes it from migration generation.
 export const postgresTimeZones = pgView("pg_timezone_names", {
   name: text("name").notNull(),
 }).existing();
@@ -223,7 +223,7 @@ export const archiveItems = pgTable(
     itemId: uuid("item_id").primaryKey(),
     namespace: text("namespace").notNull(),
     sourceKey: text("source_key").notNull(),
-    // 现有契约使用实际墙钟时间；RC 的 defaultNow() 对应 now()。
+    // Use wall-clock time. Drizzle’s defaultNow() uses the transaction start time.
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .default(sql`clock_timestamp()`),
@@ -309,7 +309,7 @@ export const archiveRevisions = pgTable(
     ),
     index("archive_revision_search_text_trgm_idx").using(
       "gin",
-      // RC 没有 pg_trgm 扩展实体；迁移先安装扩展，再以此表达式索引 JSON 正文。
+      // The migration installs pg_trgm before creating this index on the JSON content.
       sql`(${table.stateData}->'body'->>'searchText') gin_trgm_ops`,
     ),
   ],
@@ -347,7 +347,7 @@ export const archiveCommits = pgTable(
     archiveSequence: bigint("archive_seq", { mode: "bigint" })
       .notNull()
       .unique(),
-    // 归档保留 bin ID 值；删除配置不能级联删除归档。
+    // Keep the bin ID in the archive after its configuration is removed.
     binId: text("bin_id").notNull(),
     runId: text("run_id"),
     sourceAdapterVersion: text("source_adapter_version"),
@@ -643,7 +643,7 @@ export const manualRuns = pgTable(
     triggerType: text("trigger_type", { enum: manualRunTriggerTypes })
       .notNull()
       .default("manual"),
-    // 不建立计划外键，删除计划后运行仍保留当时的触发来源。
+    // Keep the triggering schedule ID after the schedule is removed.
     scheduleId: uuid("schedule_id"),
     scheduledFor: timestamp("scheduled_for", {
       withTimezone: true,

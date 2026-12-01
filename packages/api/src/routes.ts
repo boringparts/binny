@@ -47,7 +47,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import * as z from "zod";
 
-// 正式 HTTP 路由入口；业务操作由 server 注入，客户端类型由此推导。
+// Production HTTP routes with server-injected business operations and inferred client types.
 import {
   archiveApiSchemas,
   archiveQueryContract,
@@ -92,7 +92,10 @@ function makeApp(operations: ApiOperations, productVersion: string) {
   async function withExecution(configuration: BinConfiguration) {
     const result = await operations.runtime.getExecution(configuration.id);
     if (!result.ok)
-      throw new Error("已读取的 bin 无法读取运行状态：" + result.error.message);
+      throw new Error(
+        "Could not read the runtime state for the selected bin: " +
+          result.error.message,
+      );
     return { ...configuration, execution: result.value };
   }
 
@@ -177,7 +180,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
           {
             error: {
               code: "invalid_input" as const,
-              message: "请求正文必须是有效 JSON。",
+              message: "The request body must be valid JSON.",
             },
           },
           400,
@@ -305,7 +308,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
             {
               error: {
                 code: "action_not_found" as const,
-                message: "信源适配器没有声明这个动作。",
+                message: "The source adapter does not declare this action.",
                 path: ["action" as const],
               },
             },
@@ -859,7 +862,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
 
 export type ApiRoutes = ReturnType<typeof makeApp>;
 
-/** 对外暴露 Zod 4 契约的 JSON Schema 投影，避免维护平行的手写描述。 */
+/** Exports JSON Schema from the Zod 4 contracts so the public schema follows runtime validation. */
 export const binApiSchemas = {
   update: toInputJsonSchema(binUpdateInputSchema),
   runtimeHeartbeat: toInputJsonSchema(runtimeHeartbeatInputSchema),

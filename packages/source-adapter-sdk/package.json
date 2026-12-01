@@ -2,7 +2,7 @@
   "name": "@binny/source-adapter-sdk",
   "version": "0.0.0",
   "private": true,
-  "description": "信源适配器开发契约、资料提交、资源整理与错误帮助。",
+  "description": "Source adapter contracts, archive submission, resource handling, and error helpers.",
   "files": [
     "dist"
   ],
@@ -19,6 +19,16 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./github-releases": {
+      "source": "./src/github-releases.ts",
+      "types": "./dist/github-releases.d.ts",
+      "default": "./dist/github-releases.js"
+    },
+    "./arxiv-paper": {
+      "source": "./src/arxiv-paper.ts",
+      "types": "./dist/arxiv-paper.d.ts",
+      "default": "./dist/arxiv-paper.js"
     }
   },
   "scripts": {
@@ -34,6 +44,7 @@
     "@binny/api": "workspace:*",
     "@binny/contracts": "workspace:*",
     "parse5": "^8.0.0",
+    "unpdf": "2.2.2",
     "zod": "catalog:"
   },
   "devDependencies": {
@@ -41,10 +52,7 @@
     "@types/node": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
+    "tsrs": "catalog:",
     "typescript-7": "catalog:"
-  },
-  "engines": {
-    "node": "26.13.0"
   }
 }

@@ -39,7 +39,7 @@ const sourceAdapterPath =
   process.env.BINNY_SOURCE_ADAPTER_ENTRY ?? "/app/dist/index.js";
 const apiUrl = process.env.BINNY_API_URL;
 if (apiUrl === undefined)
-  throw new Error("缺少 BINNY_API_URL，执行进程无法连接核心。");
+  throw new Error("Set BINNY_API_URL so the worker can connect to Binny.");
 
 const importedSourceAdapter = (await import(
   pathToFileURL(sourceAdapterPath).href
@@ -51,13 +51,35 @@ const loadedSourceAdapter =
   importedSourceAdapter.default ?? importedSourceAdapter.sourceAdapter;
 if (loadedSourceAdapter === undefined)
   throw new Error(
-    `信源适配器模块 ${sourceAdapterPath} 必须导出 default 或 sourceAdapter。`,
+    `Source adapter module ${sourceAdapterPath} must export either default or sourceAdapter.`,
   );
 const activeSourceAdapter: SourceAdapterDefinition = loadedSourceAdapter;
 
+const largePayloadInternalTimeoutMs = 60_000;
+const defaultInternalTimeoutMs = 15_000;
+
+function internalApiTimeoutMs(input: Parameters<typeof fetch>[0]): number {
+  const rawUrl =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+  const pathname = new URL(rawUrl, apiUrl).pathname;
+  if (
+    pathname === "/resources" ||
+    pathname.startsWith("/resources/") ||
+    pathname === "/archives" ||
+    pathname.startsWith("/archives/")
+  ) {
+    return largePayloadInternalTimeoutMs;
+  }
+  return defaultInternalTimeoutMs;
+}
+
 const client = createApiClient(apiUrl, {
   fetch: (input, init) => {
-    const timeout = AbortSignal.timeout(3_000);
+    const timeout = AbortSignal.timeout(internalApiTimeoutMs(input));
     const signal =
       init?.signal == null ? timeout : AbortSignal.any([init.signal, timeout]);
     return fetch(input, { ...init, signal });
@@ -99,13 +121,13 @@ const sourceAccessTransport: SourceAccessTransport = {
     const requestId = randomUUID();
     return new Promise<SourceAccessLease>((resolve, reject) => {
       if (signal.aborted) {
-        reject(signal.reason ?? new DOMException("已取消", "AbortError"));
+        reject(signal.reason ?? new DOMException("Canceled", "AbortError"));
         return;
       }
       const abort = () => {
         pendingSourceAccess.delete(requestId);
         void send({ type: "source-access-cancel", requestId });
-        reject(signal.reason ?? new DOMException("已取消", "AbortError"));
+        reject(signal.reason ?? new DOMException("Canceled", "AbortError"));
       };
       pendingSourceAccess.set(requestId, {
         resolve: (lease) => {
@@ -120,7 +142,7 @@ const sourceAccessTransport: SourceAccessTransport = {
             !Number.isSafeInteger(lease.waitedMs) ||
             lease.waitedMs < 0
           ) {
-            reject(new Error("运行器没有返回来源准入许可。"));
+            reject(new Error("The runtime returned no source access permit."));
           } else {
             resolve({ leaseId: lease.leaseId, waitedMs: lease.waitedMs });
           }
@@ -180,7 +202,11 @@ const sourceAccessTransport: SourceAccessTransport = {
               (typeof value.cooldownUntilEpochMs !== "number" ||
                 !Number.isSafeInteger(value.cooldownUntilEpochMs)))
           ) {
-            reject(new Error("运行器返回了无效的来源冷却观察。"));
+            reject(
+              new Error(
+                "The runtime returned an invalid source cooldown observation.",
+              ),
+            );
             return;
           }
           resolve(value as SourceAccessResponseObservation);
@@ -244,7 +270,9 @@ process.on("message", (value: unknown) => {
       !Number.isSafeInteger(record.waitedMs) ||
       record.waitedMs < 0
     ) {
-      pending.reject(new Error("运行器返回了无效的来源准入许可。"));
+      pending.reject(
+        new Error("The runtime returned an invalid source access permit."),
+      );
       return;
     }
     pending.resolve({ leaseId: record.leaseId, waitedMs: record.waitedMs });
@@ -291,7 +319,7 @@ process.on("message", (value: unknown) => {
           : new Error(
               typeof record.message === "string"
                 ? record.message
-                : "来源准入请求失败。",
+                : "The source admission request failed.",
             ),
     );
     return;
@@ -306,7 +334,9 @@ process.on("message", (value: unknown) => {
     }
     const state = jsonObjectSchema.safeParse(record.state);
     if (!state.success) {
-      pending.reject(new Error("运行器返回了无效的信源适配器状态。"));
+      pending.reject(
+        new Error("The runtime returned invalid source adapter state."),
+      );
       return;
     }
     pending.resolve(state.data);
@@ -326,7 +356,7 @@ process.on("message", (value: unknown) => {
     const error = new Error(
       typeof record.message === "string"
         ? record.message
-        : "信源适配器状态不可用。",
+        : "Source adapter state is unavailable.",
     );
     if (record.code === "runtime_owner_mismatch") {
       (error as { code?: string }).code = "runtime_owner_mismatch";
@@ -359,7 +389,7 @@ function failureFrom(error: unknown, signal?: AbortSignal) {
     return {
       code: error.code,
       message: error.message,
-      impact: "本次运行没有发出来源请求。",
+      impact: "This run made no source requests.",
       requiresHuman: false,
     } as const;
   }
@@ -446,8 +476,9 @@ async function executeRun(
       completedScopes: [],
       error: {
         code: "source_adapter_version_unavailable",
-        message: "当前运行器没有本次运行要求的信源适配器版本或动作。",
-        impact: "本次运行未执行。",
+        message:
+          "The source adapter version or action required by this run is unavailable in the runtime.",
+        impact: "This run did not execute.",
         requiresHuman: false,
       },
     };
@@ -464,8 +495,9 @@ async function executeRun(
       completedScopes: [],
       error: {
         code: "invalid_configuration",
-        message: "本次运行配置不符合当前信源适配器声明。",
-        impact: "本次运行未执行。",
+        message:
+          "The configuration for this run does not match the current source adapter's schema.",
+        impact: "This run did not execute.",
         ...(issue === undefined
           ? {}
           : {
@@ -486,8 +518,9 @@ async function executeRun(
       completedScopes: [],
       error: {
         code: "invalid_action_parameters",
-        message: "本次动作参数不符合当前运行器声明。",
-        impact: "本次运行未执行。",
+        message:
+          "The action parameters for this run do not match the current runtime's schema.",
+        impact: "This run did not execute.",
         ...(issue === undefined
           ? {}
           : {
@@ -537,8 +570,9 @@ async function executeRun(
         if (action.report === undefined) {
           throw sourceAdapterActionError({
             code: "action_report_not_declared",
-            message: "信源适配器尝试更新未声明的运行报告。",
-            impact: "本次运行报告没有更新。",
+            message:
+              "The source adapter tried to update a run report the action does not declare.",
+            impact: "The run report was not updated.",
             requiresHuman: false,
           });
         }
@@ -551,8 +585,9 @@ async function executeRun(
           const issue = parsedReport.error.issues[0];
           throw sourceAdapterActionError({
             code: "invalid_action_report",
-            message: "信源适配器运行报告不符合动作声明。",
-            impact: "本次运行报告没有更新。",
+            message:
+              "The source adapter's run report does not match the action's schema.",
+            impact: "The run report was not updated.",
             ...(issue === undefined
               ? {}
               : {
@@ -568,8 +603,9 @@ async function executeRun(
         if (!jsonReport.success) {
           throw sourceAdapterActionError({
             code: "invalid_action_report",
-            message: "信源适配器运行报告不能通过 JSON 对象接口传递。",
-            impact: "本次运行报告没有更新。",
+            message:
+              "The source adapter's run report cannot be represented as a JSON object.",
+            impact: "The run report was not updated.",
             requiresHuman: false,
           });
         }
@@ -590,11 +626,13 @@ async function executeRun(
           throw sourceAdapterActionError({
             code: result.error.code,
             message: result.error.message,
-            impact: "本次运行报告没有更新。",
+            impact: "The run report was not updated.",
             requiresHuman: false,
           });
         }
-        throw new Error("运行报告服务返回了未声明的状态。");
+        throw new Error(
+          "The run report service returned an unexpected status.",
+        );
       },
     };
     const result = await action.execute(
@@ -612,8 +650,10 @@ async function executeRun(
         completedScopes: [],
         error: {
           code: "invalid_action_output",
-          message: "信源适配器动作输出不符合声明。",
-          impact: "本次运行失败；已提交的归档资料仍然保留。",
+          message:
+            "The source adapter's output does not match the action's schema.",
+          impact:
+            "This run failed. Previously submitted material remains archived.",
           requiresHuman: false,
         },
       };
@@ -625,8 +665,10 @@ async function executeRun(
         completedScopes: [],
         error: {
           code: "invalid_action_output",
-          message: "信源适配器动作输出不能通过 JSON 接口传递。",
-          impact: "本次运行失败；已提交的归档资料仍然保留。",
+          message:
+            "The source adapter's action output cannot be represented as JSON.",
+          impact:
+            "This run failed. Previously submitted material remains archived.",
           requiresHuman: false,
         },
       };
@@ -656,7 +698,7 @@ async function executeRun(
 function send(message: unknown): Promise<void> {
   return new Promise((resolve, reject) => {
     if (process.send === undefined) {
-      reject(new Error("执行进程没有与 controller 建立 IPC 通道。"));
+      reject(new Error("The worker has no IPC channel to the controller."));
       return;
     }
     process.send(JSON.stringify(message), (error) =>
@@ -714,8 +756,8 @@ process.once("message", (value: unknown) => {
           completedScopes: [],
           error: {
             code: "invalid_worker_input",
-            message: "controller 发送的运行数据无效。",
-            impact: "本次运行未执行。",
+            message: "The controller sent invalid run data.",
+            impact: "This run did not execute.",
             requiresHuman: false,
           },
         },
@@ -732,7 +774,7 @@ process.once("message", (value: unknown) => {
     process.disconnect?.();
   })().catch((error: unknown) => {
     process.stderr.write(
-      `执行进程无法回传结果：${error instanceof Error ? error.message : String(error)}\n`,
+      `The worker could not send its result: ${error instanceof Error ? error.message : String(error)}\n`,
     );
     process.exitCode = 1;
     process.disconnect?.();

@@ -1,4 +1,4 @@
-// 信源适配器声明、运行上下文和公共错误帮助。
+// Source adapter declarations, action context, and public error helpers.
 import { randomUUID } from "node:crypto";
 
 import { createApiClient } from "@binny/api/client";
@@ -104,6 +104,9 @@ export type {
 
 export { sourceTimeFrom } from "./source-time.ts";
 
+export { extractPdfText, hasPdfHeader } from "./pdf.ts";
+export type { PdfTextExtraction } from "./pdf.ts";
+
 export {
   createSourceAccessBudget,
   isSourceAccessBudgetExceededError,
@@ -117,6 +120,7 @@ export type {
 export {
   createSourceAccessCoordinator,
   createSourceAccessClient,
+  resolveSourceAccessGroupId,
   sourceAccessConfigFromAdapterConfig,
   sourceAccessConfigSchema,
   sourceAccessGroupSchema,
@@ -193,7 +197,7 @@ export type SourceAdapterArchiveSubmission<TExtensions extends object> = Omit<
   readonly relations?: ArchiveSubmissionInput<TExtensions>["relations"];
 };
 
-/** 将真实媒体字节上传到核心，成功后返回可提交的归档资源元信息。 */
+/** Uploads media bytes to Binny and returns resource metadata for archive submission. */
 export async function uploadArchiveResource(
   client: SourceAdapterApiClient,
   body: BodyInit,
@@ -212,7 +216,7 @@ export async function uploadArchiveResource(
   return { ok: false, error: result.error };
 }
 
-/** 向核心校验并解析已归档的资源元信息、未变化条目状态及不可变媒体。 */
+/** Validates and resolves archived resource metadata, unchanged item states, and immutable media through Binny. */
 export async function resolveArchiveResources(
   client: SourceAdapterApiClient,
   input: ArchiveResourceResolveRequest,
@@ -227,7 +231,7 @@ export async function resolveArchiveResources(
   throw new SourceAdapterActionError({
     code: result.error.code,
     message: result.error.message,
-    impact: "本次归档资源校验未完成。",
+    impact: "Archive resource validation did not complete.",
     ...(result.error.path === undefined ? {} : { path: result.error.path }),
     requiresHuman: false,
   });
@@ -239,7 +243,7 @@ export type ArchiveMediaPart = {
   readonly reference: string;
 };
 
-/** 为正文中的媒体位置生成与部署地址无关的内部引用。 */
+/** Creates an internal reference for inline media that is independent of the deployment URL. */
 export function archivedMedia(
   resource: ArchiveResourceMetadata,
 ): ArchiveMediaPart {
@@ -250,7 +254,7 @@ export function archivedMedia(
   };
 }
 
-/** 从实际写入正文的媒体片段同时构造不重复的显式资源清单。 */
+/** Builds a deduplicated resource list from media embedded in the archived body. */
 export function archiveBodyWithResources(
   parts: readonly (string | ArchiveMediaPart)[],
 ): {
@@ -273,7 +277,7 @@ export function archiveBodyWithResources(
   };
 }
 
-/** 为只需列出附件的版本生成显式资源清单。 */
+/** Builds the resource list for versions that list attachments separately. */
 export function archiveResourceManifest(
   resources: readonly ArchiveResourceMetadata[],
 ): readonly ArchiveResourceReference[] {
@@ -282,7 +286,7 @@ export function archiveResourceManifest(
   );
 }
 
-/** 浏览器执行器向信源适配器提供的本机 Playwright 连接描述。 */
+/** Describes the local Playwright connection the browser runtime provides to the source adapter. */
 export const sourceAdapterBrowserConnectionSchema = z
   .object({
     protocol: z.literal("playwright"),
@@ -333,7 +337,7 @@ export type SourceAdapterContext<
     ? object
     : { readonly report: (report: z.input<TReport>) => Promise<void> });
 
-/** 按 SDK 原生 schema 异步解析原始配置或动作参数，保留 defaults/refinements/transforms。 */
+/** Parses raw configuration or action parameters asynchronously with the native schema, including defaults, refinements, and transforms. */
 export async function parseSourceAdapterInput<TSchema extends z.ZodType>(
   schema: TSchema,
   input: unknown,
@@ -460,7 +464,7 @@ export type SourceAdapterRunContext<
     ? object
     : { readonly report: (report: z.input<TReport>) => Promise<void> });
 
-/** 提交失败或需要人工处理时保留稳定代码、影响范围和可执行建议。 */
+/** Preserves stable codes, impact, and suggested actions for submission failures or requests for manual intervention. */
 export class SourceAdapterActionError extends Error {
   readonly type = sourceAdapterActionErrorType;
   readonly failure: ManualRunFailure;
@@ -477,7 +481,7 @@ export class SourceAdapterActionError extends Error {
   }
 }
 
-/** 识别独立部署依赖树抛出的同一 SDK 错误，并校验其公开失败契约。 */
+/** Recognizes this SDK error across separate dependency trees and validates its public failure shape. */
 export function isSourceAdapterActionError(
   error: unknown,
 ): error is SourceAdapterActionError {
@@ -543,7 +547,7 @@ export function createSourceAdapterContext<
             throw new SourceAdapterActionError({
               code: result.error.code,
               message: result.error.message,
-              impact: "本次资料提交未写入归档。",
+              impact: "The submitted material was not archived.",
               ...(result.error.path === undefined
                 ? {}
                 : { path: result.error.path }),
@@ -551,7 +555,9 @@ export function createSourceAdapterContext<
             });
           }
         }
-        throw new Error("归档服务返回了未声明的提交状态。");
+        throw new Error(
+          "The archive service returned an unexpected submission status.",
+        );
       },
     },
     resources: {

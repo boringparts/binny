@@ -151,7 +151,7 @@ async function waitForTcpListener(
   throw new Error("x11vnc listener on port 5900 did not become ready.");
 }
 
-/** 持有唯一 persistent context，并在 run 与人工会话之间复用它。 */
+/** Shares a single persistent browser context between action runs and manual sessions. */
 export class BrowserLifecycle {
   private readonly display: string;
   private context: BrowserContext | undefined;
@@ -171,7 +171,7 @@ export class BrowserLifecycle {
     this.display = options.display ?? ":99";
   }
 
-  /** 返回由实际 persistent context 与显示进程生命周期得出的当前状态。 */
+  /** Reports the current state of the persistent browser context and display process. */
   get currentPower(): BrowserPower {
     return this.power;
   }
@@ -304,9 +304,12 @@ export class BrowserLifecycle {
     runId: string,
   ): Promise<SourceAdapterBrowserConnection> {
     await this.ensureReady();
-    if (this.browser === undefined) throw new Error("浏览器尚未就绪。");
+    if (this.browser === undefined)
+      throw new Error("The browser is not ready.");
     if (this.workerEndpoint !== undefined)
-      throw new Error("浏览器仍绑定着上一次的自动控制入口。");
+      throw new Error(
+        "The browser is still bound to the previous automation endpoint.",
+      );
     const bound = await this.browser.bind(
       `binny-${this.options.binId}-${runId}`,
       {
@@ -578,7 +581,8 @@ export class BrowserLifecycle {
           status: "unknown",
           error: {
             code: "browser_stop_failed",
-            message: "浏览器或显示进程没有确认退出，当前状态未知。",
+            message:
+              "The browser or display process did not confirm exit. Its state is unknown.",
           },
         });
         throw error;
@@ -615,7 +619,8 @@ export class BrowserLifecycle {
       this.browser === undefined
     ) {
       throw new Error(
-        this.power.error?.message ?? "浏览器当前状态未知，暂时不能启动新实例。",
+        this.power.error?.message ??
+          "The browser state is unknown. A new instance cannot start yet.",
       );
     }
 
@@ -626,14 +631,17 @@ export class BrowserLifecycle {
         await this.closeContext();
       await this.launch();
       if (this.browser?.isConnected() !== true)
-        throw new Error("持久浏览器在启动确认前已经断开连接。");
+        throw new Error(
+          "The persistent browser disconnected before startup was confirmed.",
+        );
       await this.setPower({ status: "ready" });
     } catch (error) {
       await this.setPower({
         status: "unknown",
         error: {
           code: "browser_start_failed",
-          message: "浏览器或显示进程没有确认启动，当前状态未知。",
+          message:
+            "The browser or display process did not confirm startup. Its state is unknown.",
         },
       });
       throw error;
@@ -655,7 +663,7 @@ export class BrowserLifecycle {
       recursive: true,
       mode: 0o700,
     });
-    // 独占 owner flock 已排除其他运行器；容器强退后清理 Chromium 留下的 profile 锁。
+    // The exclusive owner lock rules out other runtimes, so remove Chromium profile locks left by a forced container exit.
     for (const lockFile of [
       "SingletonLock",
       "SingletonCookie",
@@ -683,7 +691,7 @@ export class BrowserLifecycle {
             "--disable-dev-shm-usage",
             "--no-first-run",
             "--no-default-browser-check",
-            // Xvfb 镜像不含窗口管理器，直接指定窗口尺寸以匹配画面。
+            // Set the window size to match the display because the Xvfb image has no window manager.
             "--window-size=1280,800",
             "--no-sandbox",
           ],
@@ -700,7 +708,9 @@ export class BrowserLifecycle {
       const browser = context.browser();
       if (browser === null) {
         await context.close();
-        throw new Error("持久浏览器没有关联浏览器控制实例。");
+        throw new Error(
+          "The persistent browser context has no associated browser instance.",
+        );
       }
       this.context = context;
       this.browser = browser;
@@ -710,11 +720,12 @@ export class BrowserLifecycle {
           status: "unknown",
           error: {
             code: "browser_interrupted",
-            message: "浏览器连接意外中断，当前进程状态未知。",
+            message:
+              "The browser disconnected unexpectedly. The process state is unknown.",
           },
         }).catch((error: unknown) => {
           process.stderr.write(
-            `浏览器中断状态没有回报：${error instanceof Error ? error.message : String(error)}\n`,
+            `Could not report the browser disconnection: ${error instanceof Error ? error.message : String(error)}\n`,
           );
         });
       });
@@ -741,7 +752,7 @@ export class BrowserLifecycle {
     while (Date.now() < deadline) {
       if (child.exitCode !== null || child.signalCode !== null) {
         await exited;
-        throw new Error("虚拟显示器在启动期间退出。");
+        throw new Error("The virtual display exited during startup.");
       }
       try {
         await access(displaySocket);
@@ -752,7 +763,7 @@ export class BrowserLifecycle {
     }
     await terminateChild(child);
     this.displayProcess = undefined;
-    throw new Error("虚拟显示器没有在期限内就绪。");
+    throw new Error("The virtual display did not become ready in time.");
   }
 
   private stopHuman(

@@ -7,7 +7,7 @@ import {
   publicApiProtocolVersion,
 } from "@binny/contracts";
 
-import { runCli } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 const requests: { readonly method: string; readonly url: URL }[] = [];
 const runId = "d34687fc-8f3e-45bb-9fa2-1162eae5edc5";
@@ -177,11 +177,8 @@ const fetch: typeof globalThis.fetch = async (input, init) => {
 
 void describe("run and schedule list commands", () => {
   void it("lists runs across bins through the global endpoint and keeps its cursor", async () => {
-    let output = "";
-    const exitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
+    const { exitCode, output } = await captureCli(
+      [
         "run",
         "list",
         "--action",
@@ -195,13 +192,11 @@ void describe("run and schedule list commands", () => {
         "--limit",
         "10",
       ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        output += chunk;
+      {
+        fetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
 
     assert.equal(exitCode, 0, output);
     const request = requests.find(({ url }) => url.pathname === "/runs");
@@ -320,16 +315,11 @@ void describe("run and schedule list commands", () => {
       return new Response("Not found", { status: 404 });
     };
 
-    let structuredOutput = "";
-    const structuredExit = await runCli({
-      argv: ["node", "binny", "run", "list"],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch: mixedFetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        structuredOutput += chunk;
-      },
-    });
+    const { exitCode: structuredExit, output: structuredOutput } =
+      await captureCli(["run", "list"], {
+        fetch: mixedFetch,
+        apiUrl: "http://service.test",
+      });
     assert.equal(structuredExit, 0, structuredOutput);
     assert.deepEqual(crossBinRequests, ["/meta", "/runs"]);
 
@@ -393,16 +383,13 @@ void describe("run and schedule list commands", () => {
       ],
     );
 
-    let textOutput = "";
-    const textExit = await runCli({
-      argv: ["node", "binny", "run", "list", "--output", "text"],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch: mixedFetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        textOutput += chunk;
+    const { exitCode: textExit, output: textOutput } = await captureCli(
+      ["run", "list", "--output", "text"],
+      {
+        fetch: mixedFetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
     assert.equal(textExit, 0, textOutput);
     assert.match(
       textOutput,
@@ -449,11 +436,8 @@ void describe("run and schedule list commands", () => {
   });
 
   void it("lists schedules across bins with state filters through the global endpoint", async () => {
-    let output = "";
-    const exitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
+    const { exitCode, output } = await captureCli(
+      [
         "schedule",
         "list",
         "--bin-id",
@@ -463,13 +447,11 @@ void describe("run and schedule list commands", () => {
         "--enabled",
         "false",
       ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        output += chunk;
+      {
+        fetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
 
     assert.equal(exitCode, 0, output);
     const request = requests.find(({ url }) => url.pathname === "/schedules");
@@ -496,25 +478,13 @@ void describe("run and schedule list commands", () => {
   });
 
   void it("renders run details as readable fields and separate JSON sections", async () => {
-    let output = "";
-    const exitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
-        "run",
-        "get",
-        "binny-one",
-        runId,
-        "--output",
-        "text",
-      ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        output += chunk;
+    const { exitCode, output } = await captureCli(
+      ["run", "get", "binny-one", runId, "--output", "text"],
+      {
+        fetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
 
     assert.equal(exitCode, 0, output);
     assert.match(output, /^Run\n/u);
@@ -527,25 +497,13 @@ void describe("run and schedule list commands", () => {
   });
 
   void it("renders schedule details with parameters in a separate JSON section", async () => {
-    let output = "";
-    const exitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
-        "schedule",
-        "get",
-        "binny-two",
-        scheduleId,
-        "--output",
-        "text",
-      ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        output += chunk;
+    const { exitCode, output } = await captureCli(
+      ["schedule", "get", "binny-two", scheduleId, "--output", "text"],
+      {
+        fetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
 
     assert.equal(exitCode, 0, output);
     assert.match(output, /^Schedule\n/u);
@@ -559,25 +517,13 @@ void describe("run and schedule list commands", () => {
   });
 
   void it("renders failure stage, target, and abortCause in run get text and structured outputs", async () => {
-    let textOutput = "";
-    const textExitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
-        "run",
-        "get",
-        "binny-one",
-        failedRunId,
-        "--output",
-        "text",
-      ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        textOutput += chunk;
+    const { exitCode: textExitCode, output: textOutput } = await captureCli(
+      ["run", "get", "binny-one", failedRunId, "--output", "text"],
+      {
+        fetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
 
     assert.equal(textExitCode, 0, textOutput);
     assert.match(textOutput, /^Stage: reading-topic$/mu);
@@ -591,16 +537,11 @@ void describe("run and schedule list commands", () => {
     assert.match(textOutput, /^Human session: none$/mu);
     assert.doesNotMatch(textOutput, /human open/u);
 
-    let structuredOutput = "";
-    const structuredExitCode = await runCli({
-      argv: ["node", "binny", "run", "get", "binny-one", failedRunId],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        structuredOutput += chunk;
-      },
-    });
+    const { exitCode: structuredExitCode, output: structuredOutput } =
+      await captureCli(["run", "get", "binny-one", failedRunId], {
+        fetch,
+        apiUrl: "http://service.test",
+      });
     assert.equal(structuredExitCode, 0, structuredOutput);
     const wire = JSON.parse(structuredOutput) as {
       readonly data: {
@@ -629,25 +570,14 @@ void describe("run and schedule list commands", () => {
       { status: "none" },
     );
 
-    let cancelledText = "";
-    const cancelledExitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
-        "run",
-        "get",
-        "binny-one",
-        cancelledRunId,
-        "--output",
-        "text",
-      ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        cancelledText += chunk;
-      },
-    });
+    const { exitCode: cancelledExitCode, output: cancelledText } =
+      await captureCli(
+        ["run", "get", "binny-one", cancelledRunId, "--output", "text"],
+        {
+          fetch,
+          apiUrl: "http://service.test",
+        },
+      );
     assert.equal(cancelledExitCode, 0, cancelledText);
     assert.match(cancelledText, /^Stage: scanning-post-feed$/mu);
     assert.match(
@@ -735,25 +665,13 @@ void describe("run and schedule list commands", () => {
       return new Response("Not found", { status: 404 });
     };
 
-    let runGetOutput = "";
-    const runGetText = await runCli({
-      argv: [
-        "node",
-        "binny",
-        "run",
-        "get",
-        "binny-sleep",
-        queuedRunId,
-        "--output",
-        "text",
-      ],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch: wakeFetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        runGetOutput += chunk;
+    const { exitCode: runGetText, output: runGetOutput } = await captureCli(
+      ["run", "get", "binny-sleep", queuedRunId, "--output", "text"],
+      {
+        fetch: wakeFetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
     assert.equal(runGetText, 0, runGetOutput);
     assert.match(runGetOutput, /^Queue reason: runtime_sleeping$/mu);
     assert.match(
@@ -761,16 +679,13 @@ void describe("run and schedule list commands", () => {
       /^Last wake error: runtime_wake_start_failed: Docker socket unavailable \(2026-11-20T10:00:05\.000Z\)$/mu,
     );
 
-    let runListOutput = "";
-    const runListText = await runCli({
-      argv: ["node", "binny", "run", "list", "--output", "text"],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch: wakeFetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        runListOutput += chunk;
+    const { exitCode: runListText, output: runListOutput } = await captureCli(
+      ["run", "list", "--output", "text"],
+      {
+        fetch: wakeFetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
     assert.equal(runListText, 0, runListOutput);
     assert.match(runListOutput, /queueReason=runtime_sleeping/u);
     assert.match(
@@ -778,16 +693,11 @@ void describe("run and schedule list commands", () => {
       /lastWakeError=runtime_wake_start_failed \(Docker socket unavailable\)/u,
     );
 
-    let runListStructured = "";
-    const runListJsonExit = await runCli({
-      argv: ["node", "binny", "run", "list"],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch: wakeFetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        runListStructured += chunk;
-      },
-    });
+    const { exitCode: runListJsonExit, output: runListStructured } =
+      await captureCli(["run", "list"], {
+        fetch: wakeFetch,
+        apiUrl: "http://service.test",
+      });
     assert.equal(runListJsonExit, 0, runListStructured);
     const parsedList = JSON.parse(runListStructured) as {
       readonly data: {
@@ -803,16 +713,13 @@ void describe("run and schedule list commands", () => {
       "runtime_wake_start_failed",
     );
 
-    let binGetOutput = "";
-    const binGetText = await runCli({
-      argv: ["node", "binny", "bin", "get", "binny-sleep", "--output", "text"],
-      identity: { commandName: "binny", version: "9.8.7" },
-      fetch: wakeFetch,
-      apiUrl: "http://service.test",
-      write: async ({ chunk }) => {
-        binGetOutput += chunk;
+    const { exitCode: binGetText, output: binGetOutput } = await captureCli(
+      ["bin", "get", "binny-sleep", "--output", "text"],
+      {
+        fetch: wakeFetch,
+        apiUrl: "http://service.test",
       },
-    });
+    );
     assert.equal(binGetText, 0, binGetOutput);
     assert.match(
       binGetOutput,

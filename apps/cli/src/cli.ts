@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
 
-import { nodeCliOutput } from "@ykdz/cli-contract/node";
+import { nodeCliOutput } from "@boringparts/cli-contract/node";
 
 import { cliCommandIdentity } from "./cli-command-identity.ts";
 import { runCli } from "./main.ts";
@@ -20,7 +20,7 @@ process.exitCode = await runCli({
   ...(process.env.BINNY_API_URL === undefined
     ? {}
     : { apiUrl: process.env.BINNY_API_URL }),
-  // 身份读取和校验也使用 runCli 的意外故障出口。
+  // Read and validate the package identity inside runCli so it handles failures consistently.
   get identity() {
     return cliCommandIdentity(require("../package.json"));
   },

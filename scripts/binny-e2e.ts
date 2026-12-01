@@ -25,11 +25,15 @@ async function run(
     child.once("error", reject);
     child.once("close", (status) => resolve(status ?? 1));
   });
-  assert.equal(code, 0, `集成验收步骤失败：pnpm ${args.join(" ")}`);
+  assert.equal(
+    code,
+    0,
+    `Integration acceptance step failed: pnpm ${args.join(" ")}`,
+  );
 }
 
 try {
-  // 根目录只准备正式构建输入；执行包只访问这份可丢弃制品。
+  // Prepare the production build inputs in a disposable directory for the acceptance package.
   await copyImageBuildContext(repositoryRoot, context);
   await run(["install", "--offline", "--frozen-lockfile"], context);
   await run(["--filter", "@ykdz/binny...", "build"], context);

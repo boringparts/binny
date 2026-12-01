@@ -27,7 +27,7 @@ export function validationFailure<T>(
   return failure(
     400,
     "invalid_input",
-    issue?.message ?? "归档请求格式无效。",
+    issue?.message ?? "The archive request has an invalid format.",
     issue?.path.map((part) => (typeof part === "symbol" ? String(part) : part)),
   );
 }
@@ -38,7 +38,8 @@ export function canonicalJson(value: unknown): string {
     return JSON.stringify(value);
   }
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("JSON 数字必须是有限值。");
+    if (!Number.isFinite(value))
+      throw new TypeError("JSON numbers must be finite.");
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
@@ -51,7 +52,7 @@ export function canonicalJson(value: unknown): string {
       .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`);
     return `{${fields.join(",")}}`;
   }
-  throw new TypeError("归档状态必须是 JSON 值。");
+  throw new TypeError("Archive state must be a JSON value.");
 }
 
 export function isoTimestamp(value: Date): string {

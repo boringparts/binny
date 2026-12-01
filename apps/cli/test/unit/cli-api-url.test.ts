@@ -6,10 +6,10 @@ import {
   publicApiProtocolVersion,
 } from "@binny/contracts";
 
-import { runCli } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
-void describe("CLI 服务地址", () => {
-  void it("bin update 的公开请求正文不包含服务地址", async () => {
+void describe("CLI service URL", () => {
+  void it("omits the service URL from the bin update request body", async () => {
     let request: Request | undefined;
     let requestBody: unknown;
     const requests: string[] = [];
@@ -35,17 +35,14 @@ void describe("CLI 服务地址", () => {
         {
           error: {
             code: "invalid_input",
-            message: "请求包含未支持的字段。",
+            message: "The request contains unsupported fields.",
           },
         },
         { status: 400 },
       );
     };
-    let output = "";
-    const exitCode = await runCli({
-      argv: [
-        "node",
-        "binny",
+    const { exitCode, output } = await captureCli(
+      [
         "bin",
         "update",
         "rss-main",
@@ -56,16 +53,15 @@ void describe("CLI 服务地址", () => {
         "--url",
         "http://selected.test",
       ],
-      identity: { commandName: "binny", version: "1.2.3" },
-      apiUrl: "http://from-environment.test",
-      fetch,
-      write: async ({ chunk }) => {
-        output += chunk;
+      {
+        version: "1.2.3",
+        apiUrl: "http://from-environment.test",
+        fetch,
       },
-    });
+    );
 
     assert.equal(exitCode, 1);
-    assert.match(output, /请求包含未支持的字段/u);
+    assert.match(output, /The request contains unsupported fields/u);
     assert.deepEqual(requests, ["/meta", "/bins/rss-main"]);
     assert.ok(request !== undefined);
     assert.equal(request.method, "PATCH");
@@ -73,6 +69,92 @@ void describe("CLI 服务地址", () => {
     assert.deepEqual(requestBody, {
       identityId: "account-primary",
       config: { userAgent: "Binny E2E updated", key: "aaz" },
+    });
+  });
+
+  void it("omits the service URL from the run list query and schedule update body", async () => {
+    const scheduleId = "550e8400-e29b-41d4-a716-446655440000";
+    const capturedRequests: {
+      readonly method: string;
+      readonly url: string;
+      readonly body?: unknown;
+    }[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const received = new Request(input, init);
+      const url = new URL(received.url);
+      if (url.pathname === "/meta") {
+        return Response.json({
+          product: { name: "Binny", version: "1.2.3" },
+          protocols: { httpApi: publicApiProtocolVersion },
+          capabilities: ["archives.search", "archive.query-contract"],
+          contracts: {
+            archiveQuery: {
+              version: archiveQueryContractVersion,
+              path: "/meta/query",
+            },
+          },
+        });
+      }
+      if (url.pathname === "/runs") {
+        capturedRequests.push({ method: received.method, url: received.url });
+        return Response.json({ runs: [] });
+      }
+      if (url.pathname === `/bins/rss-main/schedules/${scheduleId}`) {
+        capturedRequests.push({
+          method: received.method,
+          url: received.url,
+          body: await received.json(),
+        });
+        return Response.json({
+          scheduleId,
+          binId: "rss-main",
+          action: "sync",
+          expression: "0 0 * * * *",
+          timeZone: "UTC",
+          params: {},
+          overlapPolicy: "queue",
+          enabled: true,
+          nextDueAt: "2026-11-25T00:00:00.000Z",
+          createdAt: "2026-11-24T00:00:00.000Z",
+          updatedAt: "2026-11-24T00:00:00.000Z",
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { exitCode: listExit } = await captureCli(
+      ["run", "list", "--limit", "5", "--url", "http://selected.test"],
+      {
+        version: "1.2.3",
+        apiUrl: "http://from-environment.test",
+        fetch,
+      },
+    );
+    assert.equal(listExit, 0);
+
+    const { exitCode: scheduleExit } = await captureCli(
+      [
+        "schedule",
+        "update",
+        "rss-main",
+        scheduleId,
+        "--time-zone",
+        "Asia/Shanghai",
+        "--url",
+        "http://selected.test",
+      ],
+      {
+        version: "1.2.3",
+        apiUrl: "http://from-environment.test",
+        fetch,
+      },
+    );
+    assert.equal(scheduleExit, 0);
+
+    assert.equal(capturedRequests.length, 2);
+    assert.equal(capturedRequests[0]?.url, "http://selected.test/runs?limit=5");
+    assert.deepEqual(capturedRequests[1]?.body, {
+      timeZone: "Asia/Shanghai",
     });
   });
 });

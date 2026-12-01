@@ -125,7 +125,7 @@ export const archiveTimelineEventSchema = withArchiveJsonSchemaProjection(
   ]),
 );
 
-/** 混合条目与关系事件，并按归档序号、批内序号和 commit ID 升序分页。 */
+/** Pages through item and relationship events in ascending archive sequence, batch order, and commit ID. */
 export const archiveTimelinePageSchema = withArchiveJsonSchemaProjection(
   z
     .object({

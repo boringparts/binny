@@ -18,7 +18,7 @@ import { alias } from "drizzle-orm/pg-core";
 
 import type { ArchiveTransaction } from "./archive-lock.ts";
 
-/** 关系端点资料始终按同一 bin 与 asOf 选取最后一次条目观察。 */
+/** Selects the latest observation for the relationship endpoint within the same bin and asOf cutoff. */
 export function latestArchiveItemObservation(
   transaction: ArchiveTransaction,
   itemId: SQLWrapper,
@@ -55,7 +55,7 @@ export function latestArchiveItemObservation(
     .as(aliasName);
 }
 
-/** 关系状态按所属 bin 的最新观察选择，撤回观察也参与排序。 */
+/** Selects relationship state from the latest observation in its bin, including withdrawals. */
 export function latestArchiveRelationObservation(
   transaction: ArchiveTransaction,
   relationId: SQLWrapper,
@@ -97,7 +97,7 @@ export function latestArchiveRelationObservation(
     .as(aliasName);
 }
 
-/** 后续关系观察只覆盖同 bin 且不晚于所选 asOf 的删除缺口。 */
+/** A later observation only supersedes a deletion gap within the same bin and asOf cutoff. */
 export function relationObservationGapIsCurrent(
   transaction: ArchiveTransaction,
   relationId: SQLWrapper,
@@ -122,7 +122,7 @@ export function relationObservationGapIsCurrent(
   );
 }
 
-/** 取得指定 bin/asOf 下尚未被后续观察覆盖的最新关系删除缺口。 */
+/** Returns the latest relationship deletion gap without a superseding observation in the given bin and asOf cutoff. */
 export function latestCurrentRelationObservationGap(
   transaction: ArchiveTransaction,
   relationId: SQLWrapper,

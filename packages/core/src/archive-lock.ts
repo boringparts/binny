@@ -4,8 +4,8 @@ import { eq } from "drizzle-orm";
 export type ArchiveTransaction = Transaction;
 
 /**
- * 所有归档写入和资源生命周期操作使用同一短事务写门，
- * 避免并发提交、引用登记与资源清理采用不同锁序。
+ * All archive writes and resource lifecycle operations share a short transaction write lock
+ * so concurrent submissions, reference registration, and cleanup acquire locks in the same order.
  */
 export async function withArchiveWriteLock<T>(
   database: Database,
@@ -22,7 +22,7 @@ export async function withArchiveWriteLock<T>(
       .for("update");
     const clock = clocks[0];
     if (clock === undefined) {
-      throw new Error("归档写入时钟尚未初始化。");
+      throw new Error("The archive write clock is not initialized.");
     }
     return {
       value: await operation(transaction, clock.lastSequence),
@@ -31,7 +31,7 @@ export async function withArchiveWriteLock<T>(
   return result.value;
 }
 
-/** 仅在同一写事务中提交新的归档观察时推进全局序号。 */
+/** Advances the global sequence only when the same write transaction commits a new archive observation. */
 export async function advanceArchiveSequence(
   transaction: ArchiveTransaction,
   currentSequence: bigint,
@@ -44,7 +44,7 @@ export async function advanceArchiveSequence(
     .returning({ lastSequence: archiveWriteClock.lastSequence });
   const row = rows[0];
   if (row === undefined) {
-    throw new Error("无法推进归档写入时钟。");
+    throw new Error("Could not advance the archive write clock.");
   }
   return row.lastSequence.toString();
 }

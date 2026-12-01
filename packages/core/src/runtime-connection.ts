@@ -152,7 +152,7 @@ function compatibilityError(
     const issue = checkedRuntimeManifest.error.issues[0];
     return {
       code: "runtime_manifest_mismatch",
-      message: "运行器提供的信源适配器清单格式无效。",
+      message: "The runtime provided an invalid source adapter manifest.",
       path: ["sourceAdapter", ...pathParts(issue?.path ?? [])],
     };
   }
@@ -164,14 +164,16 @@ function compatibilityError(
   if (configValidation?.code === "invalid_manifest") {
     return {
       code: "runtime_manifest_mismatch",
-      message: "运行器提供的配置声明无法验证。",
+      message:
+        "Could not validate the configuration schema provided by the runtime.",
       path: configValidation.path ?? ["sourceAdapter", "configSchema"],
     };
   }
   if (configValidation !== undefined) {
     return {
       code: "runtime_configuration_incompatible",
-      message: "已配置的长期配置不符合运行器当前信源适配器声明。",
+      message:
+        "The stored configuration does not match the runtime's current source adapter schema.",
       path: configValidation.path ?? ["config"],
     };
   }
@@ -182,7 +184,8 @@ function compatibilityError(
   ) {
     return {
       code: "runtime_environment_incompatible",
-      message: "该信源适配器需要浏览器，但运行环境没有提供浏览器能力。",
+      message:
+        "The source adapter requires a browser, which is unavailable in this runtime.",
       path: ["sourceAdapter", "environment", "browser", "required"],
     };
   }
@@ -192,7 +195,8 @@ function compatibilityError(
   ) {
     return {
       code: "runtime_environment_incompatible",
-      message: "该信源适配器需要重启后复用浏览器配置文件，但运行环境不支持。",
+      message:
+        "The source adapter requires browser profile reuse after restart, which this runtime does not support.",
       path: [
         "sourceAdapter",
         "environment",
@@ -209,7 +213,8 @@ function compatibilityError(
   if (manifestDifference !== undefined) {
     return {
       code: "runtime_manifest_mismatch",
-      message: "运行器信源适配器清单与已配置版本不一致。",
+      message:
+        "The runtime's source adapter manifest does not match the configured version.",
       path: ["sourceAdapter", ...manifestDifference],
     };
   }
@@ -334,7 +339,7 @@ function rowExecution(row: RuntimeConnectionRow): RuntimeExecution {
 
   if (storedEnvironment.browser.power === undefined) {
     if (row.disconnected === true) return offline("runtime_not_connected", row);
-    // 旧协议快照没有报告浏览器电源状态，不能据此推断已停止或就绪。
+    // Older protocol snapshots omit browser power state, which must be treated as unknown.
     return offline("runtime_protocol_outdated", row);
   }
 
@@ -419,7 +424,7 @@ export async function readRuntimeExecution(
   return row === undefined
     ? failure(404, {
         code: "bin_not_found",
-        message: "没有找到这个 bin。",
+        message: "The bin was not found.",
         path: ["binId"],
       })
     : { ok: true, value: rowExecution(row) };
@@ -445,7 +450,8 @@ export function createRuntimeConnectionStore(
         const issue = checked.error.issues[0];
         return failure(400, {
           code: "invalid_input",
-          message: issue?.message ?? "运行器心跳格式无效。",
+          message:
+            issue?.message ?? "The runtime heartbeat has an invalid format.",
           ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
         });
       }
@@ -475,7 +481,8 @@ export function createRuntimeConnectionStore(
         if (incoming.protocolVersion !== runtimeProtocolVersion) {
           return failure(409, {
             code: "runtime_configuration_validation_unavailable",
-            message: "首次登记必须使用支持内部原生配置校验的运行器协议。",
+            message:
+              "Initial registration requires a runtime protocol that supports native configuration validation.",
             path: ["protocolVersion"],
           });
         }
@@ -504,7 +511,8 @@ export function createRuntimeConnectionStore(
         if (incoming.protocolVersion !== runtimeProtocolVersion) {
           return failure(409, {
             code: "runtime_configuration_validation_unavailable",
-            message: "旧版运行器不能更新已登记的源码声明。",
+            message:
+              "Runtimes using older protocols cannot update the registered source adapter manifest.",
             path: ["protocolVersion"],
           });
         }
@@ -615,14 +623,16 @@ export function createRuntimeConnectionStore(
                     .where(eq(binConfigurations.id, binId))
                     .for("update")
                 : [created];
-            if (bin === undefined) throw new Error("自注册后没有找到 bin。");
+            if (bin === undefined)
+              throw new Error("The bin was not found after self-registration.");
             if (
               !isDeepStrictEqual(bin.sourceAdapter, incoming.sourceAdapter) ||
               !isDeepStrictEqual(bin.config, registration.config)
             ) {
               return failure(409, {
                 code: "configuration_changed",
-                message: "另一个运行器已使用相同 bin 身份完成注册。",
+                message:
+                  "Another runtime has already registered this bin identity.",
                 path: ["binId"],
               });
             }
@@ -633,7 +643,8 @@ export function createRuntimeConnectionStore(
             ) {
               return failure(409, {
                 code: "configuration_changed",
-                message: "bin 在首次原生校验期间已被其他操作改变。",
+                message:
+                  "Another operation changed the bin during initial native validation.",
                 path: ["binId"],
               });
             }
@@ -685,7 +696,7 @@ export function createRuntimeConnectionStore(
             .where(eq(runtimeConnections.binId, binId));
           const incomingGeneration = BigInt(checked.data.ownerGeneration);
           const currentGeneration = current?.ownerGeneration;
-          // 在 bin 行锁下比较已记录代际，使未登记的旧首包也会被新 owner 淘汰。
+          // Compare recorded generations with the bin row locked so a newer owner fences even an unregistered runtime's delayed first heartbeat.
           if (
             current !== undefined &&
             currentGeneration !== undefined &&
@@ -693,7 +704,8 @@ export function createRuntimeConnectionStore(
           ) {
             return failure(409, {
               code: "runtime_owner_mismatch",
-              message: "运行器所有权代际已过期，不能覆盖当前所有者。",
+              message:
+                "This runtime's ownership generation is stale. The current owner retains ownership.",
               path: ["ownerGeneration"],
             });
           }
@@ -705,7 +717,8 @@ export function createRuntimeConnectionStore(
           ) {
             return failure(409, {
               code: "runtime_owner_mismatch",
-              message: "相同所有权代际只能由原运行器继续持有。",
+              message:
+                "Only the original runtime may retain the same ownership generation.",
               path: ["ownerGeneration"],
             });
           }
@@ -717,7 +730,8 @@ export function createRuntimeConnectionStore(
           ) {
             return failure(409, {
               code: "runtime_owner_mismatch",
-              message: "运行器身份不能切换到新的所有权代际。",
+              message:
+                "An existing runtime identity cannot switch to a new ownership generation.",
               path: ["ownerGeneration"],
             });
           }
@@ -742,7 +756,8 @@ export function createRuntimeConnectionStore(
             ) {
               return failure(409, {
                 code: "runtime_owner_mismatch",
-                message: "新运行器尚未确认旧执行进程已经退出。",
+                message:
+                  "The new runtime has not confirmed that the old worker exited.",
                 path: ["activeRunId"],
               });
             }
@@ -787,7 +802,8 @@ export function createRuntimeConnectionStore(
             ) {
               return failure(409, {
                 code: "runtime_owner_mismatch",
-                message: "更新源码声明前必须确认旧动作已停止。",
+                message:
+                  "Confirm that the old action stopped before updating the source adapter manifest.",
                 path: ["activeRunId"],
               });
             }
@@ -829,7 +845,7 @@ export function createRuntimeConnectionStore(
                   : { sourceStateSnapshot: checked.data.sourceStateSnapshot }),
                 protocolVersion: checked.data.protocolVersion,
                 runtimeControlUrl: checked.data.runtimeControlUrl,
-                // 保持 PostgreSQL 服务端时钟语义。
+                // Keep timestamps on the PostgreSQL server clock.
                 lastHeartbeatAt: sql`clock_timestamp()`,
                 disconnected: false,
                 ownerState,
@@ -850,7 +866,9 @@ export function createRuntimeConnectionStore(
 
           const row = await selectRuntimeConnection(transaction, binId);
           if (row === undefined)
-            throw new Error("心跳写入后 bin 配置意外消失。");
+            throw new Error(
+              "The bin configuration disappeared after recording the heartbeat.",
+            );
           const execution = rowExecution(row);
           const humanSessionOutcome = await applyRuntimeHumanSessionHeartbeat(
             transaction,
@@ -936,7 +954,8 @@ export function createRuntimeConnectionStore(
         const issue = checked.error.issues[0];
         return failure(400, {
           code: "invalid_input",
-          message: issue?.message ?? "运行器断开信息无效。",
+          message:
+            issue?.message ?? "The runtime disconnect message is invalid.",
           ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
         });
       }
@@ -949,7 +968,7 @@ export function createRuntimeConnectionStore(
         if (bin === undefined) {
           return failure<RuntimeExecution>(404, {
             code: "bin_not_found",
-            message: "没有找到这个 bin。",
+            message: "The bin was not found.",
             path: ["binId"],
           });
         }
@@ -964,8 +983,10 @@ export function createRuntimeConnectionStore(
           );
         const current = await selectRuntimeConnection(transaction, binId);
         if (current === undefined)
-          throw new Error("运行器断开后 bin 配置意外消失。");
-        // 旧运行器退出时不能覆盖同一 bin 新运行器的在线状态。
+          throw new Error(
+            "The bin configuration disappeared after the runtime disconnected.",
+          );
+        // A disconnect from an old runtime must preserve the new runtime's online state for the same bin.
         return { ok: true as const, value: rowExecution(current) };
       });
       if (result.ok) {
@@ -985,7 +1006,7 @@ export function createRuntimeConnectionStore(
         const issue = checked.error.issues[0];
         return failure(400, {
           code: "invalid_input",
-          message: issue?.message ?? "运行器所有权申领信息无效。",
+          message: issue?.message ?? "The runtime ownership claim is invalid.",
           ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
         });
       }
@@ -1051,7 +1072,8 @@ export function createRuntimeConnectionStore(
                   .where(eq(binConfigurations.id, binId))
                   .for("update")
               : [created];
-          if (bin === undefined) throw new Error("自注册后没有找到 bin。");
+          if (bin === undefined)
+            throw new Error("The bin was not found after self-registration.");
         }
 
         const [existing] = await transaction
@@ -1079,7 +1101,7 @@ export function createRuntimeConnectionStore(
           if (existing.runtimeControlUrl !== checked.data.runtimeControlUrl) {
             return failure(409, {
               code: "runtime_owner_active",
-              message: "当前 bin 已有活动运行器持有所有权。",
+              message: "An active runtime already owns this bin.",
             });
           }
         }
@@ -1120,7 +1142,8 @@ export function createRuntimeConnectionStore(
         const issue = checked.error.issues[0];
         return failure(400, {
           code: "invalid_input",
-          message: issue?.message ?? "运行器状态查询参数无效。",
+          message:
+            issue?.message ?? "The runtime state query parameters are invalid.",
           ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
         });
       }
@@ -1139,7 +1162,7 @@ export function createRuntimeConnectionStore(
       if (bin === undefined) {
         return failure(404, {
           code: "bin_not_found",
-          message: "没有找到这个 bin。",
+          message: "The bin was not found.",
           path: ["binId"],
         });
       }
@@ -1167,7 +1190,7 @@ export function createRuntimeConnectionStore(
       if (!matchesActiveConnection && !isNewlyClaimedOwner) {
         return failure(409, {
           code: "runtime_owner_mismatch",
-          message: "运行器所有权代际或标识不匹配。",
+          message: "The runtime ID or ownership generation does not match.",
         });
       }
 
@@ -1380,7 +1403,9 @@ export function createRuntimeConnectionStore(
         const issue = checked.error.issues[0];
         return failure(400, {
           code: "invalid_input",
-          message: issue?.message ?? "运行器状态更新参数无效。",
+          message:
+            issue?.message ??
+            "The runtime state update parameters are invalid.",
           ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
         });
       }
@@ -1399,7 +1424,7 @@ export function createRuntimeConnectionStore(
         if (bin === undefined) {
           return failure(404, {
             code: "bin_not_found",
-            message: "没有找到这个 bin。",
+            message: "The bin was not found.",
             path: ["binId"],
           });
         }
@@ -1428,7 +1453,7 @@ export function createRuntimeConnectionStore(
         if (!matchesActiveConnection && !isNewlyClaimedOwner) {
           return failure(409, {
             code: "runtime_owner_mismatch",
-            message: "运行器所有权代际或标识不匹配。",
+            message: "The runtime ID or ownership generation does not match.",
           });
         }
 

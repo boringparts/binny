@@ -1,5 +1,5 @@
 # Root package.json is passed via `--file package.json` and binds these variables.
-variable "engines" {
+variable "devEngines" {
   default = {}
 }
 
@@ -87,9 +87,57 @@ variable "BINNY_LINUXDO_IMAGE" {
   default = "binny/linuxdo:local"
 }
 
+variable "BINNY_ITHOME_IMAGE" {
+  default = "binny/ithome:local"
+}
+
+variable "BINNY_36KR_IMAGE" {
+  default = "binny/36kr:local"
+}
+
+variable "BINNY_CNBETA_IMAGE" {
+  default = "binny/cnbeta:local"
+}
+
+variable "BINNY_SINA_TECH_IMAGE" {
+  default = "binny/sina-tech:local"
+}
+
+variable "BINNY_CNBC_TECH_IMAGE" {
+  default = "binny/cnbc-tech:local"
+}
+
+variable "BINNY_META_IMAGE" {
+  default = "binny/meta:local"
+}
+
+variable "BINNY_ARXIV_IMAGE" {
+  default = "binny/arxiv:local"
+}
+
+variable "BINNY_GITHUB_RELEASES_IMAGE" {
+  default = "binny/github-releases:local"
+}
+
+variable "BINNY_SEC_EDGAR_IMAGE" {
+  default = "binny/sec-edgar:local"
+}
+
+variable "BINNY_BIS_IMAGE" {
+  default = "binny/bis:local"
+}
+
+variable "BINNY_EU_AI_ACT_IMAGE" {
+  default = "binny/eu-ai-act:local"
+}
+
+variable "BINNY_CISA_KEV_IMAGE" {
+  default = "binny/cisa-kev:local"
+}
+
 function "node_version" {
   params = []
-  result = engines.node
+  result = devEngines.runtime.version
 }
 
 function "pnpm_version" {
@@ -121,6 +169,18 @@ group "default" {
     "adapter-minimax",
     "adapter-qoder",
     "adapter-linuxdo",
+    "adapter-ithome",
+    "adapter-36kr",
+    "adapter-cnbeta",
+    "adapter-sina-tech",
+    "adapter-cnbc-tech",
+    "adapter-meta",
+    "adapter-arxiv",
+    "adapter-github-releases",
+    "adapter-sec-edgar",
+    "adapter-bis",
+    "adapter-eu-ai-act",
+    "adapter-cisa-kev",
   ]
 }
 
@@ -265,4 +325,76 @@ target "adapter-linuxdo" {
   dockerfile = "source-adapters/linuxdo/Dockerfile"
   platforms  = ["linux/amd64"]
   tags       = [BINNY_LINUXDO_IMAGE]
+}
+
+target "adapter-ithome" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/ithome/Dockerfile"
+  tags       = [BINNY_ITHOME_IMAGE]
+}
+
+target "adapter-36kr" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/36kr/Dockerfile"
+  tags       = [BINNY_36KR_IMAGE]
+}
+
+target "adapter-cnbeta" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/cnbeta/Dockerfile"
+  tags       = [BINNY_CNBETA_IMAGE]
+}
+
+target "adapter-sina-tech" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/sina-tech/Dockerfile"
+  tags       = [BINNY_SINA_TECH_IMAGE]
+}
+
+target "adapter-cnbc-tech" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/cnbc-tech/Dockerfile"
+  tags       = [BINNY_CNBC_TECH_IMAGE]
+}
+
+target "adapter-meta" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/meta/Dockerfile"
+  tags       = [BINNY_META_IMAGE]
+}
+
+target "adapter-arxiv" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/arxiv/Dockerfile"
+  tags       = [BINNY_ARXIV_IMAGE]
+}
+
+target "adapter-github-releases" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/github-releases/Dockerfile"
+  tags       = [BINNY_GITHUB_RELEASES_IMAGE]
+}
+
+target "adapter-sec-edgar" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/sec-edgar/Dockerfile"
+  tags       = [BINNY_SEC_EDGAR_IMAGE]
+}
+
+target "adapter-bis" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/bis/Dockerfile"
+  tags       = [BINNY_BIS_IMAGE]
+}
+
+target "adapter-eu-ai-act" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/eu-ai-act/Dockerfile"
+  tags       = [BINNY_EU_AI_ACT_IMAGE]
+}
+
+target "adapter-cisa-kev" {
+  inherits   = ["_common"]
+  dockerfile = "source-adapters/cisa-kev/Dockerfile"
+  tags       = [BINNY_CISA_KEV_IMAGE]
 }

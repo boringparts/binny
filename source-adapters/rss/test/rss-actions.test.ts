@@ -6,8 +6,11 @@ import test from "node:test";
 
 import {
   createActionCancelledReason,
+  createSourceAccessClient,
   isActionCancelledReason,
   isSourceAdapterActionError,
+  sourceAccessConfigSchema,
+  type SourceAccessClient,
 } from "@binny/source-adapter-sdk";
 import type {
   ArchiveCommit,
@@ -769,7 +772,8 @@ void test("RSS/Atom clean content, full-text selection, attachments, and increme
     assert.ok(
       partialItemSubmission?.capture.missing.some(
         ({ path, reason }) =>
-          path === "media.0" && reason.includes("本次未能取得或归档"),
+          path === "media.0" &&
+          reason.includes("could not be retrieved or archived in this run"),
       ),
     );
 
@@ -988,5 +992,178 @@ void test("RSS adapter preserves stage, target, and abortCause for timeout, unkn
     );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+void test("RSS GitHub release enrichment resolves custom sourceAccess group and skips partial-source groups without throwing", async () => {
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/acme/demo/releases.atom") {
+      res.writeHead(200, { "content-type": "application/atom+xml" });
+      res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>https://github.com/acme/demo/releases</id>
+  <title>Release notes from demo</title>
+  <updated>2026-11-20T00:00:00Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v1.0.0</id>
+    <updated>2026-11-20T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/acme/demo/releases/tag/v1.0.0"/>
+    <title>v1.0.0</title>
+    <content type="html">Release v1.0.0</content>
+  </entry>
+</feed>`);
+      return;
+    }
+    if (url.pathname === "/api/repos/acme/demo/releases/tags/v1.0.0") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: 1,
+          tag_name: "v1.0.0",
+          name: "v1.0.0",
+          body: "Full release notes",
+          draft: false,
+          prerelease: false,
+          html_url: "https://github.com/acme/demo/releases/tag/v1.0.0",
+          published_at: "2026-11-20T00:00:00Z",
+          created_at: "2026-11-20T00:00:00Z",
+          assets: [],
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address() as { port: number };
+  const base = `http://127.0.0.1:${String(addr.port)}`;
+
+  try {
+    const admissions: { groupId: string; source: string }[] = [];
+    const spyClient: SourceAccessClient = {
+      async withAdmission(request, op) {
+        admissions.push({ groupId: request.groupId, source: request.source });
+        return await op();
+      },
+      async observeResponse(_request, response) {
+        return {
+          status: response.status as 429 | 503,
+          observedAtEpochMs: Date.now(),
+          outcome: "cooled",
+        };
+      },
+      snapshot() {
+        return {
+          admittedAttempts: admissions.length,
+          waitedMs: 0,
+          bySource: { site: admissions.length, media: 0 },
+        };
+      },
+    };
+
+    const makeCtx = (
+      sourceAccessCfg: unknown,
+      sourceAccess: SourceAccessClient,
+    ) =>
+      ({
+        binId: "bin-rss-gh",
+        identityId: "id-rss-gh",
+        runId: randomUUID(),
+        referenceTime: "2026-11-20T00:00:00.000Z",
+        sourceAdapterVersion: sourceAdapter.version,
+        config: sourceAdapter.configSchema.parse({
+          feeds: [
+            {
+              id: "gh",
+              url: `${base}/acme/demo/releases.atom`,
+              githubApiBaseUrl: `${base}/api`,
+            },
+          ],
+          sourceAccess: sourceAccessCfg,
+        }),
+        signal: new AbortController().signal,
+        sourceAccess,
+        persistentState: {
+          load: async () => undefined,
+          save: async () => undefined,
+        },
+        archive: {
+          submit: async (input) => ({
+            commitId: randomUUID(),
+            archiveSeq: "1",
+            binId: "bin-rss-gh",
+            observedAt: "2026-11-20T00:00:00.000Z",
+            recordedAt: "2026-11-20T00:00:00.000Z",
+            items: input.items.map((item) => ({
+              itemId: randomUUID(),
+              revisionId: randomUUID(),
+              sourceKey: item.sourceKey,
+            })),
+            relations: [],
+          }),
+        },
+        resources: {
+          upload: async () => {
+            throw new Error("should not upload");
+          },
+          resolve: async () => ({ resources: [], items: [], mediaByUrl: {} }),
+        },
+      }) as RssActionContext;
+
+    const customRes = await sourceAdapter.actions.collect.execute(
+      makeCtx(
+        {
+          groups: {
+            site: {
+              sources: ["site"],
+              minimumIntervalMs: 10,
+              maxConcurrency: 1,
+            },
+          },
+        },
+        spyClient,
+      ),
+      {},
+    );
+    assert.deepEqual(customRes.completedScopes, ["feed:gh"]);
+    assert.deepEqual(admissions, [{ groupId: "site", source: "site" }]);
+
+    const mediaOnlyDeclarations = sourceAccessConfigSchema.parse({
+      groups: {
+        "github-api": {
+          sources: ["media"],
+          minimumIntervalMs: 0,
+          maxConcurrency: 1,
+        },
+      },
+    });
+    const sdkClient = createSourceAccessClient({
+      runId: randomUUID(),
+      signal: new AbortController().signal,
+      declarations: mediaOnlyDeclarations,
+      transport: {
+        async acquire() {
+          throw new Error(
+            "should not acquire for site when only media is declared",
+          );
+        },
+        async release() {},
+        async observeResponse() {
+          throw new Error(
+            "should not observe for site when only media is declared",
+          );
+        },
+      },
+    });
+    const partialRes = await sourceAdapter.actions.collect.execute(
+      makeCtx(mediaOnlyDeclarations, sdkClient),
+      {},
+    );
+    assert.deepEqual(partialRes.completedScopes, ["feed:gh"]);
+  } finally {
+    server.close();
   }
 });

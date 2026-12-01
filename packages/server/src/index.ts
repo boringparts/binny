@@ -17,7 +17,7 @@ import {
   startScheduleDispatcher,
 } from "@binny/core";
 import { connectDatabase, migrateDatabase } from "@binny/db";
-// 核心与 HTTP 的组装、配置及服务启动。
+// Wires core operations into HTTP routes and configures and starts the server.
 import { serve } from "@hono/node-server";
 import type { ServerType } from "@hono/node-server";
 
@@ -46,7 +46,7 @@ function environmentMilliseconds(
   if (value === undefined) return fallback;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < minimum) {
-    throw new Error(`${name} 必须是大于等于 ${minimum} 的整数。`);
+    throw new Error(`${name} must be an integer of at least ${minimum}.`);
   }
   return parsed;
 }
@@ -130,7 +130,7 @@ export async function createServerRuntime(options: {
           .expirePendingHumanSessions(viewerWaitMs)
           .catch((error: unknown) => {
             process.stderr.write(
-              `浏览器会话等待清理失败：${error instanceof Error ? error.message : String(error)}\n`,
+              `Could not clear expired browser session waits: ${error instanceof Error ? error.message : String(error)}\n`,
             );
           });
       },
@@ -174,14 +174,14 @@ export async function createServerRuntime(options: {
   let scheduleClosing = false;
   const activeScheduleDispatcher = scheduleDispatcher;
   if (activeScheduleDispatcher === undefined)
-    throw new Error("采集计划 dispatcher 尚未启动。");
+    throw new Error("The schedule dispatcher has not started.");
   const pollSchedules = (): void => {
     if (scheduleClosing || scheduleWork !== undefined) return;
     scheduleWork = activeScheduleDispatcher
       .ensureActiveSession()
       .then(() => schedules.processDueSchedules())
       .catch((error: unknown) => {
-        console.error("采集计划处理失败：", error);
+        console.error("Could not process schedules:", error);
       })
       .finally(() => {
         scheduleWork = undefined;
@@ -320,11 +320,11 @@ function directInvocation(): boolean {
 if (directInvocation()) {
   const databaseUrl = process.env.DATABASE_URL;
   if (databaseUrl === undefined) {
-    throw new Error("DATABASE_URL 未配置。");
+    throw new Error("Set DATABASE_URL before starting the server.");
   }
   const parsedPort = Number.parseInt(process.env.PORT ?? "3000", 10);
   if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65_535) {
-    throw new Error("PORT 必须是 1 到 65535 之间的整数。");
+    throw new Error("PORT must be an integer from 1 to 65535.");
   }
   const runtime = await startServer({ databaseUrl, port: parsedPort });
   const shutdown = (): void => {

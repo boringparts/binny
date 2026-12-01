@@ -12,12 +12,11 @@
   },
   "devDependencies": {
     "@binny/contracts": "workspace:*",
-    "@binny/source-adapter-linuxdo": "workspace:*",
     "@binny/tooling-config": "workspace:*",
     "@types/node": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
+    "tsrs": "catalog:",
     "typescript-7": "catalog:"
   }
 }

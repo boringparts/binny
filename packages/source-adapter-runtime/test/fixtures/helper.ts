@@ -1,1 +1,1 @@
-export const sampleActionDescription = "验证轻量执行链路。";
+export const sampleActionDescription = "Verify lightweight runtime execution.";

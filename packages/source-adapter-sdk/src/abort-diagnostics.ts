@@ -264,9 +264,36 @@ function throwClassifiedRequestError(
   });
 }
 
+const retryableConnectErrorCodes = new Set([
+  "UND_ERR_CONNECT_TIMEOUT",
+  "ECONNRESET",
+  "ETIMEDOUT",
+]);
+const nonRetryableConnectErrorCodes = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+]);
+
+function isRetryableConnectError(error: unknown): boolean {
+  let hasRetryable = false;
+  for (const item of collectCauseChain(error)) {
+    if (typeof item !== "object" || item === null || !("code" in item)) {
+      continue;
+    }
+    const code = item.code;
+    if (typeof code !== "string") continue;
+    if (nonRetryableConnectErrorCodes.has(code)) return false;
+    if (retryableConnectErrorCodes.has(code)) hasRetryable = true;
+  }
+  return hasRetryable;
+}
+
 /**
  * Performs an HTTP fetch bounded by a per-request timeout while preserving
  * user cancellation, action budget exhaustion, and timeout diagnostics.
+ * Retries idempotent GET/HEAD requests up to 2 times when connect-level
+ * timeouts or resets occur (e.g. blackholed IPv4 records on multi-A hosts).
  */
 export async function fetchSourceResponse(
   options: FetchSourceResponseOptions,
@@ -274,16 +301,41 @@ export async function fetchSourceResponse(
   const timeoutMs = options.timeoutMs ?? defaultSourceRequestTimeoutMs;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const requestSignal = AbortSignal.any([options.signal, timeoutSignal]);
+  const method = (options.method ?? "GET").toUpperCase();
+  const maxAttempts = method === "GET" || method === "HEAD" ? 3 : 1;
 
-  let response: Response;
-  try {
-    response = await fetch(options.url, {
-      method: options.method ?? "GET",
-      ...(options.headers === undefined ? {} : { headers: options.headers }),
-      signal: requestSignal,
-    });
-  } catch (error) {
-    throwClassifiedRequestError(error, {
+  let response: Response | undefined;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      response = await fetch(options.url, {
+        method: options.method ?? "GET",
+        ...(options.headers === undefined ? {} : { headers: options.headers }),
+        signal: requestSignal,
+      });
+      break;
+    } catch (error) {
+      lastError = error;
+      if (
+        attempt < maxAttempts &&
+        !options.signal.aborted &&
+        !timeoutSignal.aborted &&
+        isRetryableConnectError(error)
+      ) {
+        continue;
+      }
+      throwClassifiedRequestError(error, {
+        url: options.url,
+        signal: options.signal,
+        timeoutSignal,
+        stage: options.stage,
+        timeoutMs,
+        phase: "request",
+      });
+    }
+  }
+  if (response === undefined) {
+    throwClassifiedRequestError(lastError, {
       url: options.url,
       signal: options.signal,
       timeoutSignal,

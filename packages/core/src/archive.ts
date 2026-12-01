@@ -56,7 +56,7 @@ import { createArchiveSearchOperation } from "./archive-search.ts";
 import { validateSourceAdapterExtensions } from "./bin-configuration.ts";
 import { lockManualRunForArchiveWrite } from "./manual-run-fencing.ts";
 
-// Drizzle 的 inArray 将每个 ID 展开为参数；分批避开 PostgreSQL 单条语句参数上限。
+// Batch IDs to stay below PostgreSQL's statement parameter limit because Drizzle's inArray binds each ID separately.
 const inArrayChunkSize = 5_000;
 
 type PreparedItem = {
@@ -405,7 +405,7 @@ export type ArchiveStore = ArchiveOperations & {
   readonly close: () => Promise<void>;
 };
 
-/** 创建共享 PostgreSQL 与持久资源目录的原子归档操作。 */
+/** Creates atomic archive operations backed by PostgreSQL and a shared persistent resource directory. */
 export function createArchiveStore(
   database: Database,
   options: ArchiveStoreOptions,
@@ -459,7 +459,7 @@ export function createArchiveStore(
               return failure(
                 409,
                 "archive_request_conflict",
-                "这个请求标识已经用于不同的归档负载。",
+                "This request ID has already been used with a different archive payload.",
                 ["requestId"],
               );
             }
@@ -479,7 +479,7 @@ export function createArchiveStore(
               return failure(
                 409,
                 "run_not_writable",
-                "对应运行已终结或正在取消，不能再写入新的归档资料。",
+                "This run has ended or is being canceled and cannot accept new archive submissions.",
                 ["runId"],
               );
             }
@@ -494,9 +494,12 @@ export function createArchiveStore(
             .where(eq(binConfigurations.id, submission.binId));
           const bin = bins[0];
           if (bin === undefined) {
-            return failure(404, "bin_not_found", "没有找到提交所声明的 bin。", [
-              "binId",
-            ]);
+            return failure(
+              404,
+              "bin_not_found",
+              "The bin specified in the submission was not found.",
+              ["binId"],
+            );
           }
 
           const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
@@ -532,7 +535,7 @@ export function createArchiveStore(
                 return failure(
                   400,
                   "resource_not_found",
-                  "内容版本引用的归档资源尚未上传或已不可用。",
+                  "A resource referenced by the revision has not been uploaded or is no longer available.",
                   [
                     "items",
                     itemIndex,
@@ -586,7 +589,9 @@ export function createArchiveStore(
               existingRevision !== undefined &&
               canonicalJson(existingRevision.stateData) !== stateJson
             ) {
-              throw new Error("归档状态哈希冲突，不能复用现有版本。");
+              throw new Error(
+                "An archive state hash collision prevented reuse of an existing revision.",
+              );
             }
             preparedItems.push({
               itemId,
@@ -637,7 +642,7 @@ export function createArchiveStore(
                 return failure(
                   404,
                   "relation_not_found",
-                  "没有找到要撤回的关系。",
+                  "The relationship to withdraw was not found.",
                   ["relations", index, "relationId"],
                 );
               }
@@ -659,7 +664,7 @@ export function createArchiveStore(
               return failure(
                 400,
                 "invalid_input",
-                "关系来源端点尚未归档，也未出现在本批资料中。",
+                "The relationship source endpoint is absent from both the archive and this batch.",
                 ["relations", index, "value", "from"],
               );
             }
@@ -672,7 +677,7 @@ export function createArchiveStore(
                 return failure(
                   400,
                   "invalid_input",
-                  "关系目标端点尚未归档，也未出现在本批资料中。",
+                  "The relationship target endpoint is absent from both the archive and this batch.",
                   ["relations", index, "value", "to", "sourceKey"],
                 );
               }
@@ -749,8 +754,8 @@ export function createArchiveStore(
           );
           const archiveSequence = BigInt(archiveSeq);
           const commitId = randomUUID();
-          // PostgreSQL 的 now() 固定为事务开始时刻；归档记录时间沿用墙钟时间。
-          // 该 SQL 表达式没有时间列 codec，复用 recorded_at 列解码为 Date。
+          // Use PostgreSQL wall-clock time for archive records because now() is fixed at the start of the transaction.
+          // Reuse the recorded_at decoder to read the SQL expression as a Date.
           const recordedRows = await transaction
             .select({
               recordedAt: sql`clock_timestamp()`.mapWith(
@@ -760,7 +765,7 @@ export function createArchiveStore(
             .from(archiveWriteClock);
           const recordedAt = recordedRows[0]?.recordedAt;
           if (!(recordedAt instanceof Date)) {
-            throw new Error("无法读取归档记录时间。");
+            throw new Error("Could not read the archive record time.");
           }
 
           await transaction.insert(archiveCommits).values({
@@ -786,7 +791,9 @@ export function createArchiveStore(
             if (relation.state !== null) {
               const stateHash = relation.stateHash;
               if (stateHash === undefined) {
-                throw new Error("关系状态缺少规范化哈希。");
+                throw new Error(
+                  "The relationship state is missing its canonical hash.",
+                );
               }
               const stateJson = canonicalJson(relation.state);
               const revisions = await transaction
@@ -817,7 +824,9 @@ export function createArchiveStore(
                 });
               } else {
                 if (canonicalJson(existingRevision.stateData) !== stateJson) {
-                  throw new Error("关系状态哈希冲突，不能复用现有版本。");
+                  throw new Error(
+                    "A relationship state hash collision prevented reuse of an existing revision.",
+                  );
                 }
                 relation.revisionId = existingRevision.relationRevisionId;
               }
@@ -895,13 +904,13 @@ export function createArchiveStore(
                   ? failure<never>(
                       404,
                       "item_not_found",
-                      "没有找到要删除的归档条目。",
+                      "The archive item to delete was not found.",
                       ["itemId"],
                     )
                   : failure<never>(
                       404,
                       "item_deleted",
-                      "这个条目已经硬删除；历史只保留删除缺口。",
+                      "This item was permanently deleted. History records only the deletion gap.",
                       ["itemId"],
                     ),
             };
@@ -936,7 +945,10 @@ export function createArchiveStore(
           deletion.resourceIds,
         );
       } catch (error) {
-        console.error("硬删除后的归档资源回收失败：", error);
+        console.error(
+          "Could not reclaim archive resources after permanent deletion:",
+          error,
+        );
       }
       return { ok: true, value: deletion.value };
     },

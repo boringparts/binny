@@ -5,10 +5,5 @@
     "noEmit": true,
     "declarationMap": false
   },
-  "include": [
-    "*.config.ts",
-    "scripts/**/*.ts",
-    "template/**/*.ts",
-    "test/**/*.ts"
-  ]
+  "include": ["*.config.ts", "scripts/**/*.ts", "test/**/*.ts"]
 }

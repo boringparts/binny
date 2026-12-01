@@ -29,7 +29,7 @@ const sourceAdapter = defineSourceAdapter({
   },
   actions: {
     check: defineSourceAdapterAction(basicConfigSchema, basicExtensionsSchema, {
-      description: "检查 RSS 信源是否可用。",
+      description: "Check whether the RSS source is available.",
       params: z.object({}),
       output: z.object({ available: z.boolean() }),
       async execute() {
@@ -40,7 +40,7 @@ const sourceAdapter = defineSourceAdapter({
       basicConfigSchema,
       basicExtensionsSchema,
       {
-        description: "采集选定的信源条目。",
+        description: "Collect the selected source items.",
         params: z.object({ scope: z.enum(["all", "recent"]) }),
         output: z.object({ completedScopes: z.array(z.string()) }),
         async execute(_context, params) {
@@ -53,7 +53,7 @@ const sourceAdapter = defineSourceAdapter({
       basicConfigSchema,
       basicExtensionsSchema,
       {
-        description: "发现可用的信源。",
+        description: "Discover available sources.",
         params: z.object({}),
         output: z.object({ feeds: z.array(z.string()) }),
         async execute() {
@@ -267,11 +267,11 @@ const typedActionAdapter = defineSourceAdapter({
       transformedConfigSchema,
       typedExtensionsSchema,
       {
-        description: "返回配置摘要。",
+        description: "Return the configuration summary.",
         params: transformedParamsSchema,
         output: z.object({ enabled: z.boolean(), total: z.number() }),
         async execute(context, params) {
-          // @ts-expect-error 未声明报告的动作不能发布虚假报告。
+          // @ts-expect-error An action without a report declaration cannot publish a report.
           void context.report;
           const enabled: boolean = context.config.enabled;
           const offset: number = context.config.offset;
@@ -379,7 +379,7 @@ const typedActionAdapter = defineSourceAdapter({
       transformedConfigSchema,
       typedExtensionsSchema,
       {
-        description: "返回采集结果。",
+        description: "Return the collection result.",
         params: z.object({}),
         output: z.object({ accepted: z.boolean() }),
         async execute(_context, _params) {
@@ -391,10 +391,10 @@ const typedActionAdapter = defineSourceAdapter({
       transformedConfigSchema,
       typedExtensionsSchema,
       {
-        description: "返回发现结果。",
+        description: "Return the discovery result.",
         params: z.object({}),
         output: z.object({ feeds: z.array(z.string()) }),
-        // @ts-expect-error 输出声明要求订阅源标识为字符串。
+        // @ts-expect-error The output schema requires a string feed ID.
         async execute() {
           return { feeds: [1] };
         },
@@ -416,7 +416,7 @@ defineSourceAdapter({
   actions: {
     // @ts-expect-error The adapter declaration must include check.
     collect: defineSourceAdapterAction(z.object({}), z.object({}).strict(), {
-      description: "采集条目。",
+      description: "Collect items.",
       params: z.object({}),
       output: z.object({ completedScopes: z.array(z.string()) }),
       async execute() {
@@ -437,7 +437,7 @@ defineSourceAdapter({
   actions: {
     // @ts-expect-error The adapter declaration must include collect.
     check: defineSourceAdapterAction(z.object({}), z.object({}).strict(), {
-      description: "检查信源端点。",
+      description: "Check the source endpoint.",
       params: z.object({}),
       output: z.object({ available: z.boolean() }),
       async execute() {

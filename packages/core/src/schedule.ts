@@ -82,7 +82,7 @@ function inputFailure<T>(error: { readonly issues: readonly ZodIssueLike[] }) {
   return failure<T>(
     400,
     "invalid_input",
-    issue?.message ?? "计划请求格式无效。",
+    issue?.message ?? "The schedule request has an invalid format.",
     path,
   );
 }
@@ -101,14 +101,14 @@ function computeNextDue(
       ok: false,
       error: {
         code: "invalid_time_zone",
-        message: "时区必须是有效的 IANA 时区名称。",
+        message: "The time zone must be a valid IANA time zone name.",
         path: ["timeZone"],
       },
     };
   }
 
   try {
-    // 固定 H 字段的种子；DST 跳时和重复时段沿用 cron-parser 的时区规则。
+    // Use a stable seed for H fields. Let cron-parser handle skipped and repeated times at DST transitions.
     const iterator = CronExpressionParser.parse(expression, {
       currentDate: after,
       hashSeed: scheduleId,
@@ -122,7 +122,7 @@ function computeNextDue(
       error: {
         code: "invalid_schedule_expression",
         message:
-          "表达式必须符合 cron-parser 的 strict 规则，且日期与星期不能同时指定。",
+          "Use a strict cron-parser expression. Specify at most one of day of month and day of week.",
         path: ["expression"],
       },
     };
@@ -234,18 +234,16 @@ async function unlockScheduleAdvisoryLock(
   lockKey: number,
   shared: boolean,
 ): Promise<void> {
-  const rows = shared
-    ? await session.database.execute<{ readonly unlocked: boolean }>(
-        sql`select pg_advisory_unlock_shared(${scheduleAdvisoryNamespace}, ${lockKey}) as unlocked`,
-        "objects",
-      )
-    : await session.database.execute<{ readonly unlocked: boolean }>(
-        sql`select pg_advisory_unlock(${scheduleAdvisoryNamespace}, ${lockKey}) as unlocked`,
-        "objects",
-      );
+  const { rows } = await session.database.execute<{
+    readonly unlocked: boolean;
+  }>(
+    shared
+      ? sql`select pg_advisory_unlock_shared(${scheduleAdvisoryNamespace}, ${lockKey}) as unlocked`
+      : sql`select pg_advisory_unlock(${scheduleAdvisoryNamespace}, ${lockKey}) as unlocked`,
+  );
   if (rows[0]?.unlocked !== true)
     throw new Error(
-      "采集计划 dispatcher 没有持有预期的 PostgreSQL advisory lock。",
+      "The scheduler session did not hold the expected PostgreSQL advisory lock.",
     );
 }
 
@@ -257,26 +255,25 @@ type ScheduleSessionMarker = {
 async function readScheduleSessionMarker(
   session: ReservedDatabaseConnection,
 ): Promise<ScheduleSessionMarker> {
-  const rows = await session.database.execute<{
+  const { rows } = await session.database.execute<{
     readonly pid: number;
     readonly backendStart: string;
   }>(
-    // backend_start 转成文本可保留 PostgreSQL 的微秒精度。
+    // Keep the microsecond precision of backend_start when comparing identities.
     sql`select pid, backend_start::text as "backendStart" from pg_stat_activity where pid = pg_backend_pid()`,
-    "objects",
   );
   const marker = rows[0];
   if (marker === undefined)
-    throw new Error("无法读取采集计划 dispatcher 的 PostgreSQL session 标记。");
-  return { pid: Number(marker.pid), backendStart: marker.backendStart };
+    throw new Error("Could not identify the PostgreSQL scheduler session.");
+  return marker;
 }
 
 async function hasSharedScheduleSessionMarker(
   database: Database,
   marker: ScheduleSessionMarker,
 ): Promise<boolean> {
-  // PostgreSQL 重启后旧 reservation 可能失效，只能通过普通池查询目录。
-  const rows = await database.execute<{ readonly active: boolean }>(
+  // Use the pool because a PostgreSQL restart may have closed the reserved session.
+  const { rows } = await database.execute<{ readonly active: boolean }>(
     sql`select exists (
       select 1
       from pg_stat_activity as activity
@@ -290,103 +287,99 @@ async function hasSharedScheduleSessionMarker(
         and locks.mode = 'ShareLock'
         and locks.granted
     ) as active`,
-    "objects",
   );
   return rows[0]?.active === true;
 }
 
-/** 通过保留的同池 PostgreSQL session 判断其他 core 是否仍在运行。 */
+/** Reserve a PostgreSQL advisory lock so other dispatchers can detect this active scheduler. */
 export async function startScheduleDispatcher(
   schedulesStore: Pick<ScheduleStore, "skipOverdueSchedules">,
   database: Database,
   reserveSession: () => Promise<ReservedDatabaseConnection>,
 ): Promise<ScheduleDispatcher> {
-  let session = await reserveSession();
-  let sessionMarker: ScheduleSessionMarker | undefined;
-  let hasExclusiveLifecycleLock = false;
-  let hasSharedLifecycleLock = false;
+  const session = await reserveSession();
+  let active:
+    | {
+        readonly session: ReservedDatabaseConnection;
+        readonly marker: ScheduleSessionMarker;
+      }
+    | undefined;
   let closed = false;
 
   try {
     await session.database.execute(
       sql`select pg_advisory_lock(${scheduleAdvisoryNamespace}, ${scheduleBootstrapLockKey})`,
     );
-    const lockRows = await session.database.execute<{
+    const { rows } = await session.database.execute<{
       readonly acquired: boolean;
     }>(
       sql`select pg_try_advisory_lock(${scheduleAdvisoryNamespace}, ${scheduleLifecycleLockKey}) as acquired`,
-      "objects",
     );
-    hasExclusiveLifecycleLock = lockRows[0]?.acquired === true;
+    const hasExclusiveLifecycleLock = rows[0]?.acquired === true;
 
     if (hasExclusiveLifecycleLock) await schedulesStore.skipOverdueSchedules();
 
     await session.database.execute(
       sql`select pg_advisory_lock_shared(${scheduleAdvisoryNamespace}, ${scheduleLifecycleLockKey})`,
     );
-    hasSharedLifecycleLock = true;
-    if (hasExclusiveLifecycleLock) {
+    if (hasExclusiveLifecycleLock)
       await unlockScheduleAdvisoryLock(
         session,
         scheduleLifecycleLockKey,
         false,
       );
-      hasExclusiveLifecycleLock = false;
-    }
-    sessionMarker = await readScheduleSessionMarker(session);
+    active = { session, marker: await readScheduleSessionMarker(session) };
     await unlockScheduleAdvisoryLock(session, scheduleBootstrapLockKey, false);
+  } catch (error) {
+    session.release(true);
+    throw error;
+  }
 
-    return {
-      ensureActiveSession: async () => {
-        if (closed) throw new Error("采集计划 dispatcher 已关闭。");
-        if (
-          sessionMarker !== undefined &&
-          (await hasSharedScheduleSessionMarker(database, sessionMarker))
-        )
-          return;
+  return {
+    ensureActiveSession: async () => {
+      if (closed) throw new Error("The scheduler is closed.");
+      if (
+        active !== undefined &&
+        (await hasSharedScheduleSessionMarker(database, active.marker))
+      )
+        return;
 
-        // 当前 core 仍在轮询；恢复时只重建 shared 标记，不跳过到期计划。
-        hasSharedLifecycleLock = false;
-        const replacement = await reserveSession();
-        try {
-          await replacement.database.execute(
-            sql`select pg_advisory_lock_shared(${scheduleAdvisoryNamespace}, ${scheduleLifecycleLockKey})`,
-          );
-          const replacementMarker =
-            await readScheduleSessionMarker(replacement);
-          session = replacement;
-          sessionMarker = replacementMarker;
-          hasSharedLifecycleLock = true;
-        } catch (error) {
-          replacement.release();
-          throw error;
-        }
-      },
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        if (
-          !hasSharedLifecycleLock ||
-          sessionMarker === undefined ||
-          !(await hasSharedScheduleSessionMarker(database, sessionMarker))
-        )
-          return;
+      // This dispatcher is still polling, so reconnect without skipping due schedules.
+      active?.session.release(true);
+      active = undefined;
+      const replacement = await reserveSession();
+      try {
+        await replacement.database.execute(
+          sql`select pg_advisory_lock_shared(${scheduleAdvisoryNamespace}, ${scheduleLifecycleLockKey})`,
+        );
+        active = {
+          session: replacement,
+          marker: await readScheduleSessionMarker(replacement),
+        };
+      } catch (error) {
+        replacement.release(true);
+        throw error;
+      }
+    },
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      if (active === undefined) return;
+      let unlocked = false;
+      try {
         await unlockScheduleAdvisoryLock(
-          session,
+          active.session,
           scheduleLifecycleLockKey,
           true,
         );
-        hasSharedLifecycleLock = false;
-        session.release();
-      },
-    };
-  } catch (error) {
-    await session.database
-      .execute(sql`select pg_advisory_unlock_all()`)
-      .catch(() => undefined);
-    session.release();
-    throw error;
-  }
+        unlocked = true;
+      } catch {
+        // Closing the backend releases its locks if the reserved session cannot run SQL.
+      } finally {
+        active.session.release(!unlocked);
+      }
+    },
+  };
 }
 
 export function createScheduleStore(
@@ -402,7 +395,9 @@ export function createScheduleStore(
           .from(binConfigurations)
           .where(eq(binConfigurations.id, binId));
         if (bin === undefined) {
-          return failure(404, "bin_not_found", "没有找到这个 bin。", ["binId"]);
+          return failure(404, "bin_not_found", "The bin was not found.", [
+            "binId",
+          ]);
         }
         const rows = await transaction
           .select()
@@ -416,9 +411,12 @@ export function createScheduleStore(
           .limit(1);
         const row = rows[0];
         if (row === undefined) {
-          return failure(404, "schedule_not_found", "没有找到这个采集计划。", [
-            "scheduleId",
-          ]);
+          return failure(
+            404,
+            "schedule_not_found",
+            "The schedule was not found.",
+            ["scheduleId"],
+          );
         }
         const lastRunIds = await latestScheduleRunIds(transaction, binId, [
           row.scheduleId,
@@ -463,7 +461,7 @@ export function createScheduleStore(
         return await database.transaction(async (transaction) => {
           const [bin] = await readBinForRun(transaction, binId);
           if (bin === undefined) {
-            return failure(404, "bin_not_found", "没有找到这个 bin。", [
+            return failure(404, "bin_not_found", "The bin was not found.", [
               "binId",
             ]);
           }
@@ -495,7 +493,7 @@ export function createScheduleStore(
             })
             .returning();
           if (row === undefined)
-            throw new Error("采集计划创建后没有返回记录。");
+            throw new Error("Schedule creation returned no record.");
           return { ok: true, value: toSchedule(row) };
         });
       };
@@ -546,8 +544,8 @@ export function createScheduleStore(
       });
       if ("error" in initial) {
         return initial.error === "bin_not_found"
-          ? failure(404, "bin_not_found", "没有找到这个 bin。", ["binId"])
-          : failure(404, "schedule_not_found", "没有找到这个采集计划。", [
+          ? failure(404, "bin_not_found", "The bin was not found.", ["binId"])
+          : failure(404, "schedule_not_found", "The schedule was not found.", [
               "scheduleId",
             ]);
       }
@@ -584,7 +582,7 @@ export function createScheduleStore(
         return await database.transaction(async (transaction) => {
           const [bin] = await readBinForRun(transaction, binId);
           if (bin === undefined) {
-            return failure(404, "bin_not_found", "没有找到这个 bin。", [
+            return failure(404, "bin_not_found", "The bin was not found.", [
               "binId",
             ]);
           }
@@ -604,7 +602,7 @@ export function createScheduleStore(
             return failure(
               404,
               "schedule_not_found",
-              "没有找到这个采集计划。",
+              "The schedule was not found.",
               ["scheduleId"],
             );
           }
@@ -651,7 +649,7 @@ export function createScheduleStore(
             .where(eq(schedules.scheduleId, scheduleId))
             .returning();
           if (row === undefined)
-            throw new Error("采集计划修改后没有返回记录。");
+            throw new Error("The schedule update returned no record.");
           const lastRunIds = await latestScheduleRunIds(transaction, binId, [
             scheduleId,
           ]);
@@ -690,7 +688,9 @@ export function createScheduleStore(
       return await database.transaction(async (transaction) => {
         const [bin] = await readBinForRun(transaction, binId);
         if (bin === undefined) {
-          return failure(404, "bin_not_found", "没有找到这个 bin。", ["binId"]);
+          return failure(404, "bin_not_found", "The bin was not found.", [
+            "binId",
+          ]);
         }
         const rows = await transaction
           .select()
@@ -705,9 +705,12 @@ export function createScheduleStore(
           .limit(1);
         const current = rows[0];
         if (current === undefined) {
-          return failure(404, "schedule_not_found", "没有找到这个采集计划。", [
-            "scheduleId",
-          ]);
+          return failure(
+            404,
+            "schedule_not_found",
+            "The schedule was not found.",
+            ["scheduleId"],
+          );
         }
         const nextDue = computeNextDue(
           current.expression,
@@ -728,7 +731,7 @@ export function createScheduleStore(
           .where(eq(schedules.scheduleId, scheduleId))
           .returning();
         if (row === undefined)
-          throw new Error("采集计划状态修改后没有返回记录。");
+          throw new Error("The schedule status update returned no record.");
         const lastRunIds = await latestScheduleRunIds(transaction, binId, [
           scheduleId,
         ]);
@@ -747,7 +750,9 @@ export function createScheduleStore(
           .where(eq(binConfigurations.id, binId))
           .for("update");
         if (bin === undefined) {
-          return failure(404, "bin_not_found", "没有找到这个 bin。", ["binId"]);
+          return failure(404, "bin_not_found", "The bin was not found.", [
+            "binId",
+          ]);
         }
         const [row] = await transaction
           .delete(schedules)
@@ -759,9 +764,12 @@ export function createScheduleStore(
           )
           .returning({ scheduleId: schedules.scheduleId });
         if (row === undefined) {
-          return failure(404, "schedule_not_found", "没有找到这个采集计划。", [
-            "scheduleId",
-          ]);
+          return failure(
+            404,
+            "schedule_not_found",
+            "The schedule was not found.",
+            ["scheduleId"],
+          );
         }
         return {
           ok: true,
@@ -816,7 +824,7 @@ export function createScheduleStore(
             return;
           }
 
-          // 该到期点没有对应运行，因此推进计划以跳过它，并保留已有排队运行。
+          // Advance the schedule past this due time without creating a run. Keep the existing queued run.
           await transaction
             .update(schedules)
             .set({
@@ -839,7 +847,7 @@ export function createScheduleStore(
       for (const due of dueRows) {
         let enqueuedBinId: string | undefined;
         await database.transaction(async (transaction) => {
-          // 所有计划路径都遵守 bin → schedule → run 的锁序，避免配置与到期处理互锁。
+          // Lock the bin, schedule, then run in every schedule operation to avoid deadlocking configuration changes against due-time processing.
           const [bin] = await readBinForRun(transaction, due.binId);
           if (bin === undefined) return;
           const rows = await transaction
@@ -912,8 +920,8 @@ export function createScheduleStore(
               scheduledFor: current.nextDueAt.toISOString(),
             },
           );
-          // 停用 bin 或参数已失效时不创建 run，记录原因并推进，避免停用期间反复积压。
-          // 只补一个最早尚未处理的到期点；创建运行和跳过后续错过点在同一事务提交。
+          // If the bin is disabled or its parameters are invalid, record the reason and advance the schedule without creating a run.
+          // Backfill only the earliest unprocessed due time. Create the run and skip subsequent missed triggers in the same transaction.
           const lastError = run.ok
             ? null
             : {

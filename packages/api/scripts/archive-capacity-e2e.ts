@@ -261,7 +261,9 @@ async function submitArchive(
 ) {
   const response = await client.archives.$post({ json: request });
   if (response.status !== 201) {
-    throw new Error("容量验收归档提交失败：" + (await response.text()));
+    throw new Error(
+      "Could not submit the capacity test archive: " + (await response.text()),
+    );
   }
   return archiveCommitSchema.parse(await response.json());
 }
@@ -275,7 +277,9 @@ async function ensureCapacityBin(
     param: { binId: targetBinId },
   });
   if (existing.status === 200) return;
-  throw new Error(`容量阶段 ${phase} 需要运行器自动登记 bin ${targetBinId}。`);
+  throw new Error(
+    `Capacity phase ${phase} requires a runtime to register bin ${targetBinId}.`,
+  );
 }
 
 function createMediaPayload(
@@ -316,7 +320,11 @@ function createMediaPayload(
   return {
     body,
     sha256() {
-      assert.equal(generated, size, "资源正文必须完整上传后才能核对摘要。");
+      assert.equal(
+        generated,
+        size,
+        "Upload the full resource body before checking its digest.",
+      );
       assert.ok(expectedSha256);
       return expectedSha256;
     },
@@ -338,7 +346,10 @@ async function uploadMediaStream(
     { init: streamRequestInit },
   );
   if (response.status !== 201) {
-    throw new Error("容量验收媒体上传失败：" + (await response.text()));
+    throw new Error(
+      "Could not upload media for the capacity test: " +
+        (await response.text()),
+    );
   }
   const metadata = archiveResourceMetadataSchema.parse(await response.json());
   assert.equal(metadata.size, size);
@@ -1473,7 +1484,11 @@ async function verifyRetainedMediaReferences(
             param: { itemId },
             query: { binId },
           });
-          assert.equal(response.status, 200, "容量媒体拥有条目应仍可读取。");
+          assert.equal(
+            response.status,
+            200,
+            "The item that owns the capacity test media must remain readable.",
+          );
           const item = archiveItemReadSchema.parse(await response.json());
           const view = item.views.find(
             (candidate) => candidate.binId === binId,
@@ -1483,7 +1498,7 @@ async function verifyRetainedMediaReferences(
             view.state.resources?.some(
               ({ resourceId }) => resourceId === resource.resourceId,
             ),
-            "内容版本必须仍引用对应的唯一容量媒体。",
+            "The revision must still reference its unique capacity test media.",
           );
         }),
     );
@@ -1531,7 +1546,7 @@ async function verifyCascadeAndSharedResources(
   let cascadeMeasurement: QueryMeasurement;
   let deletedCascadeItems = 0;
   if (deletionAlreadyCompleted) {
-    // manifest 仅在级联和共享媒体删除均验证成功后写入，可据此安全重验删除阶段。
+    // Write the manifest only after verifying both cascade deletion and shared media deletion so the deletion phase can be verified again.
     const cascadeRootRead = await client.archives.items[":itemId"].$get({
       param: { itemId: cascadeRootId },
       query: { binId },
@@ -1539,7 +1554,10 @@ async function verifyCascadeAndSharedResources(
     assert.equal(cascadeRootRead.status, 404);
     deletedCascadeItems = shape.cascadeCount;
     cascadeMeasurement = {
-      name: "级联删除 " + String(shape.cascadeCount) + " 个条目完成后复验",
+      name:
+        "Cascade delete " +
+        String(shape.cascadeCount) +
+        " items and verify again",
       requestShape: "Verify that the persisted cascade root is absent",
       elapsedMilliseconds: manifest.cascadeDeletionMilliseconds,
       status: 200,
@@ -1561,7 +1579,7 @@ async function verifyCascadeAndSharedResources(
     assert.equal(cascadeDeletion.deletedItemIds.length, shape.cascadeCount);
     deletedCascadeItems = cascadeDeletion.deletedItemIds.length;
     cascadeMeasurement = {
-      name: "级联删除 " + String(shape.cascadeCount) + " 个条目",
+      name: "Cascade delete " + String(shape.cascadeCount) + " items",
       requestShape: "Delete the root of the configured cascade chain",
       elapsedMilliseconds: performance.now() - cascadeStartedAt,
       status: 200,
@@ -1570,7 +1588,7 @@ async function verifyCascadeAndSharedResources(
   }
   const leafSearch = await measureSearch(
     client,
-    "级联删除后查询",
+    "Query after cascade deletion",
     "one-bin body literal for a deleted leaf item",
     {
       bins: [binId],
@@ -1591,7 +1609,7 @@ async function verifyCascadeAndSharedResources(
     );
     assert.equal(ownerDeletionResult.deletedItemIds.length, 1);
     ownerMeasurement = {
-      name: "删除共享媒体的一个拥有条目",
+      name: "Delete one item that owns the shared media",
       requestShape: "Delete one of two owners of the shared media resource",
       elapsedMilliseconds: performance.now() - ownerStartedAt,
       status: 200,
@@ -1691,7 +1709,7 @@ export async function runArchiveCapacityE2E(
     measurements.push(...deletionResult.measurements);
   }
   const cascadeDeletionMilliseconds = deletionResult.measurements.find(
-    ({ name }) => name.startsWith("级联删除 "),
+    ({ name }) => name.startsWith("Cascade delete "),
   )?.elapsedMilliseconds;
   if (cascadeDeletionMilliseconds !== undefined) {
     manifest = { ...manifest, cascadeDeletionMilliseconds };

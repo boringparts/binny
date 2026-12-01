@@ -118,6 +118,7 @@ export const incrementalScopeStateSchema = z
     etag: z.string().optional(),
     lastModified: z.string().optional(),
     entries: z.record(z.string(), incrementalEntryRecordSchema).default({}),
+    unbridgedAnchorKeys: z.array(z.string()).optional(),
     ongoingDocuments: z
       .record(z.string(), incrementalOngoingDocumentRecordSchema)
       .optional(),
@@ -149,8 +150,9 @@ export async function loadIncrementalSyncState(
   if (context.persistentState === undefined) {
     throw sourceAdapterActionError({
       code: "source_adapter_state_unavailable",
-      message: "当前运行器未提供信源适配器持久状态。",
-      impact: "本次同步已停止，未读取或更新状态。",
+      message:
+        "The current runtime does not provide persistent source adapter state.",
+      impact: "Sync stopped before reading or updating state.",
       requiresHuman: false,
     });
   }
@@ -160,8 +162,8 @@ export async function loadIncrementalSyncState(
   } catch (error) {
     throw sourceAdapterActionError({
       code: "source_adapter_state_unavailable",
-      message: `无法读取信源适配器持久状态：${error instanceof Error ? error.message : String(error)}`,
-      impact: "本次同步已停止，未读取或更新状态。",
+      message: `Could not read persistent source adapter state: ${error instanceof Error ? error.message : String(error)}`,
+      impact: "Sync stopped before reading or updating state.",
       requiresHuman: true,
     });
   }
@@ -172,8 +174,9 @@ export async function loadIncrementalSyncState(
   if (!parsed.success) {
     throw sourceAdapterActionError({
       code: "source_adapter_state_unavailable",
-      message: "信源适配器持久状态不符合声明的格式规范。",
-      impact: "本次同步已停止，未重置或推进任何范围。",
+      message:
+        "Persistent source adapter state does not match the declared schema.",
+      impact: "Sync stopped without resetting or advancing any scope.",
       requiresHuman: true,
     });
   }
@@ -188,8 +191,9 @@ export async function saveIncrementalSyncState(
   if (context.persistentState === undefined) {
     throw sourceAdapterActionError({
       code: "source_adapter_state_unavailable",
-      message: "当前运行器未提供信源适配器持久状态。",
-      impact: "本次同步已停止，状态未持久保存。",
+      message:
+        "The current runtime does not provide persistent source adapter state.",
+      impact: "Sync stopped without saving its state.",
       requiresHuman: false,
     });
   }
@@ -197,8 +201,8 @@ export async function saveIncrementalSyncState(
   if (!parsed.success) {
     throw sourceAdapterActionError({
       code: "source_adapter_state_unavailable",
-      message: "要保存的信源适配器持久状态格式无效。",
-      impact: "本次同步已停止，状态未持久保存。",
+      message: "The persistent source adapter state to save is invalid.",
+      impact: "Sync stopped without saving its state.",
       requiresHuman: false,
     });
   }
@@ -207,8 +211,8 @@ export async function saveIncrementalSyncState(
   } catch (error) {
     throw sourceAdapterActionError({
       code: "source_adapter_state_unavailable",
-      message: `无法保存信源适配器持久状态：${error instanceof Error ? error.message : String(error)}`,
-      impact: "本次同步已停止，状态未持久保存。",
+      message: `Could not save persistent source adapter state: ${error instanceof Error ? error.message : String(error)}`,
+      impact: "Sync stopped without saving its state.",
       requiresHuman: true,
     });
   }

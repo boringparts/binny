@@ -58,7 +58,7 @@ export async function openPersistentSourceAdapterState(
     }
     if (!response.ok) {
       throw new PersistentSourceAdapterStateError(
-        `无法从核心读取信源适配器持久状态（HTTP ${response.status}）。`,
+        `Could not read persistent source adapter state from Binny (HTTP ${response.status}).`,
       );
     }
 
@@ -105,7 +105,7 @@ export async function openPersistentSourceAdapterState(
       }
       if (!putResponse.ok) {
         throw new PersistentSourceAdapterStateError(
-          `无法向核心保存信源适配器持久状态（HTTP ${putResponse.status}）。`,
+          `Could not save persistent source adapter state to Binny (HTTP ${putResponse.status}).`,
         );
       }
       state = checked;
@@ -124,13 +124,13 @@ function parsePersistentState(
   ) {
     const reason = (value as Record<string, unknown>).reason;
     throw new PersistentSourceAdapterStateError(
-      `信源适配器持久状态不可用：${typeof reason === "string" ? reason : "unavailable"}`,
+      `Persistent source adapter state is unavailable: ${typeof reason === "string" ? reason : "unavailable"}`,
     );
   }
   const declared = stateSchema?.safeParse(value);
   if (declared !== undefined && !declared.success)
     throw new PersistentSourceAdapterStateError(
-      "信源适配器持久状态不符合其原生 schema。",
+      "Persistent source adapter state does not match its native schema.",
       { cause: declared.error },
     );
   const checked = jsonObjectSchema.safeParse(
@@ -138,7 +138,7 @@ function parsePersistentState(
   );
   if (!checked.success)
     throw new PersistentSourceAdapterStateError(
-      "信源适配器持久状态必须是 JSON 对象。",
+      "Persistent source adapter state must be a JSON object.",
       { cause: checked.error },
     );
   return checked.data;

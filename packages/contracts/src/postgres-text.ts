@@ -1,10 +1,10 @@
 import * as z from "zod";
 
-/** PostgreSQL UTF-8 文本接受良构 Unicode，但不能保存 U+0000。 */
+/** PostgreSQL UTF-8 text accepts well-formed Unicode except U+0000. */
 export const postgresTextMessage =
-  "文本不能包含空字符或未配对的 Unicode 代理项。";
+  "Text must not contain NUL characters or unpaired Unicode surrogates.";
 
-// Unicode 模式把合法代理对视为单个码点，供原生 JSON Schema 投影复用。
+// Use Unicode mode to treat valid surrogate pairs as one code point. The native JSON Schema projection reuses this pattern.
 const postgresTextPattern = new RegExp(
   "^[^" + "\\u0000" + "\\uD800-\\uDFFF" + "]*$",
   "u",
@@ -17,8 +17,8 @@ export const postgresTextSchema = z
 const jsonSchemaProjections = new WeakMap<object, z.ZodType>();
 
 /**
- * 给自定义运行时校验绑定同源的 Zod JSON Schema 投影。
- * 注册 base 与 refine 后的 schema，因为 Zod 会为后者保留 parent 节点。
+ * Registers the matching Zod JSON Schema projection for a custom runtime validator.
+ * Register both the base and refined schemas because Zod preserves the refined schema's parent node.
  */
 export function registerPostgresJsonSchemaProjection(
   base: z.ZodType,
@@ -36,7 +36,7 @@ const postgresJsonSchemaUnrepresentable: z.core.UnrepresentableHandler = ({
   return projection === undefined ? "throw" : z.toJSONSchema(projection);
 };
 
-/** 给含已注册 custom JSON 节点的根契约绑定 Zod 原生 Standard Schema 投影。 */
+/** Attaches Zod's native Standard Schema projection to a root contract containing registered custom JSON nodes. */
 export function withPostgresJsonSchemaProjection<T extends z.ZodType>(
   schema: T,
 ): T {
@@ -65,7 +65,7 @@ export function withPostgresJsonSchemaProjection<T extends z.ZodType>(
   return schema;
 }
 
-/** 使用 Zod 原生规则投影契约，并处理已注册的 custom JSON 节点。 */
+/** Projects a contract with Zod's native rules and handles registered custom JSON nodes. */
 export function toPostgresJsonSchema(
   schema: z.ZodType,
   io: "input" | "output" = "input",
@@ -90,7 +90,7 @@ export function addPostgresTextIssue(
   }
 }
 
-/** 递归检查准备写入 JSONB 的键和值，保留 JSON 数据本身不做归一化。 */
+/** Checks JSONB keys and values recursively without normalizing the data. */
 export function validatePostgresJsonText(
   value: unknown,
   context: z.RefinementCtx,

@@ -9,7 +9,7 @@ export function cliCommandIdentity(manifest: {
 }): CliCommandIdentity {
   const names = Object.keys(manifest.bin);
   if (names.length !== 1) {
-    throw new Error("CLI 包必须声明唯一命令。");
+    throw new Error("The CLI package must declare exactly one command.");
   }
   return {
     commandName: names[0]!,

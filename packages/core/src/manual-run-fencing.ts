@@ -12,8 +12,9 @@ const activeStatuses = ["executing", "cancelling"] as const;
 
 const interruptedFailure = {
   code: "runtime_interrupted",
-  message: "运行器失联或被替换，本次运行未恢复执行。",
-  impact: "本次运行已终结；确认旧执行者停止前，同一 bin 不会开始新运行。",
+  message: "The runtime disconnected or was replaced. This run did not resume.",
+  impact:
+    "This run has ended. The bin will remain unavailable for new runs until the previous worker stops.",
   requiresHuman: false,
 } as const;
 
@@ -52,7 +53,7 @@ export function isRuntimeBrowserBusy(environment: unknown): boolean {
 const activeRunOwner = alias(runtimeConnections, "active_run_owner");
 
 /**
- * 心跳超时只终结运行，不代表远端进程已退出；owner_state 会继续阻止领取。
+ * A heartbeat timeout ends the run. Ownership state still blocks new claims until the remote worker exits.
  */
 export async function interruptExpiredManualRuns(
   transaction: Transaction,
@@ -101,13 +102,13 @@ export async function interruptExpiredManualRuns(
   return rows.map((row) => row.runId);
 }
 
-/** 新 controller 已取得同一 OS 锁，旧 worker 已关闭继承的锁 fd。 */
+/** The new controller holds the same OS lock, so the old worker has released its inherited lock descriptor. */
 export async function interruptReplacedManualRuns(
   transaction: Transaction,
   binId: string,
   previousRuntimeId: string,
 ): Promise<void> {
-  // 先锁定运行行，再读取取消时间，避免覆盖并发接受的取消或完成。
+  // Lock the run row before reading the cancellation time to preserve concurrent cancellation or completion.
   const activeRunsForOwner = await transaction
     .select({
       runId: manualRuns.runId,
@@ -172,7 +173,7 @@ export async function interruptReplacedManualRuns(
   }
 }
 
-/** 当前运行器拥有有效心跳，且未被旧执行者停止确认状态阻塞。 */
+/** The current runtime has a valid heartbeat and is no longer waiting for the old worker to stop. */
 export async function isRuntimeOwnerWritable(
   transaction: Transaction,
   binId: string,
@@ -197,7 +198,7 @@ export async function isRuntimeOwnerWritable(
 }
 
 /**
- * 取消接受与新归档写共用运行行锁；receipt 命中后的只读重放不调用此函数。
+ * Cancellation and new archive writes share the run row lock. Read-only replays with a matching receipt skip this function.
  */
 export async function lockManualRunForArchiveWrite(
   transaction: Transaction,
@@ -235,7 +236,7 @@ export async function lockManualRunForArchiveWrite(
   return false;
 }
 
-/** 只在 controller 等待指定 worker 真实退出后，由其心跳确认停止。 */
+/** Only the controller's heartbeat confirms the specified worker stopped, after observing the worker exit. */
 export async function confirmManualRunOwnerStopped(
   transaction: Transaction,
   binId: string,

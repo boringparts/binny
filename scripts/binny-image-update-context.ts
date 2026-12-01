@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-/** 复制正式 Docker 构建上下文，排除本地代理资料和已生成依赖。 */
+/** Copy the production Docker build context without local agent files or generated dependencies. */
 export async function copyImageBuildContext(
   sourceRoot: string,
   buildContextDirectory: string,
@@ -42,7 +42,7 @@ export async function copyImageBuildContext(
   });
 }
 
-/** 只改临时构建上下文中的信源适配器版本，用正式 CLI 做镜像 A/B。 */
+/** Change the source adapter version in the disposable build context for the image upgrade test. */
 export async function setBuildContextSourceAdapterVersion(
   buildContextDirectory: string,
   sourceFile: string,
@@ -58,8 +58,16 @@ export async function setBuildContextSourceAdapterVersion(
     `(id: "${escapedId}",\\n  version: ")[^"]+("[,])`,
     "u",
   );
-  assert.match(source, versionPattern, "构建上下文应包含目标信源适配器清单。");
+  assert.match(
+    source,
+    versionPattern,
+    "The build context must contain the target source adapter manifest.",
+  );
   const updated = source.replace(versionPattern, `$1${version}$2`);
-  assert.notEqual(updated, source, "临时信源适配器清单版本应发生变化。");
+  assert.notEqual(
+    updated,
+    source,
+    "The source adapter version must change in the disposable manifest.",
+  );
   await writeFile(sourcePath, updated);
 }

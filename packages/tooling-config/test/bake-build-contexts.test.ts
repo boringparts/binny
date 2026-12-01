@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 
 import { resolveBakeComposeContexts } from "../scripts/bake-compose-contexts.ts";
 
-const minimalBakeFile = `variable "engines" {
+const minimalBakeFile = `variable "devEngines" {
   default = {}
 }
 
@@ -16,7 +16,7 @@ variable "packageManager" {
 
 function "node_version" {
   params = []
-  result = engines.node
+  result = devEngines.runtime.version
 }
 
 function "pnpm_version" {
@@ -44,7 +44,9 @@ void describe("resolveBakeComposeContexts", () => {
           {
             name: "bake-contexts-fixture",
             private: true,
-            engines: { node: "26.99.0" },
+            devEngines: {
+              runtime: { name: "node", version: "26.99.0", onFail: "download" },
+            },
             packageManager: "pnpm@12.99.0+sha512.deadbeef",
           },
           null,

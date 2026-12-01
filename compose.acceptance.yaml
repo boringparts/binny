@@ -432,6 +432,198 @@ services:
       io.binny.managed-runtime: "true"
     restart: unless-stopped
 
+  runtime-builtin-ithome:
+    image: ${BINNY_BUILTIN_ITHOME_IMAGE:-binny/ithome:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-ithome:8080
+      BINNY_BIN_ID: binny-builtin-ithome
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-36kr:
+    image: ${BINNY_BUILTIN_36KR_IMAGE:-binny/36kr:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-36kr:8080
+      BINNY_BIN_ID: binny-builtin-36kr
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-cnbeta:
+    image: ${BINNY_BUILTIN_CNBETA_IMAGE:-binny/cnbeta:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-cnbeta:8080
+      BINNY_BIN_ID: binny-builtin-cnbeta
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-sina-tech:
+    image: ${BINNY_BUILTIN_SINA_TECH_IMAGE:-binny/sina-tech:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-sina-tech:8080
+      BINNY_BIN_ID: binny-builtin-sina-tech
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-cnbc-tech:
+    image: ${BINNY_BUILTIN_CNBC_TECH_IMAGE:-binny/cnbc-tech:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-cnbc-tech:8080
+      BINNY_BIN_ID: binny-builtin-cnbc-tech
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-meta:
+    image: ${BINNY_BUILTIN_META_IMAGE:-binny/meta:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-meta:8080
+      BINNY_BIN_ID: binny-builtin-meta
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-arxiv:
+    image: ${BINNY_BUILTIN_ARXIV_IMAGE:-binny/arxiv:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-arxiv:8080
+      BINNY_BIN_ID: binny-builtin-arxiv
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-github-releases:
+    image: ${BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:-binny/github-releases:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-github-releases:8080
+      BINNY_BIN_ID: binny-builtin-github-releases
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-sec-edgar:
+    image: ${BINNY_BUILTIN_SEC_EDGAR_IMAGE:-binny/sec-edgar:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-sec-edgar:8080
+      BINNY_BIN_ID: binny-builtin-sec-edgar
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-bis:
+    image: ${BINNY_BUILTIN_BIS_IMAGE:-binny/bis:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-bis:8080
+      BINNY_BIN_ID: binny-builtin-bis
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-eu-ai-act:
+    image: ${BINNY_BUILTIN_EU_AI_ACT_IMAGE:-binny/eu-ai-act:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-eu-ai-act:8080
+      BINNY_BIN_ID: binny-builtin-eu-ai-act
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
+  runtime-builtin-cisa-kev:
+    image: ${BINNY_BUILTIN_CISA_KEV_IMAGE:-binny/cisa-kev:local}
+    profiles: [binny-builtins]
+    depends_on:
+      server:
+        condition: service_started
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-cisa-kev:8080
+      BINNY_BIN_ID: binny-builtin-cisa-kev
+      BINNY_RUNTIME_PORT: 8080
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+    labels:
+      io.binny.managed-runtime: "true"
+    restart: unless-stopped
+
   browser-one:
     image: ${BINNY_TEST_BROWSER_IMAGE:-binny/source-adapter-browser-session-fixture:browser-v1}
     profiles: [binny-browser]

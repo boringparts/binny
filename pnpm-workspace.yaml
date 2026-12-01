@@ -8,22 +8,25 @@ syncInjectedDepsAfterScripts:
   - build
 minimumReleaseAge: 1440
 minimumReleaseAgeStrict: true
+minimumReleaseAgeExclude:
+  - "@boringparts/*"
 allowBuilds:
   esbuild: true
-overrides: {}
 packages:
   - apps/*
   - packages/*
   - source-adapters/*
 catalog:
+  "@boringparts/cli-contract": 0.7.0
   "@changesets/cli": 3.0.3
   "@types/node": ^26.0.0
-  "@ykdz/cli-contract": 0.5.0
-  oxfmt: ^0.74.0
-  oxlint: ^1.89.0
-  oxlint-tsgolint: ^7.0.2001
-  turbo: 2.11.10
+  esbuild: ^0.27.0
+  oxfmt: ^0.79.0
+  oxlint: 1.94.0
+  tsrs: 7.1.0-beta.tsrs4
+  turbo: 2.11.13
   typescript-7: npm:typescript@^7.0.2
   zod: ^4.6.7
-patchedDependencies:
-  postgres@3.4.9: patches/postgres@3.4.9.patch
+catalogs:
+  node-24:
+    "@types/node": ^24.0.0

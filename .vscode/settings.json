@@ -9,8 +9,5 @@
   "editor.formatOnSaveMode": "file",
   "oxc.configPath": "./oxlint.config.ts",
   "oxc.enable": true,
-  "oxc.fmt.configPath": "./oxfmt.config.ts",
-  "[typescript]": {
-    "editor.defaultFormatter": "oxc.oxc-vscode"
-  }
+  "oxc.fmt.configPath": "./oxfmt.config.ts"
 }

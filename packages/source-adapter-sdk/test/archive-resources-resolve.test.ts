@@ -58,7 +58,7 @@ void test("resolveArchiveResources throws SourceAdapterActionError on failure", 
               return {
                 error: {
                   code: "invalid_input",
-                  message: "请求输入无效。",
+                  message: "The request input is invalid.",
                   path: ["resourceIds", 0],
                 },
               };
@@ -78,7 +78,7 @@ void test("resolveArchiveResources throws SourceAdapterActionError on failure", 
     (err: unknown) => {
       assert.ok(err instanceof SourceAdapterActionError);
       assert.equal(err.failure.code, "invalid_input");
-      assert.equal(err.failure.message, "请求输入无效。");
+      assert.equal(err.failure.message, "The request input is invalid.");
       assert.deepEqual(err.failure.path, ["resourceIds", 0]);
       return true;
     },

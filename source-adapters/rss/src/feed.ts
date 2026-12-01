@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import {
   classifyAbortCause,
   cleanContent,
+  sourceTimeFrom,
   validateMediaResponse,
   type ArchiveItemSubmissionInput,
   type CleanContentMediaCandidate,
@@ -10,32 +11,17 @@ import {
   type ManualRunAbortCause,
 } from "@binny/source-adapter-sdk";
 import { parseFeed } from "@rowanmanning/feed-parser";
-import { z } from "zod";
 
 type FeedParserJson = ReturnType<ReturnType<typeof parseFeed>["toJSON"]>;
 type FeedParserItem = ReturnType<typeof parseFeed>["items"][number];
 type FeedParserElement = FeedParserItem["element"];
 type SourceTime = NonNullable<ArchiveItemSubmissionInput["sourcePublishedAt"]>;
-const sourceDateSchema = z.iso.date();
-const sourceInstantSchema = z.iso.datetime({ offset: true });
-const rfc822MonthNames = [
-  "jan",
-  "feb",
-  "mar",
-  "apr",
-  "may",
-  "jun",
-  "jul",
-  "aug",
-  "sep",
-  "oct",
-  "nov",
-  "dec",
-];
 
 export type ParsedFeedItem = FeedParserJson["items"][number] & {
   readonly contentType?: string;
   readonly descriptionType?: string;
+  readonly rawPublished?: string;
+  readonly rawModified?: string;
   readonly sourcePublishedAt: SourceTime | null;
   readonly sourceModifiedAt: SourceTime | null;
 };
@@ -49,6 +35,7 @@ export interface FeedDefinition {
   readonly url: string;
   readonly title?: string | undefined;
   readonly bodyField?: "auto" | "content" | "summary" | undefined;
+  readonly githubApiBaseUrl?: string | undefined;
 }
 
 export interface FeedValidators {
@@ -128,86 +115,9 @@ function rawDateText(item: FeedParserItem, name: string): string | undefined {
 
 function sourceTime(value: string | undefined): SourceTime | null {
   if (value === undefined) return null;
-  if (/^\d{4}$/u.test(value)) return { precision: "year", value };
-  if (/^\d{4}-(?:0[1-9]|1[0-2])$/u.test(value)) {
-    return { precision: "month", value };
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(value)) {
-    return sourceDateSchema.safeParse(value).success
-      ? { precision: "day", value }
-      : null;
-  }
-
-  // Offset-free timestamps do not identify an instant or a local time zone.
-  const isoDateTime =
-    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})$/iu.exec(
-      value,
-    );
-  if (isoDateTime !== null) {
-    const offset = isoDateTime[2]!.replace(/([+-]\d{2})(\d{2})$/u, "$1:$2");
-    const normalized = `${isoDateTime[1]}${offset}`;
-    if (!sourceInstantSchema.safeParse(normalized).success) return null;
-    return {
-      precision: "instant",
-      value: normalized,
-    };
-  }
-
-  const rfc822Date =
-    /^(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d{2}):(\d{2}):(\d{2})\s+(GMT|UTC|UT|[+-]\d{4}|[+-]\d{2}:\d{2})$/iu.exec(
-      value,
-    );
-  if (rfc822Date === null) return null;
-  const day = Number(rfc822Date[1]);
-  const month = rfc822MonthNames.indexOf(rfc822Date[2]!.toLowerCase());
-  const year = Number(rfc822Date[3]);
-  const hour = Number(rfc822Date[4]);
-  const minute = Number(rfc822Date[5]);
-  const second = Number(rfc822Date[6]);
-  const daysInMonth = [
-    31,
-    year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28,
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ];
-  // Validate the calendar fields before normalizing them to ISO text.
-  if (month < 0 || year < 1 || day < 1 || day > daysInMonth[month]!) {
-    return null;
-  }
-  if (hour > 23 || minute > 59 || second > 59) return null;
-
-  const rawOffset = rfc822Date[7]!.toUpperCase();
-  const offset =
-    rawOffset === "GMT" || rawOffset === "UTC" || rawOffset === "UT"
-      ? "+00:00"
-      : rawOffset.replace(/([+-]\d{2})(\d{2})$/u, "$1:$2");
-  const offsetHour = Number(offset.slice(1, 3));
-  const offsetMinute = Number(offset.slice(4, 6));
-  if (offsetHour > 23 || offsetMinute > 59) return null;
-  const normalized =
-    String(year).padStart(4, "0") +
-    "-" +
-    String(month + 1).padStart(2, "0") +
-    "-" +
-    String(day).padStart(2, "0") +
-    "T" +
-    String(hour).padStart(2, "0") +
-    ":" +
-    String(minute).padStart(2, "0") +
-    ":" +
-    String(second).padStart(2, "0") +
-    offset;
-  return sourceInstantSchema.safeParse(normalized).success
-    ? { precision: "instant", value: normalized }
-    : null;
+  // Normalize RFC 822 "UT" zone alias to "UTC" before delegating to the SDK parser.
+  const normalized = value.trim().replace(/\s+UT$/iu, " UTC");
+  return sourceTimeFrom(normalized);
 }
 
 function rssSourceTimes(item: FeedParserItem): {
@@ -226,16 +136,20 @@ function rssSourceTimes(item: FeedParserItem): {
 }
 
 function atomSourceTimes(item: FeedParserItem): {
+  readonly rawPublished?: string;
+  readonly rawModified?: string;
   readonly sourcePublishedAt: SourceTime | null;
   readonly sourceModifiedAt: SourceTime | null;
 } {
+  const rawPublished =
+    rawDateText(item, "published") ?? rawDateText(item, "issued");
+  const rawModified =
+    rawDateText(item, "modified") ?? rawDateText(item, "updated");
   return {
-    sourcePublishedAt: sourceTime(
-      rawDateText(item, "published") ?? rawDateText(item, "issued"),
-    ),
-    sourceModifiedAt: sourceTime(
-      rawDateText(item, "modified") ?? rawDateText(item, "updated"),
-    ),
+    ...(rawPublished === undefined ? {} : { rawPublished }),
+    ...(rawModified === undefined ? {} : { rawModified }),
+    sourcePublishedAt: sourceTime(rawPublished),
+    sourceModifiedAt: sourceTime(rawModified),
   };
 }
 
@@ -387,7 +301,7 @@ async function readLimitedText(
   if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
     await response.body?.cancel();
     throw new FeedRequestError(
-      `${contentName}超过 ${Math.floor(maximumBytes / 1024 / 1024)} MiB，未读取其正文。`,
+      `${contentName} exceeds ${Math.floor(maximumBytes / 1024 / 1024)} MiB. The response body was not read.`,
       413,
       undefined,
       abortContext === undefined
@@ -398,7 +312,7 @@ async function readLimitedText(
 
   if (response.body === null) {
     throw new FeedRequestError(
-      "RSS/Atom feed 响应没有正文。",
+      "The RSS/Atom feed response has no body.",
       response.status,
       undefined,
       abortContext === undefined
@@ -423,11 +337,11 @@ async function readLimitedText(
             target: abortContext.url,
             timeoutMessage: `Feed response timed out after ${String(fetchTimeoutMs)}ms.`,
             abortedMessage: "Feed response was aborted for an unknown reason.",
-            fallbackMessage: "RSS/Atom feed 请求未能完成。",
+            fallbackMessage: "The RSS/Atom feed request did not complete.",
           });
         }
         throw new FeedRequestError(
-          "RSS/Atom feed 请求未能完成。",
+          "The RSS/Atom feed request did not complete.",
           undefined,
           error,
         );
@@ -437,7 +351,7 @@ async function readLimitedText(
       if (size > maximumBytes) {
         await reader.cancel();
         throw new FeedRequestError(
-          `${contentName}超过 ${Math.floor(maximumBytes / 1024 / 1024)} MiB，未读取其正文。`,
+          `${contentName} exceeds ${Math.floor(maximumBytes / 1024 / 1024)} MiB. The response body was not read.`,
           413,
           undefined,
           abortContext === undefined
@@ -458,7 +372,7 @@ async function readLimitedText(
     return new TextDecoder(charset ?? "utf-8", { fatal: true }).decode(bytes);
   } catch (error) {
     throw new FeedRequestError(
-      `${contentName}正文不是可识别的文本编码。`,
+      `${contentName} uses an unrecognized text encoding.`,
       response.status,
       error,
       abortContext === undefined
@@ -500,7 +414,7 @@ export async function requestFeed(
       target: url,
       timeoutMessage: `Feed request timed out after ${String(fetchTimeoutMs)}ms.`,
       abortedMessage: "Feed request was aborted for an unknown reason.",
-      fallbackMessage: "RSS/Atom feed 请求未能完成。",
+      fallbackMessage: "The RSS/Atom feed request did not complete.",
     });
   }
 
@@ -511,7 +425,7 @@ export async function requestFeed(
   if (!response.ok) {
     await response.body?.cancel();
     throw new FeedRequestError(
-      `RSS/Atom feed 返回 HTTP ${response.status}。`,
+      `The RSS/Atom feed returned HTTP ${response.status}.`,
       response.status,
       undefined,
       { stage: "fetching-feed", target: url },
@@ -537,7 +451,7 @@ export async function requestFeed(
   } catch (error) {
     if (error instanceof FeedRequestError) throw error;
     throw new FeedRequestError(
-      "响应不是可解析的 RSS/Atom feed。",
+      "Could not parse the response as an RSS/Atom feed.",
       response.status,
       error,
       { stage: "fetching-feed", target: url },
@@ -580,13 +494,13 @@ export async function fetchMedia(
       target: url,
       timeoutMessage: `Media request timed out after ${String(fetchTimeoutMs)}ms.`,
       abortedMessage: "Media request was aborted for an unknown reason.",
-      fallbackMessage: "媒体请求未能完成。",
+      fallbackMessage: "The media request did not complete.",
     });
   }
   if (response.status !== 200) {
     await response.body?.cancel();
     throw new FeedRequestError(
-      `媒体源返回 HTTP ${response.status}。`,
+      `The media source returned HTTP ${response.status}.`,
       response.status,
       undefined,
       { stage: "downloading-media", target: url },
@@ -594,7 +508,7 @@ export async function fetchMedia(
   }
   if (response.body === null) {
     throw new FeedRequestError(
-      "媒体响应没有字节内容。",
+      "The media response contains no bytes.",
       response.status,
       undefined,
       { stage: "downloading-media", target: url },
@@ -605,7 +519,7 @@ export async function fetchMedia(
   if (Number.isFinite(contentLength) && contentLength > maximumMediaBytes) {
     await response.body.cancel();
     throw new FeedRequestError(
-      "媒体超过 32 MiB，未将其加入归档。",
+      "The media exceeds 32 MiB and was excluded from the archive.",
       413,
       undefined,
       { stage: "downloading-media", target: url },
@@ -628,7 +542,7 @@ export async function fetchMedia(
           target: url,
           timeoutMessage: `Media stream timed out after ${String(fetchTimeoutMs)}ms.`,
           abortedMessage: "Media stream was aborted for an unknown reason.",
-          fallbackMessage: "媒体请求未能完成。",
+          fallbackMessage: "The media request did not complete.",
         });
       }
       if (chunk.done) break;
@@ -636,7 +550,7 @@ export async function fetchMedia(
       if (size > maximumMediaBytes) {
         await reader.cancel();
         throw new FeedRequestError(
-          "媒体超过 32 MiB，未将其加入归档。",
+          "The media exceeds 32 MiB and was excluded from the archive.",
           413,
           undefined,
           { stage: "downloading-media", target: url },
@@ -684,7 +598,8 @@ export async function fetchMedia(
   const validation = validateMediaResponse(candidate, mediaType, bodyText);
   if (!validation.ok) {
     throw new FeedRequestError(
-      validation.reason ?? `媒体「${url}」返回了不受支持的内容类型。`,
+      validation.reason ??
+        `Media at ${url} returned an unsupported content type.`,
       response.status,
     );
   }
@@ -708,20 +623,14 @@ function httpUrl(value: string, baseUrl: string): string | undefined {
 }
 
 export interface PreparedFeedItem {
-  readonly bodySource: "content" | "summary" | "none";
+  readonly bodySource: "content" | "summary" | "github-release" | "none";
   readonly bodyType: string;
   readonly cleanResult: CleanContentResult;
   readonly isComplete: boolean;
   readonly missingReason?: string | undefined;
 }
 
-export function prepareFeedItem(
-  feed: FeedDefinition,
-  item: ParsedFeedItem,
-  baseUrl: string,
-): PreparedFeedItem {
-  const mode = feed.bodyField ?? "auto";
-
+function extractExtraMedia(item: ParsedFeedItem): CleanContentMediaCandidate[] {
   const extraMedia: CleanContentMediaCandidate[] = [];
   for (const media of item.media) {
     if (media.url) {
@@ -740,6 +649,48 @@ export function prepareFeedItem(
       title: item.image.title ?? undefined,
     });
   }
+  return extraMedia;
+}
+
+/** Cleans a Markdown body (such as official GitHub Release notes) while retaining entry attachments. */
+export function prepareMarkdownBody(
+  markdown: string,
+  baseUrl: string,
+  item: ParsedFeedItem,
+): PreparedFeedItem {
+  const extraMedia = extractExtraMedia(item);
+  const cleaned = cleanContent(markdown, {
+    baseUrl,
+    format: "markdown",
+    extraMedia,
+  });
+  const isEmpty =
+    cleaned.text.trim().length === 0 && cleaned.media.length === 0;
+  if (isEmpty) {
+    return {
+      bodySource: "github-release",
+      bodyType: "markdown",
+      cleanResult: cleaned,
+      isComplete: false,
+      missingReason:
+        "The GitHub release has no readable release notes or body.",
+    };
+  }
+  return {
+    bodySource: "github-release",
+    bodyType: "markdown",
+    cleanResult: cleaned,
+    isComplete: true,
+  };
+}
+
+export function prepareFeedItem(
+  feed: FeedDefinition,
+  item: ParsedFeedItem,
+  baseUrl: string,
+): PreparedFeedItem {
+  const mode = feed.bodyField ?? "auto";
+  const extraMedia = extractExtraMedia(item);
 
   const hasContent =
     item.content !== null &&
@@ -762,7 +713,7 @@ export function prepareFeedItem(
         bodyType: "text",
         cleanResult: emptyResult,
         isComplete: false,
-        missingReason: "feed 条目没有可读取的正文或摘要。",
+        missingReason: "The feed entry has no readable body or summary.",
       };
     }
     const raw = hasDescription ? item.description! : item.content!;
@@ -783,7 +734,7 @@ export function prepareFeedItem(
         bodyType: type,
         cleanResult: cleaned,
         isComplete: false,
-        missingReason: "feed 条目没有可读取的正文或摘要。",
+        missingReason: "The feed entry has no readable body or summary.",
       };
     }
     return {
@@ -807,7 +758,7 @@ export function prepareFeedItem(
         cleanResult: emptyResult,
         isComplete: false,
         missingReason:
-          "feed 配置要求使用 content 字段，但该条目未提供 content 正文。",
+          "The feed configuration requires a content field, but this entry does not provide one.",
       };
     }
     const raw = item.content!;
@@ -826,7 +777,7 @@ export function prepareFeedItem(
         bodyType: type,
         cleanResult: cleaned,
         isComplete: false,
-        missingReason: "feed 条目没有可读取的正文或摘要。",
+        missingReason: "The feed entry has no readable body or summary.",
       };
     }
     return {
@@ -876,7 +827,7 @@ export function prepareFeedItem(
         bodyType: type,
         cleanResult: cleaned,
         isComplete: false,
-        missingReason: "feed 条目没有可读取的正文或摘要。",
+        missingReason: "The feed entry has no readable body or summary.",
       };
     }
     return {
@@ -897,7 +848,7 @@ export function prepareFeedItem(
     bodyType: "text",
     cleanResult: emptyResult,
     isComplete: false,
-    missingReason: "feed 条目没有可读取的正文或摘要。",
+    missingReason: "The feed entry has no readable body or summary.",
   };
 }
 

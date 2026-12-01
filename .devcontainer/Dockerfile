@@ -1,11 +1,10 @@
-ARG NODE_VERSION
-FROM node:${NODE_VERSION}-bookworm-slim
+FROM node:26.13.1-bookworm-slim
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Keep both image users' global tool directories on PATH for non-interactive commands.
 ENV PATH="/root/.local/share/pnpm/bin:/home/node/.local/share/pnpm/bin:$PATH"
 # Install the same native pnpm release that packageManager declares.
-COPY --from=ghcr.io/pnpm/pnpm:12.9.1 /opt/pnpm /opt/pnpm
+COPY --from=ghcr.io/pnpm/pnpm:12.21.0 /opt/pnpm /opt/pnpm
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         bubblewrap \
@@ -29,7 +28,8 @@ RUN apt-get update \
     && pnpm config set store-dir /pnpm/store/root --global \
     && su -s /bin/sh node -c 'pnpm config set store-dir /pnpm/store/node --global'
 
-RUN curl -fsSL https://turborepo.dev/install | sh -s -- --install-dir /usr/local/bin --no-modify-path
+# Pin the standalone Turborepo version to avoid unauthenticated GitHub API rate limits.
+RUN curl -fsSL https://turborepo.dev/install | sh -s -- --version 2.11.13 --install-dir /usr/local/bin --no-modify-path
 
 RUN install -m 0755 -d /etc/apt/keyrings \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \

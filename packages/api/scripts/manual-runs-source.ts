@@ -79,8 +79,8 @@ function sourceMaterial(
   return {
     disposition,
     sourceKey: request.sourceKey,
-    title: "受控资料 " + request.gateKey,
-    text: "受控正文 " + request.gateKey,
+    title: "Controlled item " + request.gateKey,
+    text: "Controlled body " + request.gateKey,
   };
 }
 
@@ -102,9 +102,12 @@ function sourceCheck(
                 : "source_state_unknown",
             message:
               disposition === "unavailable"
-                ? "受控信源当前无法读取。"
-                : "受控信源没有提供足够信息判断是否可读取。",
-            impact: "当前范围 " + request.sourceKey + " 尚未确认可采集。",
+                ? "The controlled source is currently unreadable."
+                : "The controlled source did not provide enough information to determine readability.",
+            impact:
+              "Coverage for scope " +
+              request.sourceKey +
+              " has not been confirmed.",
             requiresHuman: true,
           },
         ];
@@ -113,10 +116,10 @@ function sourceCheck(
     scope: ["source/" + request.sourceKey],
     basis:
       disposition === "available"
-        ? "受控信源确认当前范围可读取。"
+        ? "The controlled source confirmed that this scope is readable."
         : disposition === "unavailable"
-          ? "受控信源明确拒绝读取当前范围。"
-          : "受控信源没有返回足够信息作出判断。",
+          ? "The controlled source denied access to this scope."
+          : "The controlled source did not return enough information to determine availability.",
     problems: problem,
   };
 }
@@ -150,7 +153,9 @@ export async function startControlledSource(
       if (request.method === "POST" && request.url === "/control/mark") {
         const parsed = markerInputSchema.safeParse(await readJson(request));
         if (!parsed.success) {
-          sendJson(response, 400, { error: "marker 请求格式无效。" });
+          sendJson(response, 400, {
+            error: "The marker request has an invalid format.",
+          });
           return;
         }
         markers.push(parsed.data);
@@ -161,7 +166,9 @@ export async function startControlledSource(
       if (request.method === "POST" && request.url === "/control/release") {
         const parsed = releaseInputSchema.safeParse(await readJson(request));
         if (!parsed.success) {
-          sendJson(response, 400, { error: "release 请求格式无效。" });
+          sendJson(response, 400, {
+            error: "The release request has an invalid format.",
+          });
           return;
         }
         released.set(parsed.data.gateKey, parsed.data.disposition);
@@ -170,7 +177,7 @@ export async function startControlledSource(
           pending.delete(parsed.data.gateKey);
           if (parsed.data.disposition === "execution-error") {
             sendJson(waiting.response, 503, {
-              error: "受控信源未能完成请求。",
+              error: "The controlled source could not complete the request.",
             });
           } else if (waiting.operation === "check") {
             if (
@@ -184,7 +191,9 @@ export async function startControlledSource(
                 sourceCheck(waiting.request, parsed.data.disposition),
               );
             } else {
-              sendJson(waiting.response, 400, { error: "检查结果类型无效。" });
+              sendJson(waiting.response, 400, {
+                error: "The check result type is invalid.",
+              });
             }
           } else if (
             parsed.data.disposition === "material" ||
@@ -199,7 +208,9 @@ export async function startControlledSource(
               sourceMaterial(waiting.request, parsed.data.disposition),
             );
           } else {
-            sendJson(waiting.response, 400, { error: "采集结果类型无效。" });
+            sendJson(waiting.response, 400, {
+              error: "The collection result type is invalid.",
+            });
           }
         }
         sendJson(response, 200, { released: parsed.data.gateKey });
@@ -209,7 +220,9 @@ export async function startControlledSource(
       if (request.method === "POST" && request.url === "/source/collect") {
         const parsed = sourceRequestSchema.safeParse(await readJson(request));
         if (!parsed.success) {
-          sendJson(response, 400, { error: "信源请求格式无效。" });
+          sendJson(response, 400, {
+            error: "The source request has an invalid format.",
+          });
           return;
         }
         const sourceRequest = parsed.data;
@@ -226,11 +239,15 @@ export async function startControlledSource(
           return;
         }
         if (disposition !== undefined) {
-          sendJson(response, 400, { error: "采集结果类型无效。" });
+          sendJson(response, 400, {
+            error: "The collection result type is invalid.",
+          });
           return;
         }
         if (pending.has(sourceRequest.gateKey)) {
-          sendJson(response, 409, { error: "信源范围已有等待中的请求。" });
+          sendJson(response, 409, {
+            error: "This source scope already has a pending request.",
+          });
           return;
         }
         pending.set(sourceRequest.gateKey, {
@@ -249,7 +266,9 @@ export async function startControlledSource(
       if (request.method === "POST" && request.url === "/source/check") {
         const parsed = sourceRequestSchema.safeParse(await readJson(request));
         if (!parsed.success) {
-          sendJson(response, 400, { error: "检查请求格式无效。" });
+          sendJson(response, 400, {
+            error: "The check request has an invalid format.",
+          });
           return;
         }
         const sourceRequest = parsed.data;
@@ -264,15 +283,21 @@ export async function startControlledSource(
           return;
         }
         if (disposition === "execution-error") {
-          sendJson(response, 503, { error: "受控信源未能完成检查。" });
+          sendJson(response, 503, {
+            error: "The controlled source could not complete the check.",
+          });
           return;
         }
         if (disposition !== undefined) {
-          sendJson(response, 400, { error: "检查结果类型无效。" });
+          sendJson(response, 400, {
+            error: "The check result type is invalid.",
+          });
           return;
         }
         if (pending.has(sourceRequest.gateKey)) {
-          sendJson(response, 409, { error: "信源范围已有等待中的请求。" });
+          sendJson(response, 409, {
+            error: "This source scope already has a pending request.",
+          });
           return;
         }
         pending.set(sourceRequest.gateKey, {
@@ -288,12 +313,14 @@ export async function startControlledSource(
         return;
       }
 
-      sendJson(response, 404, { error: "没有找到信源路径。" });
+      sendJson(response, 404, { error: "The source route was not found." });
     })().catch((error: unknown) => {
       if (response.headersSent) {
         response.destroy(error instanceof Error ? error : undefined);
       } else {
-        sendJson(response, 500, { error: "受控信源处理失败。" });
+        sendJson(response, 500, {
+          error: "The controlled source could not handle the request.",
+        });
       }
     });
   });
@@ -304,7 +331,7 @@ export async function startControlledSource(
   });
   const address = server.address();
   if (address === null || typeof address === "string") {
-    throw new Error("受控信源没有取得 TCP 端口。");
+    throw new Error("The controlled source did not acquire a TCP port.");
   }
 
   return {
@@ -312,7 +339,9 @@ export async function startControlledSource(
     arrivals: () => sourceArrivals,
     close: async () => {
       for (const waiting of pending.values()) {
-        sendJson(waiting.response, 503, { error: "受控信源已关闭。" });
+        sendJson(waiting.response, 503, {
+          error: "The controlled source has closed.",
+        });
       }
       pending.clear();
       await new Promise<void>((resolveClose, reject) => {
@@ -327,7 +356,9 @@ export async function startControlledSource(
 async function serveSource(): Promise<void> {
   const port = Number(process.env.BINNY_RUNS_SOURCE_PORT ?? "0");
   if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
-    throw new Error("BINNY_RUNS_SOURCE_PORT 必须是 0 到 65535 的整数。");
+    throw new Error(
+      "BINNY_RUNS_SOURCE_PORT must be an integer from 0 to 65535.",
+    );
   }
   const source = await startControlledSource({ port });
   process.stdout.write(`BINNY_RUNS_SOURCE_READY ${String(source.port)}\n`);

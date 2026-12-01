@@ -45,14 +45,14 @@ const archiveRelationItemEndpointSchema = z
       context.addIssue({
         code: "custom",
         path: ["revisionId"],
-        message: "已观察对象必须关联内容版本。",
+        message: "An observed item must reference a revision.",
       });
     }
     if (endpoint.status === "unknown" && endpoint.revisionId !== undefined) {
       context.addIssue({
         code: "custom",
         path: ["revisionId"],
-        message: "未知对象视图不能关联内容版本。",
+        message: "An unknown item view cannot reference a revision.",
       });
     }
   });

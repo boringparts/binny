@@ -8,7 +8,8 @@ import {
   publicApiProtocolVersion,
 } from "@binny/contracts";
 
-import { runCli, type CliRuntime } from "../../src/main.ts";
+import type { CliRuntime } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 const validMetadata = {
   product: { name: "Binny", version: "1.2.3" },
@@ -52,25 +53,14 @@ async function invokeCli(
   options: {
     readonly apiUrl?: string;
     readonly fetch?: typeof globalThis.fetch;
-    readonly metadataRetry?: CliRuntime["metadataRetry"];
+    readonly metadataRetry?: NonNullable<CliRuntime["metadataRetry"]>;
   } = {},
 ) {
-  let stdout = "";
-  let stderr = "";
-  const exitCode = await runCli({
-    argv: ["node", "binny", ...argv],
-    identity: { commandName: "binny", version: "1.0.0" },
+  return captureCli(argv, {
+    ...options,
+    version: "1.0.0",
     apiUrl: options.apiUrl ?? "http://service.test",
-    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-    ...(options.metadataRetry === undefined
-      ? {}
-      : { metadataRetry: options.metadataRetry }),
-    write: async ({ destination, chunk }) => {
-      if (destination === "stdout") stdout += chunk;
-      else stderr += chunk;
-    },
   });
-  return { exitCode, stdout, stderr };
 }
 
 function parseFailure(stderr: string): CliFailurePayload["data"] {

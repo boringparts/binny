@@ -8,7 +8,7 @@ RUN --mount=type=cache,id=binny-pnpm-v12,target=/pnpm/store,sharing=locked \
   pnpm install --frozen-lockfile --store-dir=/pnpm/store \
     --filter @binny/source-adapter-lightweight-resource-fixture... --filter '!binny'
 RUN pnpm --filter @binny/source-adapter-lightweight-resource-fixture... build \
-  && pnpm --filter @binny/source-adapter-lightweight-resource-fixture --prod deploy --config.allow-unused-patches=true /adapter-deploy
+  && pnpm --filter @binny/source-adapter-lightweight-resource-fixture --prod deploy /adapter-deploy
 
 FROM binny/source-adapter-runtime:lightweight-v1
 

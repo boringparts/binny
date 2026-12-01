@@ -15,7 +15,7 @@ const extensionsSchema = z
   .object({ category: z.enum(["question", "reply"]) })
   .strict();
 const action = defineSourceAdapterAction(configSchema, extensionsSchema, {
-  description: "执行测试动作。",
+  description: "Run the test action.",
   params: z.object({}),
   output: z.object({ accepted: z.boolean() }),
   async execute() {
@@ -33,14 +33,14 @@ void test("adapter manifest publishes extension and state JSON Schemas", () => {
       browser: { required: false, profileReuseAfterRestart: false },
     },
     stateSchema: z
-      .object({ cursor: z.iso.datetime().describe("实际接续位置。") })
+      .object({ cursor: z.iso.datetime().describe("Current sync cursor.") })
       .strict(),
     stateSnapshotSchema: z
       .union([
         z.object({ cursor: z.iso.datetime() }).strict(),
         z.object({ status: z.literal("unavailable") }).strict(),
       ])
-      .describe("当前接续状态或不可用原因。"),
+      .describe("Current sync state or the reason it is unavailable."),
     actions: { check: action, collect: action },
   });
 
@@ -65,10 +65,10 @@ void test("adapter manifest publishes extension and state JSON Schemas", () => {
   const cursorSchema = cursor as Record<string, unknown>;
   assert.equal(cursorSchema.type, "string");
   assert.equal(cursorSchema.format, "date-time");
-  assert.equal(cursorSchema.description, "实际接续位置。");
+  assert.equal(cursorSchema.description, "Current sync cursor.");
   assert.equal(
     manifest.stateSnapshotSchema?.description,
-    "当前接续状态或不可用原因。",
+    "Current sync state or the reason it is unavailable.",
   );
   const snapshotVariants = manifest.stateSnapshotSchema?.anyOf;
   assert.ok(Array.isArray(snapshotVariants));

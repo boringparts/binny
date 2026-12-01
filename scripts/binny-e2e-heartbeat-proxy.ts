@@ -33,7 +33,7 @@ const rejectedRuntimeBins = new Map<string, number>();
 function readPort(name: string, fallback: number): number {
   const port = Number(process.env[name] ?? String(fallback));
   if (!Number.isInteger(port) || port < 1 || port > 65_535)
-    throw new Error(`${name} 必须是 1–65535 之间的整数。`);
+    throw new Error(`${name} must be an integer from 1 to 65535.`);
   return port;
 }
 
@@ -547,12 +547,15 @@ const control = createServer((request, response) => {
           stoppedRunId === undefined)
       ) {
         sendJson(response, 400, {
-          error: "必须指定 bin 以及 idle heartbeat 或待确认的 run。",
+          error:
+            "Specify a bin and either an idle heartbeat or a run awaiting confirmation.",
         });
         return;
       }
       if (armed || heldForward !== undefined) {
-        sendJson(response, 409, { error: "已有心跳等待释放。" });
+        sendJson(response, 409, {
+          error: "A heartbeat is already held by the proxy.",
+        });
         return;
       }
       armed = true;
@@ -578,7 +581,9 @@ const control = createServer((request, response) => {
       request.resume();
       const releaseHeldHeartbeat = heldForward;
       if (releaseHeldHeartbeat === undefined) {
-        sendJson(response, 409, { error: "当前没有等待释放的心跳。" });
+        sendJson(response, 409, {
+          error: "The proxy is not holding a heartbeat.",
+        });
         return;
       }
       heldForward = undefined;
@@ -586,7 +591,7 @@ const control = createServer((request, response) => {
       sendJson(response, 200, { released: true });
       return;
     }
-    sendJson(response, 404, { error: "没有找到代理控制路由。" });
+    sendJson(response, 404, { error: "Proxy control route not found." });
   })().catch((error: unknown) => sendFailure(response, error));
 });
 

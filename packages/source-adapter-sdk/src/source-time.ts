@@ -91,14 +91,83 @@ function parseRfcDate(value: string): SourceTime | null {
   );
 }
 
+function parseSpaceSeparatedInstant(value: string): SourceTime | null {
+  const match =
+    /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|UTC|GMT|([+-])(\d{2}):?(\d{2}))$/iu.exec(
+      value,
+    );
+  if (!match) return null;
+
+  const date = match[1];
+  const time = match[2];
+  const zone = match[3];
+  if (date === undefined || time === undefined || zone === undefined) {
+    return null;
+  }
+
+  const normalizedZone = zone.toUpperCase();
+  if (normalizedZone === "GMT" || normalizedZone === "UTC") {
+    return validatedSourceTime("instant", `${date}T${time}Z`, "UTC");
+  }
+  if (normalizedZone === "Z") {
+    return validatedSourceTime("instant", `${date}T${time}Z`);
+  }
+
+  const sign = match[4];
+  const offsetHours = match[5];
+  const offsetMinutes = match[6];
+  if (
+    sign === undefined ||
+    offsetHours === undefined ||
+    offsetMinutes === undefined
+  ) {
+    return null;
+  }
+
+  return validatedSourceTime(
+    "instant",
+    `${date}T${time}${sign}${offsetHours}:${offsetMinutes}`,
+  );
+}
+
 function parseCalendarDate(value: string): SourceTime | null {
-  const dayMatch = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/u.exec(value);
-  if (dayMatch) {
-    const month = monthNumbers[(dayMatch[1] ?? "").toLowerCase()];
-    const day = dayMatch[2]?.padStart(2, "0");
-    const year = dayMatch[3];
+  const monthFirstMatch = /^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/u.exec(value);
+  if (monthFirstMatch) {
+    const month = monthNumbers[(monthFirstMatch[1] ?? "").toLowerCase()];
+    const day = monthFirstMatch[2]?.padStart(2, "0");
+    const year = monthFirstMatch[3];
     if (month !== undefined && day !== undefined && year !== undefined) {
       return validatedSourceTime("day", `${year}-${month}-${day}`);
+    }
+  }
+
+  const dayFirstMatch = /^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})$/u.exec(value);
+  if (dayFirstMatch) {
+    const day = dayFirstMatch[1]?.padStart(2, "0");
+    const month = monthNumbers[(dayFirstMatch[2] ?? "").toLowerCase()];
+    const year = dayFirstMatch[3];
+    if (month !== undefined && day !== undefined && year !== undefined) {
+      return validatedSourceTime("day", `${year}-${month}-${day}`);
+    }
+  }
+
+  const chineseDayMatch =
+    /^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日$/u.exec(value);
+  if (chineseDayMatch) {
+    const year = chineseDayMatch[1];
+    const month = chineseDayMatch[2]?.padStart(2, "0");
+    const day = chineseDayMatch[3]?.padStart(2, "0");
+    if (year !== undefined && month !== undefined && day !== undefined) {
+      return validatedSourceTime("day", `${year}-${month}-${day}`);
+    }
+  }
+
+  const chineseMonthMatch = /^(\d{4})\s*年\s*(\d{1,2})\s*月$/u.exec(value);
+  if (chineseMonthMatch) {
+    const year = chineseMonthMatch[1];
+    const month = chineseMonthMatch[2]?.padStart(2, "0");
+    if (year !== undefined && month !== undefined) {
+      return validatedSourceTime("month", `${year}-${month}`);
     }
   }
 
@@ -137,5 +206,9 @@ export function sourceTimeFrom(value?: string | null): SourceTime | null {
     if (parsed !== null) return parsed;
   }
 
-  return parseRfcDate(trimmed) ?? parseCalendarDate(trimmed);
+  return (
+    parseSpaceSeparatedInstant(trimmed) ??
+    parseRfcDate(trimmed) ??
+    parseCalendarDate(trimmed)
+  );
 }

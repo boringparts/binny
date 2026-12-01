@@ -1,44 +1,44 @@
-# 更新日志
+# Changelog
 
 ## 0.4.0
 
 ### Minor Changes
 
-- 发布 0.4.0。
+- Released 0.4.0.
 
-  - 公开 HTTP API 协议版本由 10 升至 14，`/meta/query` 归档查询契约版本由 4 升至 7。
-  - 人工操作会话迁移至原生 VNC 直连：`human open` 改为流式输出（`delivery: "stream"`），等待期间输出 `waiting` 记录（包含 `runtime_sleeping`、`runtime_waking`、`bin_busy` 等排队原因及 `lastWakeError`），入口就绪后一次输出 `ready` 记录（提取自调用 API 地址的 `host`、Docker 实际映射的 `port` 与 8 位一次性 VNC `password`），移除旧 `viewerUrl` / `viewerPath`；`human get` 与 `human close` 仅返回纯会话状态。
-  - 扩展归档搜索摘要展示与按需关联读取：`bin extension-fields` 新增适配器声明的 `summaryFields` 与 `searchRelations`；`archive search` 响应 `matches[]` 新增可选 `summaryExtensions`，请求新增可选 `related`（`{ sourceAdapterId, include }`），在同一次归档快照与命中垃圾桶视图下解析关联版本，逐项返回 `readable` / `unreadable` / `none` 并在顶层 `relatedRevisions` 同页去重共享正文与资源状态；`--output text` 同步展示视图摘要、关联状态与去重关联版本。
-  - 全仓业务输出、错误与文本模式统一为中立、可组合的事实：移除 `suggestion` 字段与内嵌命令或操作教程（`service info`、`run list`、`schedule list`、扩展字段诊断及分页游标文本）；`run get` 补充输出 `sessionState` 与已知 `humanSession` 状态；`archive batch-read` 超出引用数或 16 MiB 响应上限时在 `error.diagnostic` 返回 `maxReferences`、`requestedReferences`、`maxResponseBytes`、`references` 及单条确证超限时的 `oversizedRevisionId`。
+  - Bumped the public HTTP API protocol from 10 to 14 and the `/meta/query` archive query contract from 4 to 7.
+  - Human sessions now connect directly via VNC. `human open` streams `waiting` records with queue reasons such as `runtime_sleeping`, `runtime_waking`, or `bin_busy` and the last wake error if available. Once ready, it emits a single `ready` record with the service URL's host, the published VNC port, and a one-time eight-character password. Removed `viewerUrl` and `viewerPath`. `human get` and `human close` return session state only.
+  - `bin extension-fields` now reports adapter-declared `summaryFields` and `searchRelations`. In `archive search`, each match can include `summaryExtensions`, and the request can select related items with `related: { sourceAdapterId, include }`. Each relation resolves against the same archive snapshot and matched bin view, yielding `readable`, `unreadable`, or `none`. The page deduplicates shared revision bodies and resource states in `relatedRevisions`. Text output includes the view summaries, relation states, and deduplicated related revisions.
+  - Business output, errors, and text mode now present facts that callers can combine. Removed `suggestion` and embedded instructions from commands including `service info`, `run list`, and `schedule list`, as well as extension-field diagnostics and pagination text. `run get` includes `sessionState` and the known `humanSession` state. When `archive batch-read` exceeds the reference count or 16 MiB response limit, `error.diagnostic` provides `maxReferences`, `requestedReferences`, `maxResponseBytes`, `references`, and `oversizedRevisionId` when one revision alone exceeds the limit.
 
 ## 0.3.0
 
 ### Minor Changes
 
-- 发布 0.3.0。
+- Released 0.3.0.
 
-  - 公开 HTTP API 协议版本由 5 升至 10，`/meta/query` 归档查询契约版本由 3 升至 4。
-  - 统一运行器容器休眠与按需唤醒模型：`bin create` 与 `bin update` 删除 `--browser-idle-timeout-seconds`，改为 `--idle-timeout-seconds`（`runtimeSleep.idleTimeoutSeconds`）；`bin list` 与 `bin get` 输出 `sleeping`、`waking` 状态、`runtimeSleep` 策略及拆分后的浏览器 `power` 状态；`run list`、`run get` 与 `human-session` 相关输出新增 `queueReason`（`runtime_sleeping` / `runtime_waking`）和 `lastWakeError`。
-  - 增强运行记录检索与失败诊断：`run list` 新增 `triggerType` 与 `stopReasonCode`；`run get` 在有直接证据时输出失败或取消的 `stage`、`target` 与 `abortCause`。
-  - 扩展归档搜索的时间窗口与分布排序：`timeWindow` 支持不带 `timeZone` 的 ISO 8601 偏移精确时刻左闭右开区间；`distribution` 新增 `order: "count" | "key"`，支持按去重条目数降序分页；单条版本超过 `archive batch-read` 的 16 MiB 上限时可回退使用 `archive revision` 完整读取。
-  - 元数据与查询契约请求（`/meta`、`/meta/query`）新增瞬态失败指数退避重试，并在错误输出中返回 `reason`、`httpStatus` 与 `attempts`。
+  - Bumped the public HTTP API protocol from 5 to 10 and the `/meta/query` archive query contract from 3 to 4.
+  - Unified runtime sleep and wake on demand. `bin create` and `bin update` replaced `--browser-idle-timeout-seconds` with `--idle-timeout-seconds` (`runtimeSleep.idleTimeoutSeconds`). `bin list` and `bin get` report `sleeping` and `waking`, the `runtimeSleep` policy, and separate browser `power` state. Run lists, run details, and human sessions now report `queueReason` (`runtime_sleeping` or `runtime_waking`) and `lastWakeError`.
+  - `run list` now includes `triggerType` and `stopReasonCode`. `run get` reports the `stage`, `target`, and `abortCause` of failures and cancellations when there is direct evidence.
+  - Archive search `timeWindow` now accepts half-open intervals of exact ISO 8601 instants with offsets and without `timeZone`. Set `distribution.order` to `"count"` for descending distinct item counts or `"key"` for group-key order. Read a revision that exceeds the `archive batch-read` 16 MiB limit with `archive revision`.
+  - Metadata and query contract requests (`/meta` and `/meta/query`) retry transient failures with exponential backoff. Failures report `reason`, `httpStatus`, and `attempts`.
 
 ## 0.2.0
 
 ### Minor Changes
 
-- 发布 0.2.0。
+- Released 0.2.0.
 
-  - 最低 Node.js 版本提升至 26.13.0（26.x）。
-  - 将 CLI 迁移至 `@ykdz/cli-contract@0.5.0`：业务命令改用原生具名输出方式，保持 structured 默认并支持叶命令后的 `--output text`；结构化执行封套升级至版本 3，清单升级至版本 5。删除 `--output-format` 及其兼容层。
-  - 离线契约发现改为原生 `--schema` 分层查询，并新增 `binny contract` 显式完整导出。
-  - 归档资源下载的本地文件选项改为 `--save-to`，避免与输出选择器冲突。
-  - 新增 `binny service query-contract`，从当前连接的服务按操作和请求/响应部分读取 search、batch-read 的业务契约，并返回服务版本与该服务声明的契约版本。服务不可达、契约无效或所选操作/部分不存在时明确失败，不使用已安装 CLI 的本地声明回退。
-  - 固定搜索与动态扩展筛选的错误可携带结构化 `diagnostic`，按适用情形提供 `allowedValues`、`allowedItemValues`、`allowedOperations`、`protocolOperations` 与 `discovery`；固定搜索在内联 JSON、文件、stdin 与直接 HTTP 中保持相同诊断语义，动态扩展筛选以服务端当次声明校验为准，text 错误显示路径与可用候选。由于错误响应新增可选字段会破坏旧版严格错误解析，公开 HTTP API 协议版本由 4 升至 5；`/meta/query` 的归档查询契约版本保持 3。
+  - Raised the minimum Node.js version to 26.13.0 (26.x).
+  - Adopted native named output modes from the CLI contract library. Commands default to structured output and accept `--output text` after the leaf command. The execution envelope moved to version 3 and the manifest to version 5. Removed `--output-format` and its compatibility layer.
+  - Added native offline `--schema` discovery and a full export via `binny contract`.
+  - Renamed the archive resource destination option to `--save-to` to avoid a conflict with the output selector.
+  - Added `binny service query-contract` to read the connected service's search and batch-read contracts by operation and request or response part. The result includes the service version and the contract version it declares. Unreachable services, invalid contracts, and missing operations or parts fail explicitly.
+  - Fixed search and extension filter errors can carry structured `diagnostic` details such as `allowedValues`, `allowedItemValues`, `allowedOperations`, `protocolOperations`, and `discovery`. Inline JSON, file, stdin, and direct HTTP requests use the same fixed-search diagnostics. The service validates extension filters against its current declaration. Text errors show the failing path and allowed choices. The optional diagnostic field raised the public HTTP API protocol from 4 to 5 because older clients parse errors strictly. The `/meta/query` contract remained at version 3.
 
 ## 0.1.0
 
-Binny 命令行首个公开版本，支持连接远程服务执行归档查询、条目与版本检视及垃圾桶运行管理。
+The first public Binny CLI connects to a remote service to query the archive, inspect items and revisions, and manage bins and runs.
 
-- 提供 `service`、`schema`、`archive` 与 `bin` 命令族，覆盖离线命令契约自省、归档全文检索与统计聚合、条目时间线与版本差异比对、垃圾桶配置与运行管理。
-- 内联打包公开 HTTP API 客户端与契约校验，仅保留最小运行时外部依赖。
+- The `service`, `schema`, `archive`, and `bin` command groups cover offline discovery, archive full-text search and aggregation, item timelines and revision diffs, and management of bin configuration and runs.
+- The CLI bundles the public HTTP API client and contract validators.

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { publicApiProtocolVersion } from "@binny/contracts";
 
-import { runCli } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 const metadata = {
   product: { name: "Binny", version: "1.2.3" },
@@ -65,17 +65,7 @@ function createService(
 }
 
 async function run(argv: readonly string[], fetch: typeof globalThis.fetch) {
-  let output = "";
-  const exitCode = await runCli({
-    argv: ["node", "binny", ...argv],
-    identity: { commandName: "binny", version: "9.8.7" },
-    fetch,
-    apiUrl: "http://service.test",
-    write: async ({ chunk }) => {
-      output += chunk;
-    },
-  });
-  return { exitCode, output };
+  return captureCli(argv, { fetch, apiUrl: "http://service.test" });
 }
 
 void describe("bin discovery", () => {

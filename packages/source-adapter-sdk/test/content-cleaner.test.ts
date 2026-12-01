@@ -224,6 +224,7 @@ void describe("content-cleaner", () => {
         <video src="/videos/clip.mp4" poster="/images/poster.jpg"></video>
         <audio src="/audios/track.mp3"></audio>
         <a href="/files/doc.pdf" download="report.pdf">Download Report</a>
+        <a href="/files/guide.pdf" download></a>
         <a class="attachment" href="/uploads/data.json">Data JSON</a>
       </article>
     `;
@@ -250,6 +251,9 @@ void describe("content-cleaner", () => {
       m.url.endsWith("data.json"),
     );
     assert.equal(jsonAttachment?.kind, "attachment");
+    assert.ok(
+      cleaned.markdown.includes("[附件](https://example.com/files/guide.pdf)"),
+    );
   });
 
   void it("handles Discourse lightbox links by picking original image URL without thumbnail candidate", () => {
@@ -337,6 +341,31 @@ void describe("content-cleaner", () => {
       { resourceId: "res-json-456" },
     ]);
   });
+
+  for (const [format, source] of [
+    ["html", "<p>Fixed text.</p>"],
+    ["markdown", "Fixed text."],
+    ["text", "Fixed text."],
+  ] as const) {
+    void it(`preserves the archived attachment list for ${format} input`, () => {
+      const cleaned = cleanContent(source, {
+        format,
+        extraMedia: [
+          { url: "https://example.test/a.mp3", kind: "attachment" },
+          {
+            url: "https://example.test/b.pdf",
+            kind: "attachment",
+            title: "Original title",
+          },
+        ],
+      });
+
+      assert.equal(
+        cleaned.renderArchiveBody(new Map()).markdown,
+        "Fixed text.\n\n附件：媒体 1 (https://example.test/a.mp3)；Original title (https://example.test/b.pdf)",
+      );
+    });
+  }
 
   void it("detects substantial content vs empty shell HTML", () => {
     const emptyShell = `<div><script>console.log(1);</script><style>.a{}</style></div>`;
@@ -443,7 +472,10 @@ void describe("content-cleaner", () => {
       "<!doctype html><html><title>登录挑战</title></html>",
     );
     assert.equal(challengeHtml.acceptable, false);
-    assert.match(challengeHtml.reason ?? "", /人机验证或登录错误页面/u);
+    assert.match(
+      challengeHtml.reason ?? "",
+      /a bot challenge or login error page/u,
+    );
 
     const genuineHtml = isAcceptableMediaResponse(
       htmlAttachment,

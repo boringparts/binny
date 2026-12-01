@@ -1,7 +1,7 @@
 {
   "name": "@ykdz/binny",
   "version": "0.4.0",
-  "description": "Binny 归档、查询与垃圾桶管理命令行工具。",
+  "description": "Command-line client for the Binny archive and bin management.",
   "homepage": "https://github.com/YKDZ/binny",
   "bugs": {
     "url": "https://github.com/YKDZ/binny/issues"
@@ -15,15 +15,14 @@
     "binny": "./dist/cli.js"
   },
   "files": [
-    "dist",
-    "README.md"
+    "dist"
   ],
   "type": "module",
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json --noEmit --pretty false && esbuild src/cli.ts --bundle --platform=node --format=esm --target=node26 --external:@ykdz/cli-contract --external:@ykdz/cli-contract/* --external:zod --outfile=dist/cli.js",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json --noEmit --pretty false && esbuild src/cli.ts --bundle --platform=node --format=esm --target=node24 --external:@boringparts/cli-contract --external:@boringparts/cli-contract/* --external:zod --outfile=dist/cli.js",
     "format:check": "oxfmt --list-different .",
     "format:write": "oxfmt --write .",
     "lint": "oxlint --quiet --format=unix --ignore-pattern node_modules .",
@@ -33,21 +32,29 @@
     "typecheck": "tsc -p tsconfig.node.json --noEmit --pretty false"
   },
   "dependencies": {
-    "@ykdz/cli-contract": "catalog:",
+    "@boringparts/cli-contract": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@binny/api": "workspace:*",
     "@binny/contracts": "workspace:*",
     "@binny/tooling-config": "workspace:*",
-    "@types/node": "catalog:",
-    "esbuild": "0.25.12",
+    "@types/node": "catalog:node-24",
+    "ajv": "8.17.1",
+    "esbuild": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
-    "oxlint-tsgolint": "catalog:",
+    "tsrs": "catalog:",
     "typescript-7": "catalog:"
   },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.0.0",
+      "onFail": "download"
+    }
+  },
   "engines": {
-    "node": "^26.13.0"
+    "node": ">=24.0.0"
   }
 }

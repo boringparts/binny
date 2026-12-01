@@ -75,7 +75,7 @@ export type ArchiveResourceStorage = {
 const uploadFilePrefix = ".upload-";
 const resourceFilePattern = /^[0-9a-f-]{36}\.bin$/u;
 const copyChunkSize = 64 * 1024;
-// Drizzle 的 inArray 将每个 ID 展开为参数；分批避开 PostgreSQL 单条语句参数上限。
+// Batch IDs to stay below PostgreSQL's statement parameter limit because Drizzle's inArray binds each ID separately.
 const inArrayChunkSize = 5_000;
 
 function failure<T>(
@@ -99,7 +99,7 @@ function storageFailure<T>(): ArchiveOperation<T> {
   return failure(
     503,
     "resource_storage_unavailable",
-    "归档资源存储暂时不可用。",
+    "Archive resource storage is temporarily unavailable.",
   );
 }
 
@@ -179,7 +179,8 @@ async function readExactly(
       length - offset,
       position + offset,
     );
-    if (result.bytesRead === 0) throw new Error("资源文件意外结束。");
+    if (result.bytesRead === 0)
+      throw new Error("The resource file ended unexpectedly.");
     offset += result.bytesRead;
   }
 }
@@ -248,13 +249,13 @@ async function stageUpload(
           size + offset,
         );
         if (written.bytesWritten === 0) {
-          throw new Error("无法写入归档资源暂存文件。");
+          throw new Error("Could not write the archive resource staging file.");
         }
         offset += written.bytesWritten;
       }
       size += bytes.byteLength;
       if (!Number.isSafeInteger(size)) {
-        throw new Error("资源字节数超出支持范围。");
+        throw new Error("The resource size exceeds the supported range.");
       }
     }
     await handle.sync();
@@ -378,7 +379,7 @@ export function createArchiveResourceStorage(
     const resourceIds = await withArchiveWriteLock(
       database,
       async (transaction) => {
-        // 保留 PostgreSQL 墙钟时间与 interval 运算，避免应用主机时钟偏差。
+        // Use PostgreSQL wall-clock time and interval arithmetic to avoid application host clock skew.
         await transaction
           .update(archiveResources)
           .set({ status: "deleting" })
@@ -470,9 +471,12 @@ export function createArchiveResourceStorage(
     const checkedMediaType =
       archiveResourceMediaTypeSchema.safeParse(mediaType);
     if (!checkedMediaType.success) {
-      return failure(400, "invalid_input", "媒体类型格式无效。", [
-        "content-type",
-      ]);
+      return failure(
+        400,
+        "invalid_input",
+        "The media type has an invalid format.",
+        ["content-type"],
+      );
     }
 
     let staged: Awaited<ReturnType<typeof writeStreamToFile>> | undefined;
@@ -506,7 +510,7 @@ export function createArchiveResourceStorage(
               ) {
                 const metadata = metadataFromRow(row);
                 if (metadata === undefined) {
-                  throw new Error("归档资源元信息无效。");
+                  throw new Error("The archive resource metadata is invalid.");
                 }
                 return {
                   ok: true,
@@ -527,7 +531,8 @@ export function createArchiveResourceStorage(
             missingFile.storageKey,
           );
           const metadata = metadataFromRow(missingFile);
-          if (metadata === undefined) throw new Error("归档资源元信息无效。");
+          if (metadata === undefined)
+            throw new Error("The archive resource metadata is invalid.");
           return {
             ok: true,
             value: metadata,
@@ -549,9 +554,11 @@ export function createArchiveResourceStorage(
           })
           .returning();
         const row = rows[0];
-        if (row === undefined) throw new Error("无法登记归档资源。");
+        if (row === undefined)
+          throw new Error("Could not register the archive resource.");
         const metadata = metadataFromRow(row);
-        if (metadata === undefined) throw new Error("归档资源元信息无效。");
+        if (metadata === undefined)
+          throw new Error("The archive resource metadata is invalid.");
         return { ok: true, value: metadata };
       });
     } catch {
@@ -571,9 +578,12 @@ export function createArchiveResourceStorage(
   > {
     const checkedId = archiveIdentifierSchema.safeParse(resourceId);
     if (!checkedId.success) {
-      return failure(400, "invalid_input", "资源标识格式无效。", [
-        "resourceId",
-      ]);
+      return failure(
+        400,
+        "invalid_input",
+        "The resource ID has an invalid format.",
+        ["resourceId"],
+      );
     }
     let openedFile: FileHandle | undefined;
     try {
@@ -587,9 +597,12 @@ export function createArchiveResourceStorage(
           .for("share");
         const row = rows[0];
         if (row === undefined || row.status !== "ready") {
-          return failure(404, "resource_not_found", "没有找到这个归档资源。", [
-            "resourceId",
-          ]);
+          return failure(
+            404,
+            "resource_not_found",
+            "The archive resource was not found.",
+            ["resourceId"],
+          );
         }
         const metadata = metadataFromRow(row);
         if (metadata === undefined) return storageFailure();
@@ -728,7 +741,7 @@ export function createArchiveResourceStorage(
       if (cleanupInFlight !== undefined) return;
       cleanupInFlight = collectUnreferenced()
         .catch((error: unknown) => {
-          console.error("归档资源清理失败：", error);
+          console.error("Could not clean up archive resources:", error);
         })
         .finally(() => {
           cleanupInFlight = undefined;

@@ -1,4 +1,4 @@
-// 统一信源适配器运行协议，以及轻量和浏览器执行环境。
+// Shared source adapter protocol with lightweight and browser execution environments.
 export {
   createRuntimeServer,
   type RuntimeEnvironmentKind,

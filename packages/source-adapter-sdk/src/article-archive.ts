@@ -61,6 +61,22 @@ export type MediaFetchOptions = {
   readonly maximumBytes?: number | undefined;
 };
 
+function buildSvgWithoutQueryFallbackUrl(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.pathname.toLowerCase().endsWith(".svg") &&
+      parsed.search.length > 0
+    ) {
+      parsed.search = "";
+      return parsed.href;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 /** Downloads and validates a single media or attachment candidate. */
 export async function fetchValidatedMedia(
   candidate: CleanContentMediaCandidate,
@@ -72,35 +88,45 @@ export async function fetchValidatedMedia(
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const requestSignal = AbortSignal.any([signal, timeoutSignal]);
 
-  let response: Response;
-  try {
-    response = await fetch(candidate.url, {
-      method: "GET",
-      headers: {
-        accept: "*/*",
-        "user-agent": options.userAgent ?? "Binny SourceAdapter/1.0",
-        ...options.headers,
-      },
-      signal: requestSignal,
-    });
-  } catch (error) {
-    const abortCause = classifyAbortCause({ error, signal, timeoutSignal });
-    if (
-      abortCause === "user_cancelled" ||
-      abortCause === "action_budget_exhausted"
-    ) {
-      throw signal.reason ?? error;
+  const performFetch = async (url: string): Promise<Response> => {
+    try {
+      return await fetch(url, {
+        method: "GET",
+        headers: {
+          accept: "*/*",
+          "user-agent": options.userAgent ?? "Binny SourceAdapter/1.0",
+          ...options.headers,
+        },
+        signal: requestSignal,
+      });
+    } catch (error) {
+      const abortCause = classifyAbortCause({ error, signal, timeoutSignal });
+      if (
+        abortCause === "user_cancelled" ||
+        abortCause === "action_budget_exhausted"
+      ) {
+        throw signal.reason ?? error;
+      }
+      const message =
+        abortCause === "source_request_timeout"
+          ? `Media request timed out after ${String(timeoutMs)}ms.`
+          : abortCause === "unknown"
+            ? "Media request was aborted for an unknown reason."
+            : "Media request failed.";
+      throw new MediaFetchError(message, undefined, error, {
+        target: candidate.url,
+        ...(abortCause === undefined ? {} : { abortCause }),
+      });
     }
-    const message =
-      abortCause === "source_request_timeout"
-        ? `Media request timed out after ${String(timeoutMs)}ms.`
-        : abortCause === "unknown"
-          ? "Media request was aborted for an unknown reason."
-          : "Media request failed.";
-    throw new MediaFetchError(message, undefined, error, {
-      target: candidate.url,
-      ...(abortCause === undefined ? {} : { abortCause }),
-    });
+  };
+
+  let response = await performFetch(candidate.url);
+  if (response.status === 400) {
+    const fallbackUrl = buildSvgWithoutQueryFallbackUrl(candidate.url);
+    if (fallbackUrl !== undefined) {
+      await response.body?.cancel();
+      response = await performFetch(fallbackUrl);
+    }
   }
 
   if (response.status !== 200) {
@@ -125,7 +151,7 @@ export async function fetchValidatedMedia(
   if (Number.isFinite(contentLength) && contentLength > maximumBytes) {
     await response.body.cancel();
     throw new MediaFetchError(
-      `媒体超过 ${Math.floor(maximumBytes / 1024 / 1024)} MiB，未将其加入归档。`,
+      `The media exceeds ${Math.floor(maximumBytes / 1024 / 1024)} MiB and was excluded from the archive.`,
       413,
       undefined,
       { target: candidate.url },
@@ -164,7 +190,7 @@ export async function fetchValidatedMedia(
       if (size > maximumBytes) {
         await reader.cancel();
         throw new MediaFetchError(
-          `媒体超过 ${Math.floor(maximumBytes / 1024 / 1024)} MiB，未将其加入归档。`,
+          `The media exceeds ${Math.floor(maximumBytes / 1024 / 1024)} MiB and was excluded from the archive.`,
           413,
           undefined,
           { target: candidate.url },
@@ -207,7 +233,7 @@ export async function fetchValidatedMedia(
   const validation = validateMediaResponse(candidate, mediaType, bodyText);
   if (!validation.ok) {
     throw new MediaFetchError(
-      validation.reason ?? "媒体响应内容不符合归档要求。",
+      validation.reason ?? "The media response could not be archived.",
       response.status,
     );
   }
@@ -241,7 +267,7 @@ export async function uploadCleanedMedia(
   let hasMediaFailures = false;
 
   for (const [index, rawUrl] of cleanResult.invalidMedia.entries()) {
-    const reason = `媒体地址不是可访问的 HTTP/HTTPS URL：${rawUrl}`;
+    const reason = `The media URL is not a reachable HTTP or HTTPS URL: ${rawUrl}`;
     missing.push({ path: `media.invalid.${index}`, reason });
     problems.push(reason);
     hasMediaFailures = true;
@@ -260,7 +286,7 @@ export async function uploadCleanedMedia(
         response.mediaType,
       );
       if (!result.ok) {
-        const reason = `媒体「${candidate.url}」未能写入归档：${result.error.message}`;
+        const reason = `Media at ${candidate.url} could not be archived: ${result.error.message}`;
         missing.push({ path: `media.${index}`, reason });
         problems.push(reason);
         hasMediaFailures = true;
@@ -277,8 +303,8 @@ export async function uploadCleanedMedia(
       if (context.signal.aborted) throw context.signal.reason ?? error;
       const reason =
         error instanceof MediaFetchError
-          ? `媒体「${candidate.url}」：${error.message}`
-          : `媒体「${candidate.url}」本次未能取得或归档。`;
+          ? `Media at ${candidate.url}: ${error.message}`
+          : `Media at ${candidate.url} could not be retrieved or archived in this run.`;
       missing.push({ path: `media.${index}`, reason });
       problems.push(reason);
       hasMediaFailures = true;

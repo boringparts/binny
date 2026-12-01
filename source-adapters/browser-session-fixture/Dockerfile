@@ -8,7 +8,7 @@ WORKDIR /workspace
 COPY . .
 RUN pnpm install --frozen-lockfile \
   && pnpm --filter @binny/source-adapter-browser-session-fixture... build \
-  && pnpm --filter @binny/source-adapter-browser-session-fixture --prod deploy --config.allow-unused-patches=true /browser-session-fixture-deploy \
+  && pnpm --filter @binny/source-adapter-browser-session-fixture --prod deploy /browser-session-fixture-deploy \
   && test -f /browser-session-fixture-deploy/dist/index.js
 
 FROM binny/source-adapter-runtime:browser-v1

@@ -24,10 +24,10 @@ export class SourceAccessBudgetExceededError extends Error {
   constructor(reason: SourceAccessBudgetStopReason, options?: ErrorOptions) {
     super(
       reason === "request-limit"
-        ? "本轮主动请求预算已用尽。"
+        ? "This run exhausted its active request budget."
         : reason === "wait-exceeds-budget"
-          ? "本轮剩余时间不足以等待来源准入。"
-          : "本轮来源访问耗时预算已用尽。",
+          ? "The time remaining in this run is too short to wait for source admission."
+          : "This run exhausted its source access time budget.",
       options,
     );
     this.name = "SourceAccessBudgetExceededError";
@@ -79,17 +79,21 @@ export function createSourceAccessBudget(input: {
     input.maxRequests !== undefined &&
     (!Number.isSafeInteger(input.maxRequests) || input.maxRequests < 1)
   )
-    throw new RangeError("单轮主动请求上限必须是正安全整数。");
+    throw new RangeError(
+      "The per-run active request limit must be a positive safe integer.",
+    );
   if (
     input.maxElapsedMs !== undefined &&
     (!Number.isSafeInteger(input.maxElapsedMs) || input.maxElapsedMs < 1)
   )
-    throw new RangeError("单轮耗时上限必须是正安全整数毫秒。");
+    throw new RangeError(
+      "The per-run time limit must be a positive safe integer in milliseconds.",
+    );
 
   const clock = input.clock ?? systemClock;
   const startedAt = clock.monotonicNow();
   if (!Number.isFinite(startedAt))
-    throw new Error("单轮预算时钟没有返回有效的单调时间。");
+    throw new Error("The run budget clock returned an invalid monotonic time.");
 
   const budgetController = new AbortController();
   const signal = AbortSignal.any([input.signal, budgetController.signal]);
@@ -150,7 +154,7 @@ export function createSourceAccessBudget(input: {
     ): Promise<T> {
       const remaining = remainingMs();
       if (signal.aborted)
-        throw signal.reason ?? new DOMException("已取消", "AbortError");
+        throw signal.reason ?? new DOMException("Canceled", "AbortError");
 
       if (input.maxRequests !== undefined) {
         const admittedAttempts = input.client.snapshot().admittedAttempts;
@@ -180,7 +184,7 @@ export function createSourceAccessBudget(input: {
             reservedRequests--;
             operationStarted = true;
             if (signal.aborted)
-              throw signal.reason ?? new DOMException("已取消", "AbortError");
+              throw signal.reason ?? new DOMException("Canceled", "AbortError");
             return await operation();
           },
           deadlineEpochMs === undefined
@@ -211,7 +215,10 @@ export function createSourceAccessBudget(input: {
       if (timer !== undefined) clock.clearTimer(timer);
       if (!signal.aborted)
         budgetController.abort(
-          new DOMException("单轮来源访问作用域已关闭。", "AbortError"),
+          new DOMException(
+            "The run's source access scope is closed.",
+            "AbortError",
+          ),
         );
     },
   };

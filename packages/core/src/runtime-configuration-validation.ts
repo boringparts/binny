@@ -17,7 +17,7 @@ export type RuntimeConfigurationValidation =
       readonly error: BinError;
     };
 
-/** 请当前运行器执行适配器完整的原生配置解析。 */
+/** Asks the current runtime to perform the adapter's full native configuration parsing. */
 export async function validateConfigurationAtRuntime(
   controlUrl: string,
   sourceAdapter: SourceAdapterManifest,
@@ -25,7 +25,7 @@ export async function validateConfigurationAtRuntime(
 ): Promise<RuntimeConfigurationValidation> {
   const checkedUrl = runtimeControlUrlSchema.safeParse(controlUrl);
   if (!checkedUrl.success) {
-    return unavailable("运行器没有提供可用的内部控制地址。");
+    return unavailable("The runtime did not provide a usable control address.");
   }
 
   const checkedInput = runtimeConfigurationValidationInputSchema.safeParse({
@@ -39,7 +39,9 @@ export async function validateConfigurationAtRuntime(
       kind: "invalid",
       error: {
         code: "invalid_configuration",
-        message: checkedInput.error.issues[0]?.message ?? "长期配置格式无效。",
+        message:
+          checkedInput.error.issues[0]?.message ??
+          "The configuration has an invalid format.",
         path: ["config"],
       },
     };
@@ -59,7 +61,9 @@ export async function validateConfigurationAtRuntime(
       await response.json(),
     );
     if (!result.success) {
-      return unavailable("运行器返回了无法识别的原生配置校验结果。");
+      return unavailable(
+        "The runtime returned an unrecognized native configuration validation result.",
+      );
     }
     if (result.data.valid) return { ok: true };
     if (result.data.error.code === "source_adapter_version_mismatch") {

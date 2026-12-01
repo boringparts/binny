@@ -162,7 +162,7 @@ export function createManualRunListStore(
           startedAt: manualRuns.startedAt,
           finishedAt: manualRuns.finishedAt,
           failure: manualRuns.failure,
-          // 保留 PostgreSQL 微秒精度，避免游标边界退化为 JavaScript 毫秒。
+          // Keep PostgreSQL's microsecond precision so the cursor avoids rounding to JavaScript milliseconds.
           createdAt: sql<string>`to_char(${manualRuns.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
         })
         .from(manualRuns)

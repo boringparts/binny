@@ -11,7 +11,9 @@ import {
 
 const baseUrl = process.argv[2];
 if (baseUrl === undefined || baseUrl.length === 0) {
-  throw new Error("SDK 资源验收需要核心 API 地址。");
+  throw new Error(
+    "The SDK resource acceptance test requires the Binny API URL.",
+  );
 }
 
 const client = createApiClient(baseUrl);
@@ -58,7 +60,7 @@ const submission = await client.archives.$post({
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { html: body.content, searchText: "SDK 媒体" },
+        body: { html: body.content, searchText: "SDK media" },
         resources: [...body.resources],
         capture: {
           scope: { case: "sdk-resource" },
@@ -70,7 +72,9 @@ const submission = await client.archives.$post({
   },
 });
 if (submission.status !== 201) {
-  throw new Error("SDK 媒体资料提交失败：" + (await submission.text()));
+  throw new Error(
+    "Could not submit the SDK media archive item: " + (await submission.text()),
+  );
 }
 const submitted = await submission.json();
 const item = submitted.items[0];
@@ -80,7 +84,9 @@ const read = await client.archives.items[":itemId"].$get({
   query: {},
 });
 if (read.status !== 200) {
-  throw new Error("SDK 媒体条目读取失败：" + (await read.text()));
+  throw new Error(
+    "Could not read the SDK media archive item: " + (await read.text()),
+  );
 }
 const archived = await read.json();
 assert.equal(archived.views[0]?.state.body?.html, body.content);
@@ -90,7 +96,10 @@ const resourceRead = await client.resources[":resourceId"].$get({
   param: { resourceId: uploaded.resource.resourceId },
 });
 if (resourceRead.status !== 200) {
-  throw new Error("SDK 上传媒体读取失败：" + (await resourceRead.text()));
+  throw new Error(
+    "Could not read the media uploaded by the SDK: " +
+      (await resourceRead.text()),
+  );
 }
 assert.deepEqual(new Uint8Array(await resourceRead.arrayBuffer()), bytes);
 process.stdout.write(

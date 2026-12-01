@@ -8,8 +8,10 @@ import {
   archiveQueryContractVersion,
   publicApiProtocolVersion,
 } from "@binny/contracts";
+import { CliWriteError } from "@boringparts/cli-contract";
 
 import { runCli } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 const metadata = {
   product: { name: "Binny", version: "1.2.3" },
@@ -27,19 +29,7 @@ async function run(
   argv: readonly string[],
   fetch: typeof globalThis.fetch,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  let stdout = "";
-  let stderr = "";
-  const exitCode = await runCli({
-    argv: ["node", "binny", ...argv],
-    identity: { commandName: "binny", version: "9.8.7" },
-    fetch,
-    apiUrl: "http://service.test",
-    write: async ({ destination, chunk }) => {
-      if (destination === "stdout") stdout += chunk;
-      else stderr += chunk;
-    },
-  });
-  return { exitCode, stdout, stderr };
+  return captureCli(argv, { fetch, apiUrl: "http://service.test" });
 }
 
 void describe("native CLI output modes", () => {
@@ -121,6 +111,38 @@ void describe("native CLI output modes", () => {
     assert.ok(failure.issues.some(({ code }) => code === "invalidOutputMode"));
   });
 
+  void it("names the idle timeout option in text and preserves its structured path", async () => {
+    const requestedPaths: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      requestedPaths.push(new URL(request.url).pathname);
+      return Response.json(metadata);
+    };
+    const command = [
+      "bin",
+      "update",
+      "rss-main",
+      "--idle-timeout-seconds",
+      "bad",
+    ];
+    const structured = await run(command, fetch);
+    assert.equal(structured.exitCode, 1);
+    const failure = JSON.parse(structured.stderr) as {
+      readonly schemaVersion: string;
+      readonly kind: string;
+      readonly data: { readonly path: readonly string[] };
+    };
+    assert.equal(failure.schemaVersion, "3");
+    assert.equal(failure.kind, "failure");
+    assert.deepEqual(failure.data.path, ["runtimeSleep", "idleTimeoutSeconds"]);
+
+    const readable = await run([...command, "--output", "text"], fetch);
+    assert.equal(readable.exitCode, 1);
+    assert.match(readable.stderr, /^Option: --idle-timeout-seconds$/mu);
+    assert.doesNotMatch(readable.stderr, /runtimeSleep|idleTimeoutSeconds/u);
+    assert.deepEqual(requestedPaths, ["/meta", "/meta"]);
+  });
+
   void it("saves resource bytes through --save-to while --output selects presentation", async () => {
     const resourceId = "550e8400-e29b-41d4-a716-446655440000";
     const bytes = Buffer.from("resource bytes");
@@ -159,7 +181,7 @@ void describe("native CLI output modes", () => {
         fetch,
       );
       assert.equal(text.exitCode, 0, text.stderr);
-      assert.match(text.stdout, /已保存归档资源至/u);
+      assert.match(text.stdout, /Saved archive resource to/u);
       assert.equal(text.stderr, "");
       assert.deepEqual(await readFile(textPath), bytes);
 
@@ -308,6 +330,7 @@ void describe("native VNC human session commands", () => {
     const updatedAt = "2026-11-21T10:00:02.000Z";
     const readyAt = "2026-11-21T10:00:02.000Z";
     let pollStep = 0;
+    let createRequests = 0;
 
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
@@ -318,6 +341,7 @@ void describe("native VNC human session commands", () => {
         request.method === "POST" &&
         url.pathname === "/bins/linuxdo/human-sessions"
       ) {
+        createRequests += 1;
         pollStep = 0;
         return Response.json(
           {
@@ -365,6 +389,7 @@ void describe("native VNC human session commands", () => {
       fetch,
     );
     assert.equal(structured.exitCode, 0, structured.stderr);
+    assert.equal(createRequests, 1);
     const lines = structured.stdout
       .trim()
       .split("\n")
@@ -401,6 +426,7 @@ void describe("native VNC human session commands", () => {
     });
     assert.equal(lines[4]?.kind, "streamSuccess");
 
+    createRequests = 0;
     const textResult = await run(
       [
         "human",
@@ -414,6 +440,7 @@ void describe("native VNC human session commands", () => {
       fetch,
     );
     assert.equal(textResult.exitCode, 0, textResult.stderr);
+    assert.equal(createRequests, 1);
     assert.match(
       textResult.stdout,
       /Human session waiting: status=pending, reason=runtime_sleeping/u,
@@ -425,7 +452,74 @@ void describe("native VNC human session commands", () => {
     assert.match(textResult.stdout, /^Host: 192\.168\.2\.23$/mu);
     assert.match(textResult.stdout, /^Port: 49520$/mu);
     assert.match(textResult.stdout, /^Password: Ab12Cd34$/mu);
+    assert.ok(textResult.stdout.endsWith(`Ready at: ${readyAt}\n`));
     assert.doesNotMatch(textResult.stdout, /vncviewer|ssh|http/iu);
+  });
+
+  void it("fails human open once when a queued session enters failed state", async () => {
+    const sessionId = "650e8400-e29b-41d4-a716-446655440003";
+    let createRequests = 0;
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/meta") return Response.json(metadata);
+      if (
+        request.method === "POST" &&
+        url.pathname === "/bins/linuxdo/human-sessions"
+      ) {
+        createRequests += 1;
+        return Response.json(
+          {
+            sessionId,
+            binId: "linuxdo",
+            status: "pending",
+            queueReason: "runtime_waking",
+            requestedAt: "2026-11-21T10:00:00.000Z",
+            updatedAt: "2026-11-21T10:00:00.000Z",
+            password: "Xy90Zw12",
+          },
+          { status: 201 },
+        );
+      }
+      if (
+        request.method === "GET" &&
+        url.pathname === `/bins/linuxdo/human-sessions/${sessionId}`
+      ) {
+        return Response.json({
+          sessionId,
+          binId: "linuxdo",
+          status: "failed",
+          requestedAt: "2026-11-21T10:00:00.000Z",
+          updatedAt: "2026-11-21T10:01:00.000Z",
+          failure: {
+            code: "human_session_failed",
+            message: "Browser failed to launch VNC.",
+          },
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const result = await run(["human", "open", "linuxdo"], fetch);
+    assert.equal(result.exitCode, 1);
+    assert.equal(createRequests, 1);
+    const stdoutLines = result.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    assert.equal(stdoutLines.length, 2);
+    assert.equal(stdoutLines[0]?.kind, "stream");
+    assert.equal(stdoutLines[1]?.kind, "record");
+    assert.equal(stdoutLines[1]?.variant, "waiting");
+    const failure = JSON.parse(result.stderr) as {
+      readonly kind: string;
+      readonly variant: string;
+      readonly data: { readonly code: string; readonly message: string };
+    };
+    assert.equal(failure.kind, "failure");
+    assert.equal(failure.variant, "apiError");
+    assert.equal(failure.data.code, "human_session_failed");
+    assert.equal(failure.data.message, "Browser failed to launch VNC.");
   });
 
   void it("fails human open when a queued session closes before becoming ready", async () => {
@@ -546,5 +640,97 @@ void describe("native VNC human session commands", () => {
     };
     assert.equal(summary.outputs.modes.structured.delivery, "stream");
     assert.equal(summary.outputs.modes.text.delivery, "stream");
+  });
+});
+
+void describe("CLI write failure and internal error exits", () => {
+  void it("returns exit code 0 when stdout hits EPIPE for atomic and stream commands", async () => {
+    const sessionId = "650e8400-e29b-41d4-a716-446655440004";
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/meta") return Response.json(metadata);
+      if (url.pathname === "/bins") return Response.json({ bins: [] });
+      if (
+        request.method === "POST" &&
+        url.pathname === "/bins/linuxdo/human-sessions"
+      ) {
+        return Response.json(
+          {
+            sessionId,
+            binId: "linuxdo",
+            status: "ready",
+            port: 49_520,
+            requestedAt: "2026-11-21T10:00:00.000Z",
+            updatedAt: "2026-11-21T10:00:01.000Z",
+            readyAt: "2026-11-21T10:00:01.000Z",
+            password: "Ab12Cd34",
+          },
+          { status: 201 },
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const brokenPipe = Object.assign(new Error("broken pipe"), {
+      code: "EPIPE",
+    });
+
+    for (const argv of [
+      ["bin", "list"],
+      ["human", "open", "linuxdo"],
+    ]) {
+      let stderr = "";
+      const exitCode = await runCli({
+        argv: ["node", "binny", ...argv],
+        identity: { commandName: "binny", version: "9.8.7" },
+        fetch,
+        apiUrl: "http://service.test",
+        write: async ({ destination }) => {
+          if (destination === "stdout") {
+            throw new CliWriteError({
+              destination: "stdout",
+              cause: brokenPipe,
+            });
+          }
+          stderr += "unexpected stderr";
+        },
+      });
+      assert.equal(exitCode, 0);
+      assert.equal(stderr, "");
+    }
+  });
+
+  void it("writes diagnostic message and returns exit code 70 on unexpected internal errors", async () => {
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/meta") return Response.json(metadata);
+      if (url.pathname === "/bins/rss-main") {
+        return new Response("Internal error", { status: 500 });
+      }
+      return new Response("Not found", { status: 404 });
+    };
+
+    const { exitCode, stderr } = await captureCli(["bin", "get", "rss-main"], {
+      fetch,
+      apiUrl: "http://service.test",
+    });
+    assert.equal(exitCode, 70);
+    assert.equal(
+      stderr,
+      "Command execution aborted due to an unexpected internal error.\n",
+    );
+
+    const doubleFailExitCode = await runCli({
+      argv: ["node", "binny", "bin", "get", "rss-main"],
+      identity: { commandName: "binny", version: "9.8.7" },
+      fetch,
+      apiUrl: "http://service.test",
+      write: async () => {
+        throw new Error("stderr unavailable");
+      },
+    });
+    assert.equal(doubleFailExitCode, 70);
   });
 });

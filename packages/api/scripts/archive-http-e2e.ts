@@ -255,28 +255,28 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   const firstResponse = await firstResponsePromise;
   assert.equal(firstResponse.status, 201);
   if (firstResponse.status !== 201) {
-    throw new Error("归档资源上传失败。");
+    throw new Error("Could not upload the archive resource.");
   }
   const first = await firstResponse.json();
 
   const originalState = {
     sourceKey: { namespace: "e2e", key: "resource-history" },
-    title: "原始完整版本",
+    title: "Original complete revision",
     sourcePublishedAt: null,
     sourceModifiedAt: null,
     extensions: {
-      sourceDetails: { nested: { nullable: null, removed: "旧值" } },
+      sourceDetails: { nested: { nullable: null, removed: "old value" } },
       attributes: {
-        nested: { nullable: null, removed: "旧值" },
-        values: ["左", null, "右"],
+        nested: { nullable: null, removed: "old value" },
+        values: ["left", null, "right"],
       },
     },
     sourceRef: "https://example.test/resource-history",
     body: {
-      html: `<p>原文媒体：binny://resource/${first.resourceId}</p>`,
-      markdown: `原文位置 binny://resource/${first.resourceId}；外链 https://example.test/image.png`,
-      text: "原始纯文本正文",
-      searchText: "原始可检索文本",
+      html: `<p>Original media: binny://resource/${first.resourceId}</p>`,
+      markdown: `Original location binny://resource/${first.resourceId}, external link https://example.test/image.png`,
+      text: "Original plain text content",
+      searchText: "Original searchable text",
     },
     resources: [{ resourceId: first.resourceId }],
     capture: {
@@ -293,7 +293,7 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   const duplicateResponse = await duplicateResponsePromise;
   assert.equal(duplicateResponse.status, 201);
   if (duplicateResponse.status !== 201) {
-    throw new Error("并发归档资源上传失败。");
+    throw new Error("Could not upload archive resources concurrently.");
   }
   const duplicate = await duplicateResponse.json();
   assert.equal(first.resourceId, duplicate.resourceId);
@@ -311,7 +311,8 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
     param: { resourceId: first.resourceId },
   });
   assert.equal(read.status, 200);
-  if (read.status !== 200) throw new Error("读取归档资源失败。");
+  if (read.status !== 200)
+    throw new Error("Could not read the archive resource.");
   assert.equal(read.headers.get("content-type"), "image/png");
   assert.equal(Number(read.headers.get("content-length")), bytes.byteLength);
   assert.deepEqual(new Uint8Array(await read.arrayBuffer()), bytes);
@@ -319,7 +320,10 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   const orphanBytes = new TextEncoder().encode("unreferenced media");
   const orphanResponse = await upload(new Blob([orphanBytes]));
   if (orphanResponse.status !== 201) {
-    throw new Error("未引用资源上传失败：" + (await orphanResponse.text()));
+    throw new Error(
+      "Could not upload an unreferenced resource: " +
+        (await orphanResponse.text()),
+    );
   }
   const orphan = await orphanResponse.json();
 
@@ -335,7 +339,9 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
         extensions: {
           sourceDetails: { note: `binny://resource/${orphan.resourceId}` },
         },
-        body: { text: `正文保留标记 binny://resource/${orphan.resourceId}` },
+        body: {
+          text: `Body preserves marker binny://resource/${orphan.resourceId}`,
+        },
         capture: {
           scope: { phase: "text-marker-only" },
           completeness: "complete",
@@ -352,7 +358,7 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   );
   assert.equal(
     resourceMarkerRead.views[0]?.state.body?.text,
-    `正文保留标记 binny://resource/${orphan.resourceId}`,
+    `Body preserves marker binny://resource/${orphan.resourceId}`,
   );
   assert.equal(resourceMarkerRead.views[0]?.state.resources, undefined);
 
@@ -367,7 +373,7 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
           sourcePublishedAt: null,
           sourceModifiedAt: null,
           extensions: {},
-          body: { text: "悬空资源引用" },
+          body: { text: "Dangling resource reference" },
           resources: [{ resourceId: randomUUID() }],
           capture: {
             scope: { case: "invalid-resource-reference" },
@@ -380,7 +386,8 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   });
   if (invalidReference.status !== 400) {
     throw new Error(
-      "未上传的资源引用应被拒绝：" + (await invalidReference.text()),
+      "Expected a reference to an unuploaded resource to be rejected: " +
+        (await invalidReference.text()),
     );
   }
   const invalidReferenceError = await invalidReference.json();
@@ -426,25 +433,27 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
     items: [
       {
         sourceKey: { namespace: "e2e", key: "resource-history" },
-        title: "本次只取得部分资料",
+        title: "Partial capture",
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {
-          sourceDetails: { nested: { added: "新值" } },
+          sourceDetails: { nested: { added: "new value" } },
           attributes: {
-            nested: { nullable: null, added: "新值" },
-            values: ["右", null, "左"],
+            nested: { nullable: null, added: "new value" },
+            values: ["right", null, "left"],
           },
         },
         body: {
-          html: "<p>本次部分正文</p>",
-          text: "本次取得的正文",
-          searchText: "本次可检索正文",
+          html: "<p>Partial body from this capture</p>",
+          text: "Body from this capture",
+          searchText: "Searchable body from this capture",
         },
         capture: {
           scope: { phase: "partial" },
           completeness: "partial",
-          missing: [{ path: "resources.image", reason: "媒体下载失败" }],
+          missing: [
+            { path: "resources.image", reason: "Media download failed" },
+          ],
         },
       },
     ],
@@ -454,11 +463,14 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   assert.notEqual(partialItem.revisionId, firstItem.revisionId);
   const partialRead = await readArchiveItem(client, firstItem.itemId);
   assert.equal(partialRead.views[0]?.revisionId, partialItem.revisionId);
-  assert.equal(partialRead.views[0]?.state.body?.text, "本次取得的正文");
-  assert.equal(partialRead.views[0]?.state.title, "本次只取得部分资料");
+  assert.equal(
+    partialRead.views[0]?.state.body?.text,
+    "Body from this capture",
+  );
+  assert.equal(partialRead.views[0]?.state.title, "Partial capture");
   assert.equal(partialRead.views[0]?.state.capture.completeness, "partial");
   assert.deepEqual(partialRead.views[0]?.state.capture.missing, [
-    { path: "resources.image", reason: "媒体下载失败" },
+    { path: "resources.image", reason: "Media download failed" },
   ]);
   assert.equal(partialRead.views[0]?.state.resources, undefined);
 
@@ -479,9 +491,9 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
     after: {
       present: true,
       value: {
-        html: "<p>本次部分正文</p>",
-        text: "本次取得的正文",
-        searchText: "本次可检索正文",
+        html: "<p>Partial body from this capture</p>",
+        text: "Body from this capture",
+        searchText: "Searchable body from this capture",
       },
     },
   });
@@ -491,10 +503,10 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
     after: {
       present: true,
       value: {
-        sourceDetails: { nested: { added: "新值" } },
+        sourceDetails: { nested: { added: "new value" } },
         attributes: {
-          nested: { nullable: null, added: "新值" },
-          values: ["右", null, "左"],
+          nested: { nullable: null, added: "new value" },
+          values: ["right", null, "left"],
         },
       },
     },
@@ -508,7 +520,10 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   const replacementBytes = new TextEncoder().encode("binny media bytes v2");
   const replacementResponse = await upload(new Blob([replacementBytes]));
   if (replacementResponse.status !== 201) {
-    throw new Error("补齐资源上传失败：" + (await replacementResponse.text()));
+    throw new Error(
+      "Could not upload the replacement resource: " +
+        (await replacementResponse.text()),
+    );
   }
   const replacement = await replacementResponse.json();
   const repairedCommit = await submitArchive(client, {
@@ -517,11 +532,11 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
     items: [
       {
         sourceKey: { namespace: "e2e", key: "resource-history" },
-        title: "补齐后的资料",
+        title: "Repaired archive material",
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: { attributes: { completion: { media: true } } },
-        body: { markdown: "补齐后的正文" },
+        body: { markdown: "Repaired body" },
         resources: [{ resourceId: replacement.resourceId }],
         capture: {
           scope: { phase: "repaired" },
@@ -535,7 +550,7 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   assert.ok(repairedItem);
   const repairedRead = await readArchiveItem(client, firstItem.itemId);
   assert.equal(repairedRead.views[0]?.revisionId, repairedItem.revisionId);
-  assert.equal(repairedRead.views[0]?.state.body?.markdown, "补齐后的正文");
+  assert.equal(repairedRead.views[0]?.state.body?.markdown, "Repaired body");
   assert.deepEqual(repairedRead.views[0]?.state.resources, [
     { resourceId: replacement.resourceId },
   ]);
@@ -554,7 +569,7 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
   assert.deepEqual(firstToRepairedDiff.fields.body, {
     status: "changed",
     before: { present: true, value: originalState.body },
-    after: { present: true, value: { markdown: "补齐后的正文" } },
+    after: { present: true, value: { markdown: "Repaired body" } },
   });
   const repairedState = repairedRead.views[0]?.state;
   assert.ok(repairedState);
@@ -652,16 +667,19 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
     param: { revisionId: firstItem.revisionId },
   });
   if (historicRead.status !== 200) {
-    throw new Error("读取历史资源版本失败：" + (await historicRead.text()));
+    throw new Error(
+      "Could not read the historical resource revision: " +
+        (await historicRead.text()),
+    );
   }
   const historicRevision = await historicRead.json();
-  assert.equal(historicRevision.state.title, "原始完整版本");
+  assert.equal(historicRevision.state.title, "Original complete revision");
   assert.deepEqual(historicRevision.state.resources, [
     { resourceId: first.resourceId },
   ]);
   assert.equal(
     historicRevision.state.body?.markdown,
-    `原文位置 binny://resource/${first.resourceId}；外链 https://example.test/image.png`,
+    `Original location binny://resource/${first.resourceId}, external link https://example.test/image.png`,
   );
 
   const mediaTestUrl =
@@ -678,7 +696,7 @@ async function verifyArchiveResourceHttp(client: ArchiveClient): Promise<{
         extensions: {
           media: [{ url: mediaTestUrl, resourceId: first.resourceId }],
         },
-        body: { text: "带不可变媒体引用的条目" },
+        body: { text: "Item with an immutable media reference" },
         resources: [{ resourceId: first.resourceId }],
         capture: {
           scope: { case: "immutable-media" },
@@ -761,7 +779,9 @@ async function readArchiveTimeline(
     query,
   });
   if (response.status !== 200) {
-    throw new Error("读取观察时间线失败：" + (await response.text()));
+    throw new Error(
+      "Could not read the observation timeline: " + (await response.text()),
+    );
   }
   return await response.json();
 }
@@ -776,7 +796,9 @@ async function readArchiveRelations(
     query,
   });
   if (response.status !== 200) {
-    throw new Error("读取对象关系失败：" + (await response.text()));
+    throw new Error(
+      "Could not read the item's relationships: " + (await response.text()),
+    );
   }
   return await response.json();
 }
@@ -786,7 +808,9 @@ async function readArchiveCommit(client: ArchiveClient, commitId: string) {
     param: { commitId },
   });
   if (response.status !== 200) {
-    throw new Error("读取归档提交失败：" + (await response.text()));
+    throw new Error(
+      "Could not read the archive commit: " + (await response.text()),
+    );
   }
   return await response.json();
 }
@@ -802,7 +826,7 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "原子拒绝后的对象" },
+        body: { text: "Item following an atomic rejection" },
         capture: {
           scope: { case: "atomic" },
           completeness: "complete",
@@ -823,7 +847,7 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
           sourcePublishedAt: null,
           sourceModifiedAt: null,
           extensions: {},
-          body: { text: "不存在的 bin" },
+          body: { text: "Nonexistent bin" },
           capture: {
             scope: { case: "missing-bin" },
             completeness: "complete",
@@ -835,7 +859,8 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
   });
   if (missingBinResponse.status !== 404) {
     throw new Error(
-      "不存在的 bin 应被拒绝：" + (await missingBinResponse.text()),
+      "Expected the nonexistent bin to be rejected: " +
+        (await missingBinResponse.text()),
     );
   }
   assert.equal((await missingBinResponse.json()).error.code, "bin_not_found");
@@ -863,7 +888,7 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
   });
   if (emptyFailureResponse.status !== 400) {
     throw new Error(
-      "只提供外部出处不能形成空内容版本：" +
+      "A source reference alone must not create an empty revision: " +
         (await emptyFailureResponse.text()),
     );
   }
@@ -895,7 +920,8 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
   });
   if (unsafeNumberResponse.status !== 400) {
     throw new Error(
-      "不精确 JSON 整数应被拒绝：" + (await unsafeNumberResponse.text()),
+      "Expected the imprecise JSON integer to be rejected: " +
+        (await unsafeNumberResponse.text()),
     );
   }
   const unsafeNumberError = await unsafeNumberResponse.json();
@@ -914,7 +940,7 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
     sourcePublishedAt: null,
     sourceModifiedAt: null,
     extensions: {},
-    body: { text: "原子拒绝后的对象" },
+    body: { text: "Item following an atomic rejection" },
     capture: {
       scope: { case: "atomic" },
       completeness: "complete" as const,
@@ -932,7 +958,7 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "无稳定对象键" },
+        body: { text: "Item without a stable source key" },
         capture: {
           scope: { case: "atomic" },
           completeness: "complete" as const,
@@ -942,12 +968,13 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
     ],
   };
   const invalidBatchResponse = await client.archives.$post({
-    // @ts-expect-error 服务端必须拒绝包含一个非法条目的整批提交。
+    // @ts-expect-error The server must reject the entire submission if it contains an invalid item.
     json: invalidBatch,
   });
   if (invalidBatchResponse.status !== 400) {
     throw new Error(
-      "非法批次应被整批拒绝：" + (await invalidBatchResponse.text()),
+      "Expected the entire invalid batch to be rejected: " +
+        (await invalidBatchResponse.text()),
     );
   }
   const invalidBatchError = await invalidBatchResponse.json();
@@ -984,11 +1011,16 @@ async function verifyArchiveAtomicity(client: ArchiveClient): Promise<void> {
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "已取得的正文" },
+        body: { text: "Retrieved body" },
         capture: {
           scope: { section: "main" },
           completeness: "partial",
-          missing: [{ path: "body.html", reason: "源站未提供 HTML 表示" }],
+          missing: [
+            {
+              path: "body.html",
+              reason: "The source did not provide an HTML representation.",
+            },
+          ],
         },
       },
     ],
@@ -1024,7 +1056,7 @@ async function verifyArchiveRelations(client: ArchiveClient): Promise<{
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "只在另一个 bin 取得的目标" },
+        body: { text: "Target captured only by a different bin" },
         capture: {
           scope: { case: "relation" },
           completeness: "complete",
@@ -1067,7 +1099,7 @@ async function verifyArchiveRelations(client: ArchiveClient): Promise<{
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "关系来源资料" },
+        body: { text: "Relationship source item" },
         capture: {
           scope: { case: "relation" },
           completeness: "complete",
@@ -1080,7 +1112,7 @@ async function verifyArchiveRelations(client: ArchiveClient): Promise<{
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "同批关系目标" },
+        body: { text: "Relationship target in the same batch" },
         capture: {
           scope: { case: "relation" },
           completeness: "complete",
@@ -1303,7 +1335,7 @@ async function verifyArchiveRelations(client: ArchiveClient): Promise<{
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "关系来源资料" },
+        body: { text: "Relationship source item" },
         capture: {
           scope: { case: "relation" },
           completeness: "complete",
@@ -1531,7 +1563,9 @@ async function verifyArchiveRelations(client: ArchiveClient): Promise<{
           sourcePublishedAt: null,
           sourceModifiedAt: null,
           extensions: {},
-          body: { text: "拒绝整批时不能留下" },
+          body: {
+            text: "Item that must disappear when the whole batch is rejected",
+          },
           capture: {
             scope: { case: "relation-atomic" },
             completeness: "complete",
@@ -1579,7 +1613,9 @@ async function verifyArchiveRelations(client: ArchiveClient): Promise<{
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "拒绝整批时不能留下" },
+        body: {
+          text: "Item that must disappear when the whole batch is rejected",
+        },
         capture: {
           scope: { case: "relation-atomic" },
           completeness: "complete",
@@ -1677,13 +1713,13 @@ async function verifyArchiveIdempotency(client: ArchiveClient): Promise<void> {
     sourcePublishedAt: null,
     sourceModifiedAt: null,
     extensions: {},
-    body: { text: "同一请求重放" },
+    body: { text: "Replay of the same request" },
     capture: {
       scope: { case: "idempotency" },
       completeness: "complete" as const,
       missing: [],
     },
-    diagnostics: [{ code: "first_observation", message: "第一次取得" }],
+    diagnostics: [{ code: "first_observation", message: "First observation" }],
   };
   const retryRequest = {
     requestId: "e2e:archive:idempotent-retry",
@@ -1708,7 +1744,7 @@ async function verifyArchiveIdempotency(client: ArchiveClient): Promise<void> {
     items: [
       {
         ...retryItem,
-        body: { text: "相同请求标识的不同负载" },
+        body: { text: "Different payload with the same request ID" },
       },
     ],
   };
@@ -1717,7 +1753,8 @@ async function verifyArchiveIdempotency(client: ArchiveClient): Promise<void> {
   });
   if (conflictResponse.status !== 409) {
     throw new Error(
-      "同请求标识的不同负载应冲突：" + (await conflictResponse.text()),
+      "A different payload with the same request ID must be rejected as a conflict: " +
+        (await conflictResponse.text()),
     );
   }
   assert.equal(
@@ -1745,20 +1782,20 @@ async function verifyArchivePrototypeKeys(
   client: ArchiveClient,
 ): Promise<void> {
   const metadata = Object.fromEntries([
-    ["__proto__", { title: "自有元信息键" }],
+    ["__proto__", { title: "Own metadata key" }],
   ] as const);
   const properties = Object.fromEntries([
-    ["__proto__", { title: "自有属性键" }],
+    ["__proto__", { title: "Own property key" }],
     [
       "nested",
-      Object.fromEntries([["__proto__", { title: "嵌套自有键" }]] as const),
+      Object.fromEntries([["__proto__", { title: "Nested own key" }]] as const),
     ],
   ] as const);
   const scope = Object.fromEntries([
-    ["__proto__", { title: "自有范围键" }],
+    ["__proto__", { title: "Own scope key" }],
   ] as const);
   const details = Object.fromEntries([
-    ["__proto__", { title: "自有诊断键" }],
+    ["__proto__", { title: "Own diagnostic key" }],
   ] as const);
   const state = {
     sourceKey: { namespace: "e2e", key: "prototype-json" },
@@ -1769,14 +1806,18 @@ async function verifyArchivePrototypeKeys(
       sourceDetails: metadata,
       attributes: properties,
     },
-    body: { text: "保留自有 JSON 键" },
+    body: { text: "Preserve own JSON keys" },
     capture: {
       scope,
       completeness: "complete" as const,
       missing: [],
     },
     diagnostics: [
-      { code: "prototype_json", message: "保留诊断 JSON 键", details },
+      {
+        code: "prototype_json",
+        message: "Preserve diagnostic JSON keys",
+        details,
+      },
     ],
   };
   const firstRequest = {
@@ -1822,7 +1863,7 @@ async function verifyArchivePrototypeKeys(
             ["__proto__", { value: 1 }],
           ] as const),
         },
-        body: { text: "幂等键冲突负例" },
+        body: { text: "Conflicting idempotency key" },
         capture: {
           scope: { case: "prototype-conflict" },
           completeness: "complete" as const,
@@ -1850,7 +1891,7 @@ async function verifyArchivePrototypeKeys(
   });
   if (conflictingResponse.status !== 409) {
     throw new Error(
-      "自有 __proto__ 属性变化必须触发幂等冲突：" +
+      "Changing an own __proto__ property must trigger an idempotency conflict: " +
         (await conflictingResponse.text()),
     );
   }
@@ -1866,13 +1907,17 @@ async function expectUnsupportedPostgresText(
   label: string,
 ): Promise<void> {
   if (response.status !== 400) {
-    throw new Error(label + " 应返回结构化 400：" + (await response.text()));
+    throw new Error(
+      label +
+        " must return a structured HTTP 400 response: " +
+        (await response.text()),
+    );
   }
   const body = archiveErrorSchema.parse(await response.json());
   assert.equal(body.error.code, "invalid_input");
   assert.equal(
     body.error.message,
-    "文本不能包含空字符或未配对的 Unicode 代理项。",
+    "Text must not contain NUL characters or unpaired Unicode surrogates.",
   );
   assert.deepEqual(body.error.path, path);
 }
@@ -1904,7 +1949,7 @@ async function verifyPersistableTextBoundary(
   await expectUnsupportedPostgresText(
     invalidArchiveBody,
     ["items", 0, "body", "text"],
-    "含空字符的归档正文",
+    "Archive body containing a NUL character",
   );
 
   const invalidArchiveKey = await client.archives.$post({
@@ -1931,7 +1976,7 @@ async function verifyPersistableTextBoundary(
   await expectUnsupportedPostgresText(
     invalidArchiveKey,
     ["items", 0, "extensions", "attributes", "bad\u0000key"],
-    "键中含空字符的归档属性",
+    "Archive property with a NUL character in its key",
   );
 
   const validArchive = await submitArchive(client, {
@@ -1985,7 +2030,7 @@ async function verifyPersistableTextBoundary(
   await expectUnsupportedPostgresText(
     invalidRelationId,
     ["relations", 0, "relationId"],
-    "关系标识中的空字符",
+    "NUL character in the relationship ID",
   );
 
   const invalidRelationProperties = await client.archives.$post({
@@ -2007,7 +2052,7 @@ async function verifyPersistableTextBoundary(
   await expectUnsupportedPostgresText(
     invalidRelationProperties,
     ["relations", 0, "value", "properties", "bad\ud800key"],
-    "关系属性键中的未配对代理项",
+    "Unpaired surrogate in a relationship property key",
   );
 }
 
@@ -2032,7 +2077,7 @@ async function verifyArchiveABA(
   };
   const abaA = {
     sourceKey: { namespace: "e2e", key: "aba-item" },
-    title: "状态 A",
+    title: "State A",
     sourcePublishedAt: null,
     extensions: {
       sourceDetails: { authors: ["writer"] },
@@ -2056,7 +2101,9 @@ async function verifyArchiveABA(
     items: [
       {
         ...abaA,
-        diagnostics: [{ code: "partial_probe", message: "可选区块缺失" }],
+        diagnostics: [
+          { code: "partial_probe", message: "Optional block missing" },
+        ],
       },
     ],
   };
@@ -2070,7 +2117,7 @@ async function verifyArchiveABA(
     items: [
       {
         ...abaA,
-        title: "状态 B",
+        title: "State B",
         extensions: {
           sourceDetails: { authors: ["writer"] },
           attributes: {
@@ -2082,8 +2129,8 @@ async function verifyArchiveABA(
           precision: "instant" as const,
           value: "2026-10-28T04:01:00.000Z",
         },
-        body: { markdown: "正文 B", searchText: "正文 B" },
-        diagnostics: [{ code: "body_changed", message: "正文发生变化" }],
+        body: { markdown: "Body B", searchText: "Body B" },
+        diagnostics: [{ code: "body_changed", message: "Body changed" }],
       },
     ],
   });
@@ -2096,7 +2143,7 @@ async function verifyArchiveABA(
     items: [
       {
         ...abaA,
-        title: "状态 A",
+        title: "State A",
         extensions: {
           sourceDetails: { authors: ["writer"] },
           attributes: {
@@ -2109,7 +2156,7 @@ async function verifyArchiveABA(
           completeness: "complete" as const,
           missing: [],
         },
-        diagnostics: [{ code: "partial_probe", message: "诊断已变化" }],
+        diagnostics: [{ code: "partial_probe", message: "Diagnostic changed" }],
       },
     ],
   });
@@ -2159,7 +2206,10 @@ async function verifyArchiveABA(
     ],
   );
   assert.equal(abaRead.views[0]?.state.body?.markdown, "正文 A🌿");
-  assert.equal(abaRead.views[0]?.diagnostics?.[0]?.message, "诊断已变化");
+  assert.equal(
+    abaRead.views[0]?.diagnostics?.[0]?.message,
+    "Diagnostic changed",
+  );
   assert.equal(abaRead.views[0]?.observedAt, "2026-10-28T04:03:00.000Z");
 
   const historicalViewResponse = await client.archives.items[":itemId"].$get({
@@ -2168,7 +2218,8 @@ async function verifyArchiveABA(
   });
   if (historicalViewResponse.status !== 200) {
     throw new Error(
-      "按归档截点读取历史视图失败：" + (await historicalViewResponse.text()),
+      "Could not read the historical view at the archive cutoff: " +
+        (await historicalViewResponse.text()),
     );
   }
   const historicalView = await historicalViewResponse.json();
@@ -2176,7 +2227,7 @@ async function verifyArchiveABA(
     asOf: abaSecond.archiveSeq,
     mode: "asOf",
   });
-  assert.equal(historicalView.views[0]?.state.body?.markdown, "正文 B");
+  assert.equal(historicalView.views[0]?.state.body?.markdown, "Body B");
   assert.equal(historicalView.revisions.length, 2);
   assert.equal(historicalView.observations.length, 2);
   assert.deepEqual(
@@ -2354,11 +2405,13 @@ async function verifyArchiveABA(
     param: { revisionId: abaThirdItem.revisionId },
   });
   if (abaRevisionResponse.status !== 200) {
-    throw new Error("读取 A 版本失败：" + (await abaRevisionResponse.text()));
+    throw new Error(
+      "Could not read revision A: " + (await abaRevisionResponse.text()),
+    );
   }
   const abaRevision = await abaRevisionResponse.json();
   assert.deepEqual(abaRevision.state.sourceModifiedAt, sourceModifiedAtA);
-  assert.equal(abaRevision.state.title, "状态 A");
+  assert.equal(abaRevision.state.title, "State A");
   assert.equal(abaRevision.state.body?.markdown, "正文 A🌿");
 
   return {
@@ -2511,7 +2564,8 @@ async function verifyArchiveReadErrors(
   });
   if (invalidItemIdResponse.status !== 400) {
     throw new Error(
-      "格式错误的 itemId 应返回400：" + (await invalidItemIdResponse.text()),
+      "A malformed itemId must return HTTP 400: " +
+        (await invalidItemIdResponse.text()),
     );
   }
   assert.equal(
@@ -2525,7 +2579,8 @@ async function verifyArchiveReadErrors(
   });
   if (absentItemResponse.status !== 404) {
     throw new Error(
-      "不存在的 item 应返回404：" + (await absentItemResponse.text()),
+      "A nonexistent item must return HTTP 404: " +
+        (await absentItemResponse.text()),
     );
   }
   assert.equal((await absentItemResponse.json()).error.code, "item_not_found");
@@ -2537,7 +2592,8 @@ async function verifyArchiveReadErrors(
   });
   if (absentRevisionResponse.status !== 404) {
     throw new Error(
-      "不存在的 revision 应返回404：" + (await absentRevisionResponse.text()),
+      "A nonexistent revision must return HTTP 404: " +
+        (await absentRevisionResponse.text()),
     );
   }
   assert.equal(
@@ -5566,7 +5622,9 @@ async function verifyHardDeleteEntryPoint(
     );
     assert.equal(response.status, 201);
     if (response.status !== 201) {
-      throw new Error("硬删除资源上传失败。");
+      throw new Error(
+        "Could not upload the resource for the permanent deletion test.",
+      );
     }
     return await response.json();
   };
@@ -5583,7 +5641,7 @@ async function verifyHardDeleteEntryPoint(
     items: [
       {
         sourceKey: targetKey,
-        title: "应删除的正文状态",
+        title: "Body state to delete",
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
@@ -5593,7 +5651,10 @@ async function verifyHardDeleteEntryPoint(
           { resourceId: exclusiveResource.resourceId },
         ],
         diagnostics: [
-          { code: "e2e-hard-delete", message: "应清除的专属观察诊断" },
+          {
+            code: "e2e-hard-delete",
+            message: "Exclusive observation diagnostic to delete",
+          },
         ],
         capture: {
           scope: { case: "hard-delete-first" },
@@ -5608,11 +5669,15 @@ async function verifyHardDeleteEntryPoint(
         sourceModifiedAt: null,
         extensions: {
           sourceDetails: {
-            note: "未登记标记 binny://resource/" + exclusiveResource.resourceId,
+            note:
+              "Unregistered marker binny://resource/" +
+              exclusiveResource.resourceId,
           },
         },
         body: {
-          text: "未登记标记 binny://resource/" + exclusiveResource.resourceId,
+          text:
+            "Unregistered marker binny://resource/" +
+            exclusiveResource.resourceId,
         },
         resources: [{ resourceId: sharedResource.resourceId }],
         capture: {
@@ -5627,7 +5692,9 @@ async function verifyHardDeleteEntryPoint(
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "普通关系不扩大删除集合" },
+        body: {
+          text: "A regular relationship does not extend the deletion set.",
+        },
         capture: {
           scope: { case: "hard-delete-unrelated" },
           completeness: "complete",
@@ -5683,7 +5750,7 @@ async function verifyHardDeleteEntryPoint(
     items: [
       {
         sourceKey: targetKey,
-        title: "第二个 bin 的内容状态",
+        title: "Content state of the second bin",
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
@@ -5711,7 +5778,7 @@ async function verifyHardDeleteEntryPoint(
   });
   assert.equal(beforeDeleteResponse.status, 200);
   if (beforeDeleteResponse.status !== 200) {
-    throw new Error("删除前读取跨 bin 视图失败。");
+    throw new Error("Could not read the cross-bin view before deletion.");
   }
   const beforeDelete = await beforeDeleteResponse.json();
   assert.deepEqual(beforeDelete.views.map(({ binId }) => binId).toSorted(), [
@@ -5724,7 +5791,9 @@ async function verifyHardDeleteEntryPoint(
     method: "DELETE",
   });
   if (response.status !== 200) {
-    throw new Error("HTTP 硬删除失败：" + (await response.text()));
+    throw new Error(
+      "The HTTP permanent deletion request failed: " + (await response.text()),
+    );
   }
   const deletion = archiveItemDeletionResultSchema.parse(await response.json());
   assert.equal(deletion.itemId, target.itemId);
@@ -5770,7 +5839,7 @@ async function verifyHardDeleteEntryPoint(
   );
   assert.doesNotMatch(
     JSON.stringify(mixedCommit),
-    /hard delete target|应删除的正文状态|应清除的专属观察诊断/u,
+    /hard delete target|Body state to delete|Exclusive observation diagnostic to delete/u,
   );
   const secondaryCommit = await readArchiveCommit(
     client,
@@ -5861,7 +5930,9 @@ async function verifyHardDeleteEntryPoint(
   });
   assert.equal(ownerRead.status, 200);
   if (ownerRead.status !== 200) {
-    throw new Error("删除后共享资源持有条目不可读。");
+    throw new Error(
+      "The item holding the shared resource could not be read after deletion.",
+    );
   }
   const retainedOwner = await ownerRead.json();
   assert.ok(
@@ -5897,7 +5968,9 @@ async function verifyHardDeleteEntryPoint(
         sourcePublishedAt: null,
         sourceModifiedAt: null,
         extensions: {},
-        body: { text: "真实新采集允许重新归档" },
+        body: {
+          text: "New material from the source can be archived after deletion.",
+        },
         capture: {
           scope: { case: "hard-delete-fresh-capture" },
           completeness: "complete",
@@ -6103,7 +6176,9 @@ async function verifyDeclaredCascadeDeleteEntryPoint(
     );
     assert.equal(response.status, 201);
     if (response.status !== 201) {
-      throw new Error("级联删除资源上传失败。");
+      throw new Error(
+        "Could not upload the resource for the cascade deletion test.",
+      );
     }
     return await response.json();
   };
@@ -6342,7 +6417,7 @@ async function verifyDeclaredCascadeDeleteEntryPoint(
   });
   assert.equal(deletion.status, 200);
   if (deletion.status !== 200) {
-    throw new Error("声明级联删除请求失败。");
+    throw new Error("The cascade relationship declaration failed.");
   }
   const deletionResult = await deletion.json();
   assert.equal(deletionResult.itemId, rootItemId);
@@ -6512,7 +6587,7 @@ async function verifyConcurrentCascadeWrites(
     ]);
     assert.equal(deletionResponse.status, 200);
     if (deletionResponse.status !== 200) {
-      throw new Error("并发级联删除失败。");
+      throw new Error("Concurrent cascade deletion failed.");
     }
     const deletionResult = await deletionResponse.json();
     const targetWasDeleted = deletionResult.deletedItemIds.includes(
@@ -6529,7 +6604,9 @@ async function verifyConcurrentCascadeWrites(
         );
         assert.equal(targetWasDeleted, false);
       } else {
-        assert.fail("并发关系提交返回了未预期的状态。");
+        assert.fail(
+          "Concurrent relationship submission returned an unexpected status.",
+        );
       }
     } else if (mutationResponse.status === 201) {
       assert.equal(
@@ -6544,7 +6621,9 @@ async function verifyConcurrentCascadeWrites(
       );
       assert.equal(targetWasDeleted, true);
     } else {
-      assert.fail("并发关系撤回返回了未预期的状态。");
+      assert.fail(
+        "Concurrent relationship withdrawal returned an unexpected status.",
+      );
     }
 
     const targetRead = await client.archives.items[":itemId"].$get({
@@ -6657,7 +6736,8 @@ async function verifyArchivePersistence(
   });
   if (revisionResponse.status !== 200) {
     throw new Error(
-      "移除 bin 后读取历史版本失败：" + (await revisionResponse.text()),
+      "Could not read the historical revision after removing the bin: " +
+        (await revisionResponse.text()),
     );
   }
   const persistedRevision = await revisionResponse.json();
@@ -6665,7 +6745,7 @@ async function verifyArchivePersistence(
 
   const resourceItem = await readArchiveItem(client, archive.resourceItemId);
   assert.equal(resourceItem.views[0]?.state.capture.completeness, "complete");
-  assert.equal(resourceItem.views[0]?.state.body?.markdown, "补齐后的正文");
+  assert.equal(resourceItem.views[0]?.state.body?.markdown, "Repaired body");
   assert.deepEqual(resourceItem.views[0]?.state.resources, [
     { resourceId: archive.repairedResourceId },
   ]);
@@ -6675,13 +6755,14 @@ async function verifyArchivePersistence(
   ].$get({ param: { revisionId: archive.resourceRevisionId } });
   if (oldResourceRevision.status !== 200) {
     throw new Error(
-      "重启后读取历史媒体版本失败：" + (await oldResourceRevision.text()),
+      "Could not read the historical media revision after restart: " +
+        (await oldResourceRevision.text()),
     );
   }
   const historicalResource = await oldResourceRevision.json();
   assert.equal(
     historicalResource.state.body?.markdown,
-    `原文位置 binny://resource/${archive.resourceId}；外链 https://example.test/image.png`,
+    `Original location binny://resource/${archive.resourceId}, external link https://example.test/image.png`,
   );
   assert.deepEqual(historicalResource.state.resources, [
     { resourceId: archive.resourceId },
@@ -6722,7 +6803,7 @@ async function verifyArchivePersistence(
   );
   assert.equal(
     resourceMarkerItem.views[0]?.state.body?.text,
-    `正文保留标记 binny://resource/${archive.orphanResourceId}`,
+    `Body preserves marker binny://resource/${archive.orphanResourceId}`,
   );
   assert.deepEqual(
     resourceMarkerItem.views[0]?.state.extensions.sourceDetails,
@@ -6738,7 +6819,10 @@ async function verifyArchivePersistence(
       param: { resourceId },
     });
     if (response.status !== 200) {
-      throw new Error("重启后读取归档资源失败：" + (await response.text()));
+      throw new Error(
+        "Could not read the archive resource after restart: " +
+          (await response.text()),
+      );
     }
     assert.deepEqual(
       new Uint8Array(await response.arrayBuffer()),
@@ -6777,7 +6861,8 @@ async function verifyArchivePersistence(
   });
   if (sdkResourceResponse.status !== 200) {
     throw new Error(
-      "SDK 媒体重启后不可读取：" + (await sdkResourceResponse.text()),
+      "Could not read SDK media after restart: " +
+        (await sdkResourceResponse.text()),
     );
   }
   const sdkBytes = new TextEncoder().encode("sourceAdapter sdk image v1");
@@ -6798,11 +6883,12 @@ async function verifyArchivePersistence(
   });
   if (historicalResponse.status !== 200) {
     throw new Error(
-      "重启后按归档截点读取失败：" + (await historicalResponse.text()),
+      "Could not read at the archive cutoff after restart: " +
+        (await historicalResponse.text()),
     );
   }
   const historicalItem = await historicalResponse.json();
-  assert.equal(historicalItem.views[0]?.state.body?.markdown, "正文 B");
+  assert.equal(historicalItem.views[0]?.state.body?.markdown, "Body B");
 
   const firstTimelinePage = await readArchiveTimeline(client, archive.itemId, {
     binId: "binny-runs-one",
@@ -7708,7 +7794,7 @@ async function verifySearchRelatedItems(
 async function main(): Promise<void> {
   const [stage, baseUrl] = process.argv.slice(2);
   if (baseUrl === undefined || baseUrl.length === 0) {
-    throw new Error("归档 HTTP 验收需要 base URL。");
+    throw new Error("HTTP archive acceptance requires a base URL.");
   }
   if (stage === "search-summary") {
     await verifySearchSummaryFields(
@@ -7753,12 +7839,16 @@ async function main(): Promise<void> {
   if (stage === "after-restart") {
     const rawState = process.env.BINNY_E2E_ARCHIVE_STATE;
     if (rawState === undefined) {
-      throw new Error("重启后归档验收缺少前置状态。");
+      throw new Error(
+        "Post-restart archive acceptance requires the initial state.",
+      );
     }
     const archive = archiveJourneySchema.parse(JSON.parse(rawState) as unknown);
     const rawSdkState = process.env.BINNY_E2E_SDK_RESOURCE_STATE;
     if (rawSdkState === undefined) {
-      throw new Error("重启后归档验收缺少 SDK 资源前置状态。");
+      throw new Error(
+        "Post-restart archive acceptance requires the initial SDK resource state.",
+      );
     }
     const sdkResource = sdkResourceJourneySchema.parse(
       JSON.parse(rawSdkState) as unknown,
@@ -7775,7 +7865,9 @@ async function main(): Promise<void> {
     const profile = process.env.BINNY_E2E_CAPACITY_PROFILE;
     const phase = process.env.BINNY_E2E_CAPACITY_PHASE;
     if (profile !== "full" && profile !== "smoke") {
-      throw new Error("容量验收需要 smoke 或 full 配置。");
+      throw new Error(
+        "Capacity acceptance requires the smoke or full profile.",
+      );
     }
     if (
       phase !== "all" &&
@@ -7783,13 +7875,15 @@ async function main(): Promise<void> {
       phase !== "verify" &&
       phase !== "delete"
     ) {
-      throw new Error("容量验收阶段必须为 all、seed、verify 或 delete。");
+      throw new Error(
+        "The capacity acceptance phase must be all, seed, verify, or delete.",
+      );
     }
     const report = await runArchiveCapacityE2E(baseUrl, profile, phase);
     process.stdout.write(JSON.stringify(report));
     return;
   }
-  throw new Error("未知归档 HTTP 验收阶段。");
+  throw new Error("Unknown HTTP archive acceptance phase.");
 }
 
 await main();

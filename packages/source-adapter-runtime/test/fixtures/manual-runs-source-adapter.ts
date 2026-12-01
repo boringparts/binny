@@ -18,7 +18,7 @@ const configurationSchema = z
   })
   .refine((configuration) => configuration.section !== "forbidden", {
     path: ["section"],
-    message: "该板块不可用。",
+    message: "This category is unavailable.",
   });
 const extensionsSchema = z
   .object({
@@ -110,7 +110,11 @@ const collectParamsSchema = z
       if (validationDelayMs !== undefined) await delay(validationDelayMs);
       return gateKey !== "native-refine-reject";
     },
-    { path: ["gateKey"], message: "受控动作参数 refine 拒绝该标记。" },
+    {
+      path: ["gateKey"],
+      message:
+        "The controlled action parameter refinement rejected this marker.",
+    },
   );
 
 export default defineSourceAdapter({
@@ -123,7 +127,7 @@ export default defineSourceAdapter({
   extensionsSchema,
   actions: {
     check: defineSourceAdapterAction(configurationSchema, extensionsSchema, {
-      description: "检查受控信源并返回当前可用性诊断。",
+      description: "Check the controlled source and report its availability.",
       params: z.object({
         sourceUrl: z.url(),
         gateKey: z.string().min(1),
@@ -150,8 +154,8 @@ export default defineSourceAdapter({
         if (!response.ok) {
           throw sourceAdapterActionError({
             code: "source_check_failed",
-            message: "信源没有完成可用性检查。",
-            impact: "本次检查未得出诊断结果。",
+            message: "The source did not complete its availability check.",
+            impact: "This check returned no diagnostic result.",
             requiresHuman: false,
           });
         }
@@ -169,7 +173,7 @@ export default defineSourceAdapter({
                 sourcePublishedAt: null,
                 sourceModifiedAt: null,
                 extensions: {},
-                body: { text: "检查动作提交的归档" },
+                body: { text: "Archive submitted by the check action" },
                 capture: {
                   scope: { gateKey: params.gateKey },
                   completeness: "complete",
@@ -183,7 +187,7 @@ export default defineSourceAdapter({
       },
     }),
     collect: defineSourceAdapterAction(configurationSchema, extensionsSchema, {
-      description: "从受控信源解析并提交资料。",
+      description: "Parse and submit material from the controlled source.",
       params: collectParamsSchema,
       output: z.object({ completedScopes: z.array(z.string()) }),
       async execute(context, params) {
@@ -353,8 +357,8 @@ export default defineSourceAdapter({
         if (!response.ok) {
           throw sourceAdapterActionError({
             code: "source_unavailable",
-            message: "信源暂时无法提供资料。",
-            impact: "本次信源范围未能归档。",
+            message: "The source is temporarily unable to provide material.",
+            impact: "This source scope was not archived.",
             requiresHuman: false,
           });
         }
@@ -363,8 +367,10 @@ export default defineSourceAdapter({
         if (source.disposition === "manual") {
           throw sourceAdapterActionError({
             code: "source_requires_human",
-            message: "信源要求人工处理后才能继续读取。",
-            impact: "条目 " + source.sourceKey + " 未写入本次归档。",
+            message:
+              "The source requires manual intervention before reading can resume.",
+            impact:
+              "Item " + source.sourceKey + " was not archived in this run.",
             path: ["source", "title"],
             requiresHuman: true,
           });
@@ -372,8 +378,11 @@ export default defineSourceAdapter({
         if (source.disposition === "empty") {
           throw sourceAdapterActionError({
             code: "source_returned_no_material",
-            message: "信源没有返回可归档资料。",
-            impact: "条目 " + source.sourceKey + " 保留此前归档状态。",
+            message: "The source returned no material to archive.",
+            impact:
+              "Item " +
+              source.sourceKey +
+              " retains its previously archived state.",
             requiresHuman: false,
           });
         }
@@ -424,7 +433,10 @@ export default defineSourceAdapter({
               }),
             },
           );
-          if (!marker.ok) throw new Error("受控信源没有记录提交标记。");
+          if (!marker.ok)
+            throw new Error(
+              "The controlled source did not record the submission marker.",
+            );
           await delay(params.waitAfterCommitMs ?? 10_000);
           const lateMarker = await fetch(
             new URL("/control/mark", params.sourceUrl),
@@ -438,22 +450,26 @@ export default defineSourceAdapter({
               }),
             },
           );
-          if (!lateMarker.ok) throw new Error("受控信源没有记录延迟标记。");
+          if (!lateMarker.ok)
+            throw new Error(
+              "The controlled source did not record the delayed marker.",
+            );
           await context.archive.submit({
             ...submission,
             requestId: submission.requestId + ":late",
           });
         }
         if (source.disposition === "partial") {
-          // 同请求重放证明SDK复用02的幂等提交，再以失败结束本次run。
+          // Replay the request to verify that the SDK submits idempotently before failing this run.
           await context.archive.submit(submission);
           throw sourceAdapterActionError({
             code: "source_requires_human",
-            message: "后续信源范围要求人工处理后才能继续读取。",
+            message:
+              "The remaining source scope requires manual intervention before reading can resume.",
             impact:
-              "条目 " +
+              "Item " +
               source.sourceKey +
-              " 已保存，后续范围没有写入本次归档。",
+              " was saved. The remaining scope was not archived in this run.",
             path: ["source", "title"],
             requiresHuman: true,
           });
@@ -465,7 +481,8 @@ export default defineSourceAdapter({
       },
     }),
     discover: defineSourceAdapterAction(configurationSchema, extensionsSchema, {
-      description: "返回本地受控适配器提供的普通发现结果。",
+      description:
+        "Return the local controlled adapter's standard discovery results.",
       params: z.object({
         prefix: z
           .string()

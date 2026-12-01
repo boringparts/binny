@@ -1,10 +1,7 @@
 {
   "name": "binny",
   "build": {
-    "dockerfile": "Dockerfile",
-    "args": {
-      "NODE_VERSION": "26.13.0"
-    }
+    "dockerfile": "Dockerfile"
   },
   "features": {
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}

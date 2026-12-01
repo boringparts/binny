@@ -15,19 +15,27 @@ const scheduleIdSchema = z.string().uuid();
 
 export const scheduleOverlapPolicySchema = z
   .enum(["queue", "skip"])
-  .describe("同一计划仍有未完成运行时，到期触发采用排队或跳过策略。");
+  .describe(
+    "Queue or skip a due trigger when the schedule already has an unfinished run.",
+  );
 
 export const scheduleLastSkipSchema = withPostgresJsonSchemaProjection(
   z
     .object({
-      reason: z.literal("overlap").describe("同一计划仍有未完成运行。"),
-      scheduledFor: z.iso.datetime().describe("被跳过的计划触发时刻。"),
-      skippedAt: z.iso.datetime().describe("处理并跳过该触发的时刻。"),
+      reason: z
+        .literal("overlap")
+        .describe("The schedule already has an unfinished run."),
+      scheduledFor: z.iso
+        .datetime()
+        .describe("Scheduled time of the skipped trigger."),
+      skippedAt: z.iso
+        .datetime()
+        .describe("Time when the trigger was processed and skipped."),
     })
     .strict(),
 );
 
-/** 按 cron-parser 的 strict 规则解析（包括原生宏），并要求调用方声明 IANA 时区。 */
+/** Uses strict cron-parser rules, including supported macros, and requires an IANA time zone. */
 export const scheduleCreateInputSchema = withPostgresJsonSchemaProjection(
   z
     .object({
@@ -52,7 +60,7 @@ export const scheduleUpdateInputSchema = withPostgresJsonSchemaProjection(
     })
     .strict()
     .refine((value) => Object.keys(value).length > 0, {
-      message: "至少提供一个需要修改的字段。",
+      message: "Provide at least one field to update.",
     }),
 );
 
@@ -80,11 +88,13 @@ export const scheduleSchema = withPostgresJsonSchemaProjection(
       nextDueAt: z.iso.datetime(),
       lastRunId: scheduleIdSchema
         .optional()
-        .describe("该计划最近创建的运行 ID；运行可以仍在排队。"),
+        .describe(
+          "ID of the most recently created run for this schedule. The run may still be queued.",
+        ),
       lastSkip: scheduleLastSkipSchema
         .optional()
         .describe(
-          "该计划最近一次跳过触发的原因与时间；不会替代运行引用或运行历史。",
+          "Reason and time of the latest skipped trigger, reported separately from run references and history.",
         ),
       lastError: scheduleLastErrorSchema.optional(),
       createdAt: z.iso.datetime(),
@@ -124,8 +134,8 @@ export const scheduleErrorSchema = withPostgresJsonSchemaProjection(
 );
 
 /**
- * nextDueAt 是绝对时刻，表达式按所声明的 IANA 时区解释。bin 停用时不创建
- * 计划运行；到期点仍推进并在 lastError 中记录原因。
+ * The nextDueAt field is an absolute instant. The cron expression uses the declared IANA time zone.
+ * When the bin is disabled, the schedule advances without creating a run and records the reason in lastError.
  */
 export type Schedule = z.infer<typeof scheduleSchema>;
 export type ScheduleCreateInput = z.infer<typeof scheduleCreateInputSchema>;
@@ -147,22 +157,22 @@ export type ScheduleOperations = {
     binId: string,
     scheduleId: string,
   ): Promise<ScheduleOperation<Schedule>>;
-  /** 使用 cron-parser 的 strict 解析规则（包括原生宏）；首次到期点从创建时刻之后计算。 */
+  /** Applies strict cron-parser rules, including supported macros. The first due time is after creation. */
   createSchedule(
     binId: string,
     input: ScheduleCreateInput,
   ): Promise<ScheduleOperation<Schedule>>;
-  /** 修改会从当前时刻重算 nextDueAt，不补发编辑期间错过的点。 */
+  /** Updates recalculate nextDueAt from the current time and skip triggers missed during the edit. */
   updateSchedule(
     binId: string,
     scheduleId: string,
     input: ScheduleUpdateInput,
   ): Promise<ScheduleOperation<Schedule>>;
   /**
-   * 延迟扫描或重启后，只为最早尚未处理的到期点创建一次运行，
-   * 其余错过点合并；nextDueAt 前进到扫描时刻之后的第一个匹配点。
-   * 计划停用期间不创建运行；停用和重新启用都会从当前时刻重算 nextDueAt，
-   * 不补发停用期间的到期点。
+   * After a delayed scan or restart, create one run for the earliest unprocessed trigger.
+   * Coalesce the other missed triggers and move nextDueAt to the first matching time after the scan.
+   * A disabled schedule creates no runs. Disabling or re-enabling it recalculates nextDueAt from the current time
+   * without replaying triggers missed while disabled.
    */
   setScheduleEnabled(
     binId: string,

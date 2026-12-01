@@ -90,7 +90,7 @@ function unavailable(message: string): RuntimeActionValidationResult {
   };
 }
 
-/** 请当前运行器按 SDK 声明解析原始动作参数。 */
+/** Asks the current runtime to parse raw action parameters with the SDK declaration. */
 export async function validateActionParametersAtRuntime(
   controlUrl: string,
   sourceAdapter: SourceAdapterManifest,
@@ -99,7 +99,7 @@ export async function validateActionParametersAtRuntime(
 ): Promise<RuntimeActionValidationResult> {
   const checkedUrl = runtimeControlUrlSchema.safeParse(controlUrl);
   if (!checkedUrl.success)
-    return unavailable("运行器没有提供可用的内部控制地址。");
+    return unavailable("The runtime did not provide a usable control address.");
 
   const checkedInput = runtimeActionParametersValidationInputSchema.safeParse({
     sourceAdapterId: sourceAdapter.id,
@@ -113,7 +113,9 @@ export async function validateActionParametersAtRuntime(
       kind: "invalid",
       error: {
         code: "invalid_action_parameters",
-        message: checkedInput.error.issues[0]?.message ?? "动作参数格式无效。",
+        message:
+          checkedInput.error.issues[0]?.message ??
+          "The action parameters have an invalid format.",
         path: ["params"],
       },
     };
@@ -133,19 +135,27 @@ export async function validateActionParametersAtRuntime(
       await response.json(),
     );
     if (!result.success)
-      return unavailable("运行器返回了无法识别的动作参数校验结果。");
+      return unavailable(
+        "The runtime returned an unrecognized action parameter validation result.",
+      );
     if (result.data.valid) {
       return response.status === 200
         ? { ok: true }
-        : unavailable("运行器返回的动作参数校验状态不匹配。");
+        : unavailable(
+            "The runtime returned a mismatched action parameter validation status.",
+          );
     }
     if (result.data.error.code === "source_adapter_version_mismatch") {
       return response.status === 409
         ? unavailable(result.data.error.message)
-        : unavailable("运行器返回的动作参数校验状态不匹配。");
+        : unavailable(
+            "The runtime returned a mismatched action parameter validation status.",
+          );
     }
     if (response.status !== 422)
-      return unavailable("运行器返回了无法识别的动作参数校验状态。");
+      return unavailable(
+        "The runtime returned an unrecognized action parameter validation status.",
+      );
 
     return {
       ok: false,
@@ -248,7 +258,7 @@ export async function checkActionPreflightPreconditions(
   return undefined;
 }
 
-/** 新参数写入事务前，先由运行器执行完整原生校验。 */
+/** Runs full native validation in the runtime before the write transaction saves new parameters. */
 export async function preflightActionInput(
   database: Database,
   binId: string,
@@ -294,7 +304,7 @@ export async function preflightActionInput(
     return failure(
       409,
       "runtime_action_validation_unavailable",
-      "当前运行器离线或不兼容，不能验证新的动作参数。",
+      "The runtime is offline or incompatible and cannot validate new action parameters.",
       ["params"],
     );
   }
@@ -319,7 +329,7 @@ export async function preflightActionInput(
   return { ok: true, snapshot };
 }
 
-/** 保存前重新确认预检使用的配置、清单和运行器仍未变化。 */
+/** Before saving, rechecks that the configuration, manifest, and runtime used for validation are still current. */
 export async function actionInputSnapshotStillCurrent(
   transaction: Transaction,
   previous: ActionInputSnapshot,

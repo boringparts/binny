@@ -24,7 +24,7 @@ function now(): number {
 
   const offset = Number(offsetText);
   if (!Number.isFinite(offset)) {
-    throw new Error("测试时钟偏移不是有限数字。");
+    throw new Error("The test clock offset must be a finite number.");
   }
   return NativeDate.now() + offset;
 }

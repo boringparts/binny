@@ -10,30 +10,38 @@ export const sourceAccessGroupSchema = z
       .array(z.enum(["site", "media"]))
       .min(1)
       .max(2)
-      .describe("加入同一来源组节流的站点或媒体主动访问类别。"),
+      .describe(
+        "Active site and media access categories that share this group's rate limits.",
+      ),
     minimumIntervalMs: z
       .number()
       .int()
       .min(0)
       .max(60_000)
-      .describe("同组相邻主动请求准入的最小间隔，范围为 0 至 60000 毫秒。"),
+      .describe(
+        "Minimum time between successive request admissions in the group, from 0 to 60000 milliseconds.",
+      ),
     maxConcurrency: z
       .number()
       .int()
       .min(1)
       .max(8)
-      .describe("同组同时持有的主动请求许可上限，范围为 1 至 8。"),
+      .describe(
+        "Maximum concurrent active request permits in the group, from 1 to 8.",
+      ),
   })
   .strict()
   .describe(
-    "同一来源组内主动访问共享最小间隔与并发上限。站点包含 JSON、显式导航和恢复重读；媒体包含站内及外部媒体下载。",
+    "Active requests in a source group share a minimum interval and a concurrency limit. Site access includes JSON requests, explicit navigation, and recovery reads. Media access includes downloads from the source site and external sites.",
   );
 
 export const sourceAccessConfigSchema = z
   .object({
     groups: z
       .record(sourceAccessGroupIdSchema, sourceAccessGroupSchema)
-      .describe("以适配器稳定来源组标识为键的主动访问来源声明。"),
+      .describe(
+        "Active access policies keyed by the adapter's stable source group IDs.",
+      ),
   })
   .strict()
   .superRefine((config, context) => {
@@ -42,12 +50,14 @@ export const sourceAccessConfigSchema = z
         context.addIssue({
           code: "custom",
           path: ["groups", groupId, "sources"],
-          message: "来源组内的来源类别不能重复。",
+          message: "Source access categories must be unique within a group.",
         });
       }
     }
   })
-  .describe("信源适配器声明的共享来源访问准入组及有限调度策略。");
+  .describe(
+    "Shared source access groups and scheduling limits declared by the source adapter.",
+  );
 
 const sourceAccessAdmissionRecoverySchema = z.discriminatedUnion("phase", [
   z.object({ phase: z.literal("pending") }).strict(),
@@ -109,13 +119,13 @@ export type SourceAccessCoordinatorSnapshot = {
 };
 
 export type SourceAccessPersistentStore = {
-  /** 不存在时返回 undefined；损坏状态由 SDK 拒绝载入。 */
+  /** Returns undefined if absent. The SDK rejects corrupt state. */
   load(): Promise<unknown>;
-  /** 仅在完成持久写入后返回，SDK 随后才发放许可。 */
+  /** Returns only after persisting the write so the SDK can safely grant the permit. */
   save(state: SourceAccessPersistentState): Promise<void>;
 };
 
-/** SDK 调度器所需的时钟接口；可注入完整可控时钟验证等待策略。 */
+/** Clock used by the SDK scheduler. A test clock can control both time and waiting. */
 export type SourceAccessClock = {
   epochNow(): number;
   monotonicNow(): number;
@@ -130,9 +140,9 @@ export type SourceAccessAcquireInput = {
   readonly origin: string;
   readonly minimumIntervalMs: number;
   readonly maxConcurrency: number;
-  /** 后续冷却或重试策略可提供的最早准入时刻；与最小间隔一次取最大值。 */
+  /** Earliest admission time from a cooldown or retry policy. The scheduler takes the later of this time and the minimum interval boundary. */
   readonly notBeforeEpochMs?: number;
-  /** 本轮允许开始访问的最后时刻；超过它时SDK立即拒绝，不创建长等待。 */
+  /** Latest time the request may start. The SDK rejects requests immediately if admission would exceed it. */
   readonly deadlineEpochMs?: number;
 };
 
@@ -157,7 +167,7 @@ export type SourceAccessRequest = {
   readonly groupId: string;
   readonly source: SourceAccessKind;
   readonly origin: string;
-  /** 后续冷却或重试策略可提供的最早准入时刻；不触发第二层等待。 */
+  /** Earliest admission time from a cooldown or retry policy, applied to the shared wait. */
   readonly notBeforeEpochMs?: number;
 };
 
@@ -227,7 +237,10 @@ export class SourceAccessPersistentStoreError extends Error {
   readonly code = "source_access_persistent_store_failed";
 
   constructor(cause: unknown) {
-    super("来源准入状态无法持久保存，相关来源访问已停止。", { cause });
+    super(
+      "Could not persist source admission state. Affected source access has stopped.",
+      { cause },
+    );
     this.name = "SourceAccessPersistentStoreError";
   }
 }
@@ -236,7 +249,9 @@ export class SourceAccessStateUnavailableError extends Error {
   readonly code = "source_access_state_unavailable";
 
   constructor() {
-    super("来源访问状态不可用，已停止本次主动访问。");
+    super(
+      "Source access state is unavailable. This active request was stopped.",
+    );
     this.name = "SourceAccessStateUnavailableError";
   }
 }
@@ -278,7 +293,7 @@ const systemSourceAccessClock: SourceAccessClock = {
   clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
 };
 
-/** 由 runtime 注入持久状态适配器；间隔、并发、取消和许可算法由 SDK 执行。 */
+/** The runtime supplies the persistent state adapter. The SDK handles spacing, concurrency, cancellation, and permits. */
 export async function createSourceAccessCoordinator(input: {
   readonly store: SourceAccessPersistentStore;
   readonly clock?: SourceAccessClock;
@@ -293,9 +308,12 @@ export async function createSourceAccessCoordinator(input: {
   if (saved !== undefined) {
     const checked = sourceAccessPersistentStateSchema.safeParse(saved);
     if (!checked.success)
-      throw new Error("来源准入持久状态格式无效，拒绝载入。", {
-        cause: checked.error,
-      });
+      throw new Error(
+        "Could not load persistent source admission state because its format is invalid.",
+        {
+          cause: checked.error,
+        },
+      );
     const recoveryByGroup = {
       ...checked.data.admissionRecoveryByGroup,
     };
@@ -305,7 +323,9 @@ export async function createSourceAccessCoordinator(input: {
     if (pendingGroups.length > 0) {
       const startupNow = Math.floor(clock.epochNow());
       if (!Number.isSafeInteger(startupNow) || startupNow < 0)
-        throw new Error("来源准入时钟返回了无效的 epoch 时间。");
+        throw new Error(
+          "The source admission clock returned an invalid epoch time.",
+        );
       for (const [groupId] of pendingGroups)
         recoveryByGroup[groupId] = {
           phase: "recovered",
@@ -378,7 +398,7 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
     if (this.unavailable)
       return Promise.reject(new SourceAccessStateUnavailableError());
     if (this.closedOwners.has(ownerId))
-      return Promise.reject(new DOMException("worker 已结束", "AbortError"));
+      return Promise.reject(new DOMException("Worker exited", "AbortError"));
     const declarations = sourceAccessConfigSchema.parse(rawDeclarations);
     const group = declarations.groups[request.groupId];
     if (
@@ -395,11 +415,13 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
           request.deadlineEpochMs < 0))
     )
       return Promise.reject(
-        new Error("worker 请求与本次运行声明的来源准入策略不一致。"),
+        new Error(
+          "The worker request does not match the source admission policy for this run.",
+        ),
       );
     if (signal.aborted)
       return Promise.reject(
-        signal.reason ?? new DOMException("已取消", "AbortError"),
+        signal.reason ?? new DOMException("Canceled", "AbortError"),
       );
 
     const state = this.groupState(request.groupId);
@@ -417,7 +439,7 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
         const index = state.queue.indexOf(waiter);
         if (index !== -1) state.queue.splice(index, 1);
         signal.removeEventListener("abort", waiter.abort!);
-        reject(signal.reason ?? new DOMException("已取消", "AbortError"));
+        reject(signal.reason ?? new DOMException("Canceled", "AbortError"));
         this.schedulePump(request.groupId, state);
       };
       state.queue.push(waiter);
@@ -442,7 +464,9 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
       group.maxConcurrency !== request.maxConcurrency ||
       !validSourceAccessOrigin(request.origin)
     )
-      throw new Error("worker 响应与本次运行声明的来源准入策略不一致。");
+      throw new Error(
+        "The worker response does not match the source admission policy for this run.",
+      );
     if (
       !Number.isSafeInteger(response.status) ||
       response.status < 100 ||
@@ -450,14 +474,18 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
       (response.retryAfter !== undefined &&
         typeof response.retryAfter !== "string")
     )
-      throw new Error("来源响应冷却依据格式无效。");
+      throw new Error("The source response cooldown observation is invalid.");
 
     if (response.status !== 429 && response.status !== 503)
-      throw new Error("只有 429 与 503 响应可以设置来源冷却。");
+      throw new Error(
+        "Only HTTP 429 and 503 responses can set a source cooldown.",
+      );
     const status = response.status;
     const observedAtEpochMs = Math.floor(this.clock.epochNow());
     if (!Number.isSafeInteger(observedAtEpochMs) || observedAtEpochMs < 0)
-      throw new Error("来源准入时钟返回了无效的 epoch 时间。");
+      throw new Error(
+        "The source admission clock returned an invalid epoch time.",
+      );
     if (response.retryAfter !== undefined && response.retryAfter.length > 256)
       return { status: response.status, observedAtEpochMs, outcome: "invalid" };
     if (response.retryAfter === undefined || response.retryAfter.trim() === "")
@@ -510,7 +538,9 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
   async release(ownerId: string, leaseId: string): Promise<void> {
     const lease = this.leases.get(leaseId);
     if (lease === undefined || lease.ownerId !== ownerId)
-      throw new Error("worker 不能释放不属于自己的来源准入许可。");
+      throw new Error(
+        "The worker cannot release a source access permit it does not own.",
+      );
     await this.releaseLease(leaseId, lease);
   }
 
@@ -521,7 +551,7 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
         const waiter = state.queue[index]!;
         if (waiter.ownerId !== ownerId) continue;
         this.removeWaiter(state, waiter);
-        waiter.reject(new DOMException("worker 已结束", "AbortError"));
+        waiter.reject(new DOMException("Worker exited", "AbortError"));
       }
       if (state.queue.length > 0 || !state.pumping)
         this.schedulePump(groupId, state);
@@ -658,7 +688,7 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
         this.removeWaiter(state, waiter);
         waiter.reject(
           waiter.signal.reason ??
-            new DOMException("worker 已结束", "AbortError"),
+            new DOMException("Worker exited", "AbortError"),
         );
         return;
       }
@@ -690,7 +720,7 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
         if (stillQueued) this.removeWaiter(state, waiter);
         waiter.reject(
           waiter.signal.reason ??
-            new DOMException("worker 已结束", "AbortError"),
+            new DOMException("Worker exited", "AbortError"),
         );
         return;
       }
@@ -699,7 +729,11 @@ class SdkSourceAccessCoordinator implements SourceAccessCoordinator {
       if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
         await this.restorePreparedAdmission(groupId, previousRecovery);
         this.removeWaiter(state, waiter);
-        waiter.reject(new Error("来源准入时钟返回了无效的 epoch 时间。"));
+        waiter.reject(
+          new Error(
+            "The source admission clock returned an invalid epoch time.",
+          ),
+        );
         return;
       }
       const cooldown = this.cooldownByGroup.get(groupId);
@@ -941,7 +975,7 @@ function hasErrorCode(error: unknown, code: string): boolean {
   );
 }
 
-/** 从适配器原生配置读取可发现的来源准入声明；未声明时保持可选。 */
+/** Reads the discoverable source admission policy from the adapter's native configuration, if declared. */
 export function sourceAccessConfigFromAdapterConfig(
   config: unknown,
 ): SourceAccessConfig | undefined {
@@ -957,6 +991,28 @@ export function sourceAccessConfigFromAdapterConfig(
     : sourceAccessConfigSchema.parse(value);
 }
 
+/** Resolves the configured `sourceAccess` group ID matching `source`, preferring `preferredGroupIds`. */
+export function resolveSourceAccessGroupId(
+  config: unknown,
+  source: SourceAccessKind,
+  preferredGroupIds: readonly string[] = [],
+): string | undefined {
+  const accessConfig = sourceAccessConfigFromAdapterConfig(config);
+  const groups = accessConfig?.groups;
+  if (groups === undefined) return undefined;
+  for (const preferred of preferredGroupIds) {
+    if (groups[preferred]?.sources.includes(source)) {
+      return preferred;
+    }
+  }
+  for (const [groupId, group] of Object.entries(groups)) {
+    if (group.sources.includes(source)) {
+      return groupId;
+    }
+  }
+  return undefined;
+}
+
 export type SourceAccessClient = {
   withAdmission<T>(
     request: SourceAccessRequest,
@@ -970,7 +1026,7 @@ export type SourceAccessClient = {
   snapshot(): SourceAccessSnapshot;
 };
 
-/** 让适配器以来源组声明保护一次主动访问，并保留可解释的准入统计。 */
+/** Runs an active request under its source group's admission policy and records admission statistics. */
 export function createSourceAccessClient(input: {
   readonly runId: string;
   readonly signal: AbortSignal;
@@ -991,19 +1047,25 @@ export function createSourceAccessClient(input: {
     ): Promise<T> {
       const group = groups[request.groupId];
       if (group === undefined || !group.sources.includes(request.source))
-        throw new Error("本次主动访问没有声明对应的来源准入组或来源类型。");
+        throw new Error(
+          "The source admission group or access type for this active request is not declared.",
+        );
       if (
         request.notBeforeEpochMs !== undefined &&
         (!Number.isSafeInteger(request.notBeforeEpochMs) ||
           request.notBeforeEpochMs < 0)
       )
-        throw new Error("来源准入最早时刻必须是非负安全整数毫秒时间戳。");
+        throw new Error(
+          "The earliest source admission time must be a nonnegative safe integer timestamp in milliseconds.",
+        );
       const deadlineEpochMs = options?.deadlineEpochMs;
       if (
         deadlineEpochMs !== undefined &&
         (!Number.isSafeInteger(deadlineEpochMs) || deadlineEpochMs < 0)
       )
-        throw new Error("来源准入期限必须是非负安全整数毫秒时间戳。");
+        throw new Error(
+          "The source admission deadline must be a nonnegative safe integer timestamp in milliseconds.",
+        );
       let origin: string;
       try {
         const parsedOrigin = new URL(request.origin);
@@ -1015,7 +1077,9 @@ export function createSourceAccessClient(input: {
           throw new Error("invalid origin");
         origin = parsedOrigin.origin;
       } catch {
-        throw new Error("来源准入必须使用不含路径的 HTTP(S) origin。");
+        throw new Error(
+          "Source admission requires an HTTP or HTTPS origin with no path.",
+        );
       }
 
       const effectiveSignal =
@@ -1040,7 +1104,7 @@ export function createSourceAccessClient(input: {
       if (effectiveSignal.aborted) {
         await input.transport.release(lease.leaseId).catch(() => undefined);
         throw (
-          effectiveSignal.reason ?? new DOMException("已取消", "AbortError")
+          effectiveSignal.reason ?? new DOMException("Canceled", "AbortError")
         );
       }
       admittedAttempts++;
@@ -1072,15 +1136,21 @@ export function createSourceAccessClient(input: {
     async observeResponse(request, response) {
       const group = groups[request.groupId];
       if (group === undefined || !group.sources.includes(request.source))
-        throw new Error("本次来源响应没有声明对应的来源准入组或来源类型。");
+        throw new Error(
+          "The source admission group or access type for this response is not declared.",
+        );
       const origin = new URL(request.origin);
       if (
         (origin.protocol !== "http:" && origin.protocol !== "https:") ||
         origin.origin !== request.origin
       )
-        throw new Error("来源响应必须使用不含路径的 HTTP(S) origin。");
+        throw new Error(
+          "A source response requires an HTTP or HTTPS origin with no path.",
+        );
       if (response.status !== 429 && response.status !== 503)
-        throw new Error("只有 429 与 503 响应可以设置来源冷却。");
+        throw new Error(
+          "Only HTTP 429 and 503 responses can set a source cooldown.",
+        );
       return await input.transport.observeResponse(
         {
           runId: input.runId,

@@ -68,7 +68,7 @@ type CompiledSourceAdapterValidators = {
   readonly configuration: ValidateFunction;
   readonly extensions: ValidateFunction;
   readonly actions: Readonly<Record<string, ValidateFunction>>;
-  // Ajv 持有 schema 对象强引用；淘汰条目时一并释放整个编译器。
+  // Evict the entire compiler with each entry because Ajv holds a strong reference to the schema.
   readonly compiler: Ajv2020;
 };
 
@@ -234,7 +234,9 @@ export function validateSourceAdapterExtensions(
     const issue = checked.error.issues[0];
     return {
       code: "invalid_manifest",
-      message: issue?.message ?? "信源适配器声明格式无效。",
+      message:
+        issue?.message ??
+        "The source adapter declaration has an invalid format.",
       ...(issue === undefined
         ? {}
         : { path: schemaIssuePath(["sourceAdapter"], issue.path) }),
@@ -264,7 +266,9 @@ export function validateSourceAdapterConfiguration(
     const issue = checked.error.issues[0];
     return {
       code: "invalid_manifest",
-      message: issue?.message ?? "信源适配器声明格式无效。",
+      message:
+        issue?.message ??
+        "The source adapter declaration has an invalid format.",
       ...(issue === undefined
         ? {}
         : { path: schemaIssuePath(["sourceAdapter"], issue.path) }),
@@ -278,7 +282,7 @@ export function validateSourceAdapterConfiguration(
   const issue = built.validators!.configuration.errors?.[0];
   return {
     code: "invalid_configuration",
-    message: "长期配置不符合信源适配器声明。",
+    message: "The configuration does not match the source adapter's schema.",
     ...(issue === undefined
       ? {}
       : { path: ["config", ...dynamicSchemaPath(issue)] }),
@@ -299,8 +303,8 @@ function validateRuntimeSleepIdlePolicy(
     code: "invalid_configuration",
     message:
       reason === undefined
-        ? "信源适配器不支持关闭浏览器后复用持久配置文件。"
-        : `信源适配器不支持关闭浏览器后复用持久配置文件：${reason}`,
+        ? "The source adapter cannot reuse its browser profile after shutdown."
+        : `The source adapter cannot reuse its browser profile after shutdown: ${reason}`,
     path: errorPath,
   };
 }
@@ -317,7 +321,7 @@ export type SourceAdapterActionValidation =
       readonly path?: readonly (string | number)[];
     };
 
-/** 在创建运行时按已登记清单校验动态动作及本次参数。 */
+/** Validates the requested action and parameters against the registered manifest when creating a run. */
 export function validateSourceAdapterActionParameters(
   sourceAdapter: SourceAdapterManifest,
   actionName: string,
@@ -329,7 +333,9 @@ export function validateSourceAdapterActionParameters(
     return {
       ok: false,
       code: "invalid_manifest",
-      message: issue?.message ?? "信源适配器声明格式无效。",
+      message:
+        issue?.message ??
+        "The source adapter declaration has an invalid format.",
       ...(issue === undefined
         ? {}
         : { path: schemaIssuePath(["sourceAdapter"], issue.path) }),
@@ -340,7 +346,7 @@ export function validateSourceAdapterActionParameters(
     return {
       ok: false,
       code: "action_not_found",
-      message: "信源适配器没有声明这个动作。",
+      message: "The source adapter does not declare this action.",
       path: ["action"],
     };
   }
@@ -361,7 +367,7 @@ export function validateSourceAdapterActionParameters(
   return {
     ok: false,
     code: "invalid_action_parameters",
-    message: "本次动作参数不符合信源适配器声明。",
+    message: "The action parameters do not match the source adapter's schema.",
     ...(issue === undefined
       ? {}
       : { path: ["params", ...dynamicSchemaPath(issue)] }),
@@ -416,7 +422,7 @@ function rowToConfiguration(row: BinRow): BinConfiguration {
 }
 
 function notFound<T>(_id: string): BinOperation<T> {
-  return failure(404, "bin_not_found", "没有找到这个 bin。", ["binId"]);
+  return failure(404, "bin_not_found", "The bin was not found.", ["binId"]);
 }
 
 export function createBinConfigurationStore(
@@ -447,7 +453,7 @@ export function createBinConfigurationStore(
         return failure(
           400,
           "invalid_input",
-          "bin 修改内容无效。",
+          "The bin update is invalid.",
           issue === undefined ? undefined : issue.path.map(String),
         );
       }
@@ -484,7 +490,7 @@ export function createBinConfigurationStore(
             return failure(
               409,
               "runtime_configuration_validation_unavailable",
-              "当前运行器离线、协议过期或源码声明未同步，不能验证长期配置。",
+              "The configuration cannot be validated because the runtime is offline, uses an outdated protocol, or has an out-of-date manifest.",
               ["config"],
             );
           }
@@ -587,7 +593,7 @@ export function createBinConfigurationStore(
               error: invalidIdlePolicy,
             };
 
-          // Drizzle 没有用于 UPDATE 的事务时间 helper；保留原来的 PostgreSQL now() 语义。
+          // Use PostgreSQL now() to retain transaction time on UPDATE because Drizzle has no helper for it.
           const [updated] = await transaction
             .update(binConfigurations)
             .set({
@@ -602,7 +608,7 @@ export function createBinConfigurationStore(
             .where(eq(binConfigurations.id, id))
             .returning(binSelection);
           if (updated === undefined)
-            throw new Error("bin 更新后没有返回记录。");
+            throw new Error("The bin update returned no record.");
           return { ok: true as const, value: rowToConfiguration(updated) };
         });
       };
@@ -641,7 +647,7 @@ export function createBinConfigurationStore(
     async setBinStatus(id, status) {
       const result = await database.transaction<BinOperation<BinConfiguration>>(
         async (transaction) => {
-          // 保留原来的 PostgreSQL now() 语义；Drizzle 只提供 INSERT 默认值 helper。
+          // Use PostgreSQL now() to retain transaction time because Drizzle only has a default helper for INSERT.
           const [bin] = await transaction
             .update(binConfigurations)
             .set({ status, updatedAt: sql`now()` })
@@ -649,15 +655,16 @@ export function createBinConfigurationStore(
             .returning(binSelection);
           if (bin === undefined) return notFound(id);
           if (status === "disabled") {
-            // 已在执行的运行继续使用快照；排队运行在停用时明确失败。
+            // Active runs keep using their snapshots. Disabling the bin marks queued runs as failed.
             await transaction
               .update(manualRuns)
               .set({
                 status: "failed",
                 failure: {
                   code: "bin_disabled",
-                  message: "bin 已停用，排队中的运行没有执行。",
-                  impact: "排队中的运行已结束。",
+                  message:
+                    "The bin was disabled before the queued run started.",
+                  impact: "The queued run has ended.",
                   requiresHuman: false,
                 },
                 finishedAt: sql`clock_timestamp()`,
@@ -690,8 +697,9 @@ export function createBinConfigurationStore(
             status: "failed",
             failure: {
               code: "bin_removed",
-              message: "bin 配置已移除，排队中的运行没有执行。",
-              impact: "排队中的运行已结束。",
+              message:
+                "The bin configuration was removed before the queued run started.",
+              impact: "The queued run has ended.",
               requiresHuman: false,
             },
             finishedAt: sql`clock_timestamp()`,

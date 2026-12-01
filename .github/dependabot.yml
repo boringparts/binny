@@ -31,7 +31,3 @@ updates:
     directory: /.devcontainer
     schedule:
       interval: weekly
-    ignore:
-      - dependency-name: mcr.microsoft.com/devcontainers/typescript-node
-        update-types:
-          - version-update:semver-major

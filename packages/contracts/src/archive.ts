@@ -27,24 +27,30 @@ import {
 } from "./postgres-text.ts";
 
 const nonEmptyText = postgresTextSchema
-  .min(1, "字段不能为空。")
-  .max(4096, "字段不能超过 4096 个字符。")
-  .refine((value) => value.trim().length > 0, "字段不能为空。");
+  .min(1, "This field must not be empty.")
+  .max(4096, "This field must not exceed 4,096 characters.")
+  .refine((value) => value.trim().length > 0, "This field must not be empty.");
 
 const sourceKeySchema = z
   .object({
-    namespace: nonEmptyText.max(256, "信源命名空间不能超过 256 个字符。"),
-    key: nonEmptyText.max(1024, "信源对象键不能超过 1024 个字符。"),
+    namespace: nonEmptyText.max(
+      256,
+      "The source namespace must not exceed 256 characters.",
+    ),
+    key: nonEmptyText.max(
+      1024,
+      "The source key must not exceed 1,024 characters.",
+    ),
   })
   .strict();
 
-// JSON 整数必须能由 JavaScript Number 精确表示，避免读写时静默改值。
+// Require precisely representable JSON integers to prevent silent changes when reading or writing data.
 const jsonNumberSchema = z
   .number()
   .finite()
   .refine(
     (value) => !Number.isInteger(value) || Number.isSafeInteger(value),
-    "JSON 整数必须处于 JavaScript 安全整数范围内。",
+    "JSON integers must be within the JavaScript safe integer range.",
   );
 
 function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
@@ -118,7 +124,8 @@ function validateJsonValue(
       context.addIssue({
         code: "custom",
         path: [...path],
-        message: checked.error.issues[0]?.message ?? "JSON 数字无效。",
+        message:
+          checked.error.issues[0]?.message ?? "The JSON number is invalid.",
       });
     }
     return;
@@ -127,7 +134,7 @@ function validateJsonValue(
     context.addIssue({
       code: "custom",
       path: [...path],
-      message: "字段值必须是 JSON 数据。",
+      message: "The field value must be valid JSON.",
     });
     return;
   }
@@ -135,7 +142,7 @@ function validateJsonValue(
     context.addIssue({
       code: "custom",
       path: [...path],
-      message: "JSON 数据不能包含循环引用。",
+      message: "JSON values cannot contain circular references.",
     });
     return;
   }
@@ -147,7 +154,7 @@ function validateJsonValue(
         context.addIssue({
           code: "custom",
           path: [...path, index],
-          message: "JSON 数组不能包含空位。",
+          message: "JSON arrays cannot contain holes.",
         });
       } else {
         validateJsonValue(value[index], context, [...path, index], ancestors);
@@ -159,7 +166,7 @@ function validateJsonValue(
       context.addIssue({
         code: "custom",
         path: [...path],
-        message: "字段值必须是 JSON 对象。",
+        message: "The field value must be a JSON object.",
       });
     } else {
       for (const [key, nestedValue] of Object.entries(value)) {
@@ -173,17 +180,17 @@ function validateJsonValue(
 
 const jsonObjectBaseSchema = z.custom<Record<string, unknown>>(
   isPlainJsonObject,
-  { message: "字段必须是 JSON 对象。" },
+  { message: "This field must be a JSON object." },
 );
 const archiveJsonValueBaseSchema = z.custom<unknown>(isJsonValue, {
-  message: "字段值必须是 JSON 数据。",
+  message: "The field value must be valid JSON.",
 });
 export const archiveJsonValueSchema = archiveJsonValueBaseSchema.superRefine(
   (value, context) => {
     if (!isJsonValue(value)) {
       context.addIssue({
         code: "custom",
-        message: "字段值必须是 JSON 数据。",
+        message: "The field value must be valid JSON.",
       });
       return;
     }
@@ -210,14 +217,14 @@ registerPostgresJsonSchemaProjection(
   jsonObjectProjectionSchema,
 );
 
-/** 为含归档 JSON custom 节点的根 schema 绑定 Zod 原生 JSON Schema 投影。 */
+/** Attaches Zod's native JSON Schema projection to root schemas with custom archive JSON nodes. */
 export function withArchiveJsonSchemaProjection<T extends z.ZodType>(
   schema: T,
 ): T {
   return withPostgresJsonSchemaProjection(schema);
 }
 
-/** 使用 Zod 原生规则输出归档 JSON 的输入或输出 Schema。 */
+/** Generates the input or output schema for archive JSON using Zod's native rules. */
 export function toArchiveJsonSchema(
   schema: z.ZodType,
   io: "input" | "output",
@@ -229,20 +236,26 @@ const archiveRelationTargetInputSchema = z.union([
   z.object({ sourceKey: sourceKeySchema }).strict(),
   z
     .object({
-      sourceRef: nonEmptyText.max(4096, "外部来源引用不能超过 4096 个字符。"),
+      sourceRef: nonEmptyText.max(
+        4096,
+        "The external source reference must not exceed 4,096 characters.",
+      ),
     })
     .strict(),
 ]);
 
-/** 关系端点引用已归档对象，或显式标记为尚未归档的外部来源。 */
+/** A relationship endpoint identifies an archived item or explicitly references an external source that has yet to be archived. */
 export const archiveRelationStateSchema = withArchiveJsonSchemaProjection(
   z
     .object({
       from: sourceKeySchema,
       to: archiveRelationTargetInputSchema,
-      name: nonEmptyText.max(256, "关系名称不能超过 256 个字符。"),
+      name: nonEmptyText.max(
+        256,
+        "The relationship name must not exceed 256 characters.",
+      ),
       properties: jsonObjectSchema.optional(),
-      // true 表示删除 from 时沿 from -> to 级联；名称本身没有删除语义。
+      // Deletion follows the edge from source to target only when the cascade flag is true. The relationship name carries no deletion semantics.
       cascade: z.boolean(),
     })
     .strict()
@@ -251,7 +264,8 @@ export const archiveRelationStateSchema = withArchiveJsonSchemaProjection(
         context.addIssue({
           code: "custom",
           path: ["cascade"],
-          message: "外部来源引用不能声明内部对象级联。",
+          message:
+            "An external source reference cannot declare cascading deletion of archived items.",
         });
       }
     }),
@@ -261,7 +275,10 @@ export type ArchiveRelationState = z.infer<typeof archiveRelationStateSchema>;
 
 const archiveRelationInputSchema = z
   .object({
-    relationId: nonEmptyText.max(256, "关系标识不能超过 256 个字符。"),
+    relationId: nonEmptyText.max(
+      256,
+      "The relationship ID must not exceed 256 characters.",
+    ),
     value: archiveRelationStateSchema.nullable(),
   })
   .strict();
@@ -279,12 +296,15 @@ const archiveBodySchema = z
   })
   .strict()
   .refine((body) => Object.keys(body).length > 0, {
-    message: "正文至少需要提供一种表示。",
+    message: "Provide at least one representation of the content body.",
   });
 
 const archiveMissingSchema = z
   .object({
-    path: nonEmptyText.max(1024, "缺失字段路径不能超过 1024 个字符。"),
+    path: nonEmptyText.max(
+      1024,
+      "The missing field path must not exceed 1,024 characters.",
+    ),
     reason: nonEmptyText,
   })
   .strict();
@@ -301,27 +321,30 @@ const archiveCaptureSchema = z
       context.addIssue({
         code: "custom",
         path: ["missing"],
-        message: "部分资料必须说明缺失内容。",
+        message: "A partial capture must identify what is missing.",
       });
     }
     if (capture.completeness === "complete" && capture.missing.length > 0) {
       context.addIssue({
         code: "custom",
         path: ["missing"],
-        message: "完整资料不能声明缺失内容。",
+        message: "A complete capture cannot declare missing content.",
       });
     }
   });
 
 const archiveDiagnosticSchema = z
   .object({
-    code: nonEmptyText.max(128, "诊断代码不能超过 128 个字符。"),
+    code: nonEmptyText.max(
+      128,
+      "The diagnostic code must not exceed 128 characters.",
+    ),
     message: nonEmptyText,
     details: jsonObjectSchema.optional(),
   })
   .strict();
 
-// 将显式来源时刻规范为 UTC；字段缺省时不代造来源时间。
+// Normalize supplied source timestamps to UTC and preserve missing values.
 const timestampSchema = z.iso
   .datetime({ offset: true })
   .overwrite((value) => new Date(value).toISOString());
@@ -510,7 +533,8 @@ const archiveItemFieldsSchema = z
             context.addIssue({
               code: "custom",
               path: [index, "resourceId"],
-              message: "同一内容版本不能重复登记相同资源。",
+              message:
+                "A revision must not list the same resource more than once.",
             });
           }
           resourceIds.add(resource.resourceId);
@@ -544,7 +568,7 @@ function hasReceivedMaterial(item: {
 export const archiveItemStateSchema = withArchiveJsonSchemaProjection(
   archiveItemFieldsSchema.refine(hasReceivedMaterial, {
     path: ["body"],
-    message: "没有取得资料时不能创建空内容版本。",
+    message: "A revision requires captured content.",
   }),
 );
 
@@ -558,7 +582,7 @@ export const archiveItemInputSchema = withArchiveJsonSchemaProjection(
     .strict()
     .refine(hasReceivedMaterial, {
       path: ["body"],
-      message: "没有取得资料时不能创建空内容版本。",
+      message: "A revision requires captured content.",
     }),
 );
 
@@ -605,11 +629,16 @@ export type ArchiveItemInput<
 export const archiveSubmissionInputSchema = withArchiveJsonSchemaProjection(
   z
     .object({
-      requestId: nonEmptyText.max(256, "请求标识不能超过 256 个字符。"),
+      requestId: nonEmptyText.max(
+        256,
+        "The request ID must not exceed 256 characters.",
+      ),
       binId: binIdSchema,
-      runId: nonEmptyText.max(128, "run 标识不能超过 128 个字符。").optional(),
+      runId: nonEmptyText
+        .max(128, "The run ID must not exceed 128 characters.")
+        .optional(),
       sourceAdapterVersion: nonEmptyText
-        .max(256, "信源适配器版本不能超过 256 个字符。")
+        .max(256, "The source adapter version must not exceed 256 characters.")
         .optional(),
       observedAt: timestampSchema.optional(),
       items: z.array(archiveItemInputSchema).max(100),
@@ -621,7 +650,8 @@ export const archiveSubmissionInputSchema = withArchiveJsonSchemaProjection(
         context.addIssue({
           code: "custom",
           path: ["items"],
-          message: "归档提交至少需要包含一个条目或关系观察。",
+          message:
+            "An archive submission must contain at least one item or relationship observation.",
         });
       }
       const sourceKeys = new Set<string>();
@@ -634,7 +664,7 @@ export const archiveSubmissionInputSchema = withArchiveJsonSchemaProjection(
           context.addIssue({
             code: "custom",
             path: ["items", index, "sourceKey"],
-            message: "同一批资料不能重复提交相同信源键。",
+            message: "Source keys must be unique within a submission.",
           });
         }
         sourceKeys.add(identity);
@@ -645,7 +675,7 @@ export const archiveSubmissionInputSchema = withArchiveJsonSchemaProjection(
           context.addIssue({
             code: "custom",
             path: ["relations", index, "relationId"],
-            message: "同一批资料不能重复声明相同关系标识。",
+            message: "Relationship IDs must be unique within a submission.",
           });
         }
         relationIds.add(relation.relationId);
@@ -671,7 +701,7 @@ export const archiveResourceMediaTypeSchema = z
   .string()
   .regex(
     /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/u,
-    "媒体类型格式无效。",
+    "The media type has an invalid format.",
   );
 
 export const archiveResourceMetadataSchema = z
@@ -698,11 +728,11 @@ export const archiveResourceResolveInputSchema = z
           .object({
             namespace: nonEmptyText.max(
               256,
-              "信源命名空间不能超过 256 个字符。",
+              "The source namespace must not exceed 256 characters.",
             ),
             url: postgresTextSchema
-              .min(1, "媒体地址不能为空。")
-              .max(4096, "媒体地址不能超过 4096 个字符。"),
+              .min(1, "The media URL must not be empty.")
+              .max(4096, "The media URL must not exceed 4,096 characters."),
           })
           .strict(),
       )
@@ -750,7 +780,7 @@ export type ArchiveResourceResolveResult = z.infer<
   typeof archiveResourceResolveResultSchema
 >;
 
-// PostgreSQL BIGINT 序号以十进制文本传输，避免超出安全整数范围时舍入。
+// Transmit PostgreSQL BIGINT sequences as decimal strings to avoid rounding outside the safe integer range.
 export const archiveSequenceSchema = z.string().regex(/^[1-9][0-9]*$/u);
 // Keep the signed BIGINT boundary in the regex so it survives JSON Schema projection.
 const archiveSnapshotSequencePattern = new RegExp(
@@ -777,7 +807,7 @@ export const archiveSnapshotSequenceSchema = z
   .describe(
     "A decimal archive sequence between 0 and 9223372036854775807, inclusive.",
   );
-/** 读取在此已提交序号内所知的 current 视图或历史视图。 */
+/** Reads the current or historical view as of this committed archive sequence. */
 export const archiveSnapshotSchema = z
   .object({
     asOf: archiveSnapshotSequenceSchema,
@@ -875,7 +905,7 @@ const archiveRevisionSummarySchema = z
   })
   .strict();
 
-/** 成功提交的动态表示；重复请求仍由当前归档数据生成响应。 */
+/** Represents a successful submission. Replays build their response from current archive data. */
 export const archiveCommitSchema = withArchiveJsonSchemaProjection(
   z
     .object({
@@ -896,14 +926,14 @@ export const archiveCommitSchema = withArchiveJsonSchemaProjection(
 export const archiveItemDeletionResultSchema = z
   .object({
     itemId: archiveIdSchema,
-    /** 包含输入条目的完整删除集合，按条目 ID 排序。 */
+    /** Full deletion set, including the requested item, sorted by item ID. */
     deletedItemIds: z.array(archiveIdSchema).min(1),
     deletionSeq: archiveSnapshotSequenceSchema,
     deleted: z.literal(true),
   })
   .strict();
 
-/** 条目读取固定归档截点，并返回该点各 bin 的 current、版本与观察。 */
+/** Reads an item at a fixed archive cutoff and returns each bin's current view, revision, and observation at that point. */
 export const archiveItemReadSchema = withArchiveJsonSchemaProjection(
   z
     .object({
@@ -2035,23 +2065,21 @@ type ExtensionFilterFor<Value> =
     ? [NonNullable<Item>] extends [never]
       ? never
       : [NonNullable<Item>] extends [ArchiveExtensionScalar]
-        ?
-            | {
-                readonly op: "has";
-                readonly value: NonNullable<Item>;
-              }
-            | {
-                readonly op: "hasAny";
-                readonly values: readonly NonNullable<Item>[];
-              }
+        ? | {
+              readonly op: "has";
+              readonly value: NonNullable<Item>;
+            }
+          | {
+              readonly op: "hasAny";
+              readonly values: readonly NonNullable<Item>[];
+            }
         : never
     : NonNullable<Value> extends ArchiveExtensionScalar
-      ?
-          | { readonly op: "eq"; readonly value: NonNullable<Value> }
-          | {
-              readonly op: "in";
-              readonly values: readonly NonNullable<Value>[];
-            }
+      ? | { readonly op: "eq"; readonly value: NonNullable<Value> }
+        | {
+            readonly op: "in";
+            readonly values: readonly NonNullable<Value>[];
+          }
       : never;
 type ExtensionFiltersFor<TExtensions extends object> = {
   readonly [Field in keyof TExtensions]?: ExtensionFilterFor<
@@ -2113,7 +2141,7 @@ export type ArchiveOperations = {
   submitArchive(
     input: ArchiveSubmissionInput,
   ): Promise<ArchiveOperation<ArchiveCommit>>;
-  /** 删除输入条目及沿各 bin 当前未撤回级联声明并集可达的对象；结果按 ID 排序并包含输入条目。 */
+  /** Deletes the requested item and everything reachable through active cascade relationships across all bins. Returns all deleted IDs sorted by item ID. */
   deleteArchiveItem(
     itemId: string,
   ): Promise<ArchiveOperation<ArchiveItemDeletionResult>>;

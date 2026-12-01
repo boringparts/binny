@@ -18,7 +18,7 @@ async function checkPublicBinContract(): Promise<void> {
     }
   }
 
-  // @ts-expect-error bin 只能由运行器首次心跳自注册。
+  // @ts-expect-error Only the first runtime heartbeat may register a bin.
   void client.bins.$post({ json: { id: binId } });
 
   const lookup = await client.bins[":binId"].$get({ param: { binId } });
@@ -31,13 +31,13 @@ async function checkPublicBinContract(): Promise<void> {
       void bin.execution.environment.kind;
       void bin.execution.environment.browser.power.status;
     }
-    // @ts-expect-error 执行器状态使用公开的判别联合。
+    // @ts-expect-error Runtime state uses the public discriminated union.
     void bin.execution.isOnline;
     // @ts-expect-error bin detail does not inline the adapter declaration.
     void bin.sourceAdapter;
     // @ts-expect-error Bin detail does not inline the source-state payload.
     void bin.sourceStateSnapshot.sync;
-    // @ts-expect-error bin 标识类型为字符串。
+    // @ts-expect-error The bin ID must be a string.
     const invalidBinId: number = bin.id;
     void invalidBinId;
   } else if (lookup.status === 404) {
@@ -105,7 +105,7 @@ async function checkPublicBinContract(): Promise<void> {
 
   void client.bins[":binId"].actions.$get({
     param: { binId },
-    // @ts-expect-error 动作发现只接受声明的 action 查询字段。
+    // @ts-expect-error Action discovery accepts only the declared action query parameter.
     query: { action: "collect", invented: true },
   });
 
@@ -118,20 +118,20 @@ async function checkPublicBinContract(): Promise<void> {
   } else if (updated.status === 400 || updated.status === 409) {
     const failure = await updated.json();
     void failure.error.code;
-    // @ts-expect-error 错误响应不包含未声明字段。
+    // @ts-expect-error Error responses omit undeclared fields.
     void failure.error.detail;
   }
 
   void client.bins[":binId"].$patch({
     param: { binId },
-    // @ts-expect-error 普通调用者不能替换运行器登记的适配器声明。
+    // @ts-expect-error Public callers cannot replace the adapter manifest registered by a runtime.
     json: { sourceAdapter: {} },
   });
-  // @ts-expect-error 未知路由不能被客户端接受。
+  // @ts-expect-error The client rejects unknown routes.
   void client.unknown.$get();
-  // @ts-expect-error 此路由没有 DELETE 方法。
+  // @ts-expect-error This route has no DELETE method.
   void client.bins.$delete();
-  // @ts-expect-error binId 是必填路径参数。
+  // @ts-expect-error binId is a required path parameter.
   void client.bins[":binId"].$get({ param: {} });
 }
 
@@ -188,9 +188,9 @@ async function checkPublicManualRunContract(): Promise<void> {
     const invalidAbortCause: "network_reset" | undefined =
       run.result?.error?.abortCause;
     void invalidAbortCause;
-    // @ts-expect-error 动态动作输出不能在通用运行类型中假定具体结构。
+    // @ts-expect-error The generic run type cannot assume a shape for dynamic action output.
     void run.result?.output.availability;
-    // @ts-expect-error 触发成功响应不包含错误封装。
+    // @ts-expect-error A successful trigger response has no error envelope.
     void run.error;
   } else if (
     triggered.status === 400 ||
@@ -199,7 +199,7 @@ async function checkPublicManualRunContract(): Promise<void> {
   ) {
     const failure = await triggered.json();
     void failure.error.code;
-    // @ts-expect-error 错误响应不包含运行标识。
+    // @ts-expect-error The error response has no run ID.
     void failure.runId;
   }
 
@@ -226,16 +226,16 @@ async function checkPublicManualRunContract(): Promise<void> {
 
   void client.bins[":binId"].runtime.runs.claim.$post({
     param: { binId },
-    // @ts-expect-error 其他字段合法时，领取请求仍必须提供 runtimeId。
+    // @ts-expect-error A claim requires runtimeId even when all other fields are valid.
     json: {},
   });
   void client.bins[":binId"].runs.$post({
     param: { binId },
-    // @ts-expect-error 动作合法时，params 仍必须为 JSON 对象。
+    // @ts-expect-error params must be a JSON object even when the action is valid.
     json: { action: "collect", params: ["invalid"] },
   });
   void client.bins[":binId"].runs.$post({
-    // @ts-expect-error 触发运行必须提供 binId 路径参数。
+    // @ts-expect-error Triggering a run requires the binId path parameter.
     param: {},
     json: { action: "collect", params: { limit: 20 } },
   });
@@ -284,7 +284,7 @@ async function checkPublicManualRunCancellationContract(): Promise<void> {
   ) {
     const error = await response.json();
     void error.error.code;
-    // @ts-expect-error 取消失败响应不能读取运行数据。
+    // @ts-expect-error A failed cancellation response exposes no run data.
     void error.runId;
   }
 }
@@ -337,7 +337,7 @@ async function checkPublicScheduleContract(): Promise<void> {
 
   void client.bins[":binId"].schedules.$post({
     param: { binId },
-    // @ts-expect-error 重叠策略只接受 queue 或 skip。
+    // @ts-expect-error The overlap policy accepts only queue or skip.
     json: { ...createInput, overlapPolicy: "parallel" },
   });
 
@@ -503,9 +503,9 @@ async function checkPublicArchiveContract(): Promise<void> {
       | "changed");
     void (revisionDiff.resources.added satisfies readonly string[]);
     void (revisionDiff.hasChanges satisfies boolean);
-    // @ts-expect-error hasChanges 不能当作文本输出。
+    // @ts-expect-error hasChanges is a boolean.
     void (revisionDiff.hasChanges satisfies string);
-    // @ts-expect-error 差异响应不暴露任意 JSON Patch 操作。
+    // @ts-expect-error The diff response does not expose arbitrary JSON Patch operations.
     void revisionDiff.operations;
   } else if (
     revisionDiffResponse.status === 400 ||
@@ -514,16 +514,16 @@ async function checkPublicArchiveContract(): Promise<void> {
   ) {
     const revisionDiffError = await revisionDiffResponse.json();
     void (revisionDiffError.error.code satisfies string);
-    // @ts-expect-error 错误代码不是任意类型或数字。
+    // @ts-expect-error Error codes must belong to the declared string union.
     void (revisionDiffError.error.code satisfies number);
-    // @ts-expect-error 归档差异错误不包含成功响应的字段集合。
+    // @ts-expect-error Archive diff errors omit the success response fields.
     void revisionDiffError.fields;
   }
 
   void client.archives.revisions[":firstRevisionId"].diff[
     ":secondRevisionId"
   ].$get({
-    // @ts-expect-error 两个版本标识都是必填路径参数。
+    // @ts-expect-error Both revision IDs are required path parameters.
     param: { firstRevisionId: "650e8400-e29b-41d4-a716-446655440000" },
   });
 
@@ -538,7 +538,7 @@ async function checkPublicArchiveContract(): Promise<void> {
           sourcePublishedAt: null,
           sourceModifiedAt: null,
           extensions: {},
-          body: { text: "正文" },
+          body: { text: "Content body" },
           capture: {
             scope: { feed: "main" },
             completeness: "complete",
@@ -585,7 +585,7 @@ async function checkPublicArchiveContract(): Promise<void> {
   if (deletion.status === 200) {
     const deletionResult = await deletion.json();
     void (deletionResult.deletedItemIds satisfies readonly string[]);
-    // @ts-expect-error 删除结果中的条目标识为字符串。
+    // @ts-expect-error Item IDs in deletion results are strings.
     void (deletionResult.deletedItemIds satisfies readonly number[]);
   }
 
@@ -610,7 +610,7 @@ async function checkPublicArchiveContract(): Promise<void> {
     if (event?.kind === "item") void event.sourceModifiedAt;
     if (event?.kind === "relation" && event.status === "observed")
       void event.state.cascade;
-    // @ts-expect-error 时间线事件不提供状态哈希字段。
+    // @ts-expect-error Timeline events do not expose a state hash.
     void event?.stateHash;
   } else if (
     timeline.status === 400 ||
@@ -920,27 +920,27 @@ async function checkPublicArchiveContract(): Promise<void> {
     if (relation?.status === "observed") void relation.state.properties?.rank;
   }
 
-  // @ts-expect-error 未知归档路由不能由正式客户端调用。
+  // @ts-expect-error The production client rejects unknown archive routes.
   void client.archives.unknown.$get();
-  // @ts-expect-error 归档提交只接受正式契约声明的请求字段。
+  // @ts-expect-error Archive submissions accept only the request fields declared in the contract.
   void client.archives.$post({ json: { requestId: 7 } });
-  // @ts-expect-error itemId 是必填路径参数。
+  // @ts-expect-error itemId is a required path parameter.
   void client.archives.items[":itemId"].$get({ param: {} });
-  // @ts-expect-error revision 路由没有 POST 方法。
+  // @ts-expect-error The revision route has no POST method.
   void client.archives.revisions[":revisionId"].$post();
   void client.archives.items[":itemId"].$get({
     param: { itemId: "650e8400-e29b-41d4-a716-446655440000" },
-    // @ts-expect-error asOf 使用十进制文本，不能由 JavaScript number 传输。
+    // @ts-expect-error asOf travels as a decimal string to preserve precision.
     query: { asOf: 12 },
   });
   void client.archives.items[":itemId"].timeline.$get({
     param: { itemId: "650e8400-e29b-41d4-a716-446655440000" },
-    // @ts-expect-error 页大小也是传输查询字符串。
+    // @ts-expect-error The page size travels as a query string.
     query: { limit: 20 },
   });
   void client.archives.items[":itemId"].relations.$get({
     param: { itemId: "650e8400-e29b-41d4-a716-446655440000" },
-    // @ts-expect-error 关系方向与页大小必须使用声明的查询字符串。
+    // @ts-expect-error Relationship direction and page size must use the declared query strings.
     query: { direction: "outgoing", binId: "rss-main", limit: 20 },
   });
   void client.archives.$post({
@@ -953,7 +953,7 @@ async function checkPublicArchiveContract(): Promise<void> {
           relationId: "rss:bad-relation",
           value: {
             from: { namespace: "rss.example", key: "entry/7" },
-            // @ts-expect-error 端点必须为信源键或显式源引用。
+            // @ts-expect-error An endpoint requires a source key or an explicit source reference.
             to: "entry/8",
             name: "reply",
             cascade: false,
@@ -962,7 +962,7 @@ async function checkPublicArchiveContract(): Promise<void> {
       ],
     },
   });
-  // @ts-expect-error commit 路由没有 POST 方法。
+  // @ts-expect-error The commit route has no POST method.
   void client.archives.commits[":commitId"].$post();
 }
 
@@ -995,7 +995,7 @@ async function checkPublicServiceDiscoveryContract(): Promise<void> {
     void searchSchema;
   }
 
-  // @ts-expect-error 未声明的服务发现路由不能由正式客户端调用。
+  // @ts-expect-error The production client rejects undeclared service discovery routes.
   void client.meta.unknown.$get();
 }
 

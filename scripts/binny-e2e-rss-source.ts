@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
 
+import { builtinSourceResponse } from "./binny-e2e-builtin-sources.ts";
+
 const photoBytes = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gQAAAABJRU5ErkJggg==",
   "base64",
@@ -21,6 +23,8 @@ let articleFeedScenario:
   | "gap-fingerprint-updated" = "standard";
 let brokenArticleAvailable = false;
 let documentVersion = 1;
+let builtinVersion: 1 | 2 = 1;
+let crossBinPaperVersion: 1 | 2 = 1;
 let atomTextMode: "text" | "html" = "text";
 let temporaryAvailable = false;
 let photoAvailable = true;
@@ -56,6 +60,8 @@ function state(): unknown {
     articleFeedScenario,
     brokenArticleAvailable,
     documentVersion,
+    builtinVersion,
+    crossBinPaperVersion,
     photoBytes: photoBytes.toString("base64"),
     audioBytes: audioBytes.toString("base64"),
     ...(heldFeedPath === undefined ? {} : { heldFeedPath }),
@@ -100,6 +106,20 @@ function updateState(value: unknown): boolean {
     "documentVersion" in updates &&
     (!Number.isSafeInteger(updates.documentVersion) ||
       Number(updates.documentVersion) < 1)
+  ) {
+    return false;
+  }
+  if (
+    "builtinVersion" in updates &&
+    updates.builtinVersion !== 1 &&
+    updates.builtinVersion !== 2
+  ) {
+    return false;
+  }
+  if (
+    "crossBinPaperVersion" in updates &&
+    updates.crossBinPaperVersion !== 1 &&
+    updates.crossBinPaperVersion !== 2
   ) {
     return false;
   }
@@ -153,6 +173,15 @@ function updateState(value: unknown): boolean {
   }
   if (updates.documentVersion !== undefined)
     documentVersion = Number(updates.documentVersion);
+  if (updates.builtinVersion === 1 || updates.builtinVersion === 2) {
+    builtinVersion = updates.builtinVersion;
+  }
+  if (
+    updates.crossBinPaperVersion === 1 ||
+    updates.crossBinPaperVersion === 2
+  ) {
+    crossBinPaperVersion = updates.crossBinPaperVersion;
+  }
   if (updates.atomTextMode === "text" || updates.atomTextMode === "html") {
     atomTextMode = updates.atomTextMode;
   }
@@ -230,6 +259,7 @@ const articleSourceOrigin = "http://rss-e2e-source:8081";
 function articleSourceResponse(pathname: string):
   | {
       readonly status?: number;
+      readonly headers?: Readonly<Record<string, string>>;
       readonly mediaType: string;
       readonly body: string;
     }
@@ -313,6 +343,45 @@ function articleSourceResponse(pathname: string):
       ].join("\n"),
     };
   }
+  if (pathname === "/openai/security/advisories/") {
+    const title = `OpenAI Security Advisory CVE-2025-59532 ${String(version)}`;
+    return html(`<!doctype html><html><head><title>OpenAI Security Advisories</title></head><body><main>
+      <a href="/openai/security/advisories/codex-cli-rce-cve-2025-59532/">${title}</a>
+    </main></body></html>`);
+  }
+  if (
+    pathname === "/openai/security/advisories/codex-cli-rce-cve-2025-59532/"
+  ) {
+    const title = `OpenAI Security Advisory CVE-2025-59532 ${String(version)}`;
+    const updatedRow =
+      version === 2
+        ? "<tr><td>November 5, 2026</td><td>Updated advisory mitigation guidance, version 2.</td></tr>"
+        : "";
+    return html(`<!doctype html><html><head>
+      <title>${title} | OpenAI</title>
+      <link rel="canonical" href="${articleSourceOrigin}/openai/security/advisories/codex-cli-rce-cve-2025-59532/" />
+    </head><body><main><article>
+      <div data-article-hero-copy-region="meta">
+        <p class="text-meta text-primary-100">October 30, 2026</p>
+        <a href="/news/security/">Security</a>
+      </div>
+      <h1>${title}</h1>
+      <p>Advisory body analyzing command injection mitigation in Codex CLI, version ${String(version)}.</p>
+      <h2><div><p>Affected products &amp; versions</p></div></h2>
+      <div><table>
+        <thead><tr><th>Vendor</th><th>Product</th><th>Affected versions</th></tr></thead>
+        <tbody><tr><td>OpenAI</td><td>Codex CLI</td><td>0.2.0–0.38.0</td></tr></tbody>
+      </table></div>
+      <div><h2 id="workarounds-mitigations"><div><p>Mitigations</p></div></h2></div>
+      <div><ul><li>Update Codex CLI to version 0.39.0 or later.</li></ul></div>
+      <h2><div><p>Publication and revision history</p></div></h2>
+      <div><table><tbody>
+        <tr><td>September 22, 2025</td><td>Original publication of the CVE record</td></tr>
+        <tr><td>October 30, 2026</td><td>Publication on openai.com.</td></tr>
+        ${updatedRow}
+      </tbody></table></div>
+    </article></main></body></html>`);
+  }
   if (pathname === "/anthropic/news") {
     const title = `Anthropic Safety Release ${String(version)}`;
     return html(`<!doctype html><html><head><title>Anthropic News</title></head><body>
@@ -330,6 +399,63 @@ function articleSourceResponse(pathname: string):
       <meta property="article:published_time" content="2026-10-10T09:15:00-04:00" />
       <meta property="article:modified_time" content="2026-10-${version === 1 ? "12" : "13"}T10:45:00-04:00" />
     </head><body><main><article>${articleBody(title)}</article></main></body></html>`);
+  }
+  if (pathname === "/anthropic/legal") {
+    const title = `Anthropic Consumer Terms ${String(version)}`;
+    return html(`<!doctype html><html><head><title>Anthropic Legal</title></head><body><main>
+      <a href="/anthropic/legal/consumer-terms">${title}</a>
+    </main></body></html>`);
+  }
+  if (pathname === "/anthropic/legal/consumer-terms") {
+    const title = `Anthropic Consumer Terms ${String(version)}`;
+    const effectiveDay = version === 1 ? "1" : "2";
+    const effectiveIso = version === 1 ? "2026-11-01" : "2026-11-02";
+    return html(`<!doctype html><html><head>
+      <title>${title} | Anthropic</title>
+      <meta name="effective-date" content="${effectiveIso}" />
+    </head><body><main><article>
+      <h1>${title}</h1>
+      <p>Effective November ${effectiveDay}, 2026.</p>
+      <p>Substantive Anthropic Consumer Terms legal clauses, version ${String(version)}.</p>
+    </article></main></body></html>`);
+  }
+  if (pathname === "/anthropic/advisories") {
+    const title = `Claude Code Advisory GHSA-jh7p-qr78-84p7 ${String(version)}`;
+    return html(`<!doctype html><html><head><title>Security Advisories</title></head><body><main>
+      <div class="Box-row">
+        <a href="/anthropic/advisories/GHSA-jh7p-qr78-84p7">${title}</a>
+      </div>
+    </main></body></html>`);
+  }
+  if (pathname === "/anthropic/advisories/GHSA-jh7p-qr78-84p7") {
+    const title = `Claude Code Advisory GHSA-jh7p-qr78-84p7 ${String(version)}`;
+    const updatedDay = version === 1 ? "15" : "16";
+    return html(`<!doctype html><html><head><title>${title}</title></head><body><main>
+      <h1>${title}</h1>
+      <div>Published <relative-time datetime="2026-10-15T12:00:00Z">Oct 15, 2026</relative-time></div>
+      <div>Updated <relative-time datetime="2026-10-${updatedDay}T14:00:00Z">Oct ${updatedDay}, 2026</relative-time></div>
+      <div class="Box-row">
+        <div>
+          <h2 class="text-small color-fg-muted mb-1">Package</h2>
+          <div><span><svg><title>npm</title></svg></span><span class="f4 color-fg-default">@anthropic-ai/claude-code</span><span>(<a>npm</a>)</span></div>
+        </div>
+        <div>
+          <h2 class="text-small color-fg-muted mb-1">Affected versions</h2>
+          <div>&lt; v2.0.65</div>
+        </div>
+        <div>
+          <h2 class="text-small color-fg-muted mb-1">Patched versions</h2>
+          <div>v2.0.65</div>
+        </div>
+        <div>
+          <h2 class="text-small color-fg-muted mb-1">Severity</h2>
+          <div>High</div>
+        </div>
+      </div>
+      <div class="markdown-body">
+        <p>Advisory details for CVE-2025-64755 in Claude Code, version ${String(version)}.</p>
+      </div>
+    </main></body></html>`);
   }
   if (pathname === "/google/ai/feed.xml") {
     const gapItems =
@@ -375,9 +501,57 @@ function articleSourceResponse(pathname: string):
             published: "Tue, 03 Nov 2026 12:00:00 +0530",
             category: "Research",
           })}
+          ${rssItem({
+            id: "urn:binny:google:shared-launch",
+            title: `Google Shared Gemini Launch ${String(version)}`,
+            path: "/google/blog/shared-launch",
+            published: "Tue, 03 Nov 2026 16:00:00 +0000",
+            category: "AI",
+          })}
           ${gapItems}
         </channel></rss>`,
     };
+  }
+  if (pathname === "/google/deepmind/feed.xml") {
+    return {
+      mediaType: "application/rss+xml; charset=utf-8",
+      body: `<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel><title>Google DeepMind</title>
+          ${rssItem({
+            id: "urn:binny:deepmind:shared-launch",
+            title: `Google Shared Gemini Launch ${String(version)}`,
+            path: "/google/deepmind/shared-launch",
+            published: "Tue, 03 Nov 2026 16:00:00 +0000",
+            category: "DeepMind",
+          })}
+        </channel></rss>`,
+    };
+  }
+  if (pathname === "/google/deepmind/shared-launch") {
+    return {
+      status: 302,
+      headers: {
+        location: `${articleSourceOrigin}/google/blog/shared-launch`,
+      },
+      mediaType: "text/plain; charset=utf-8",
+      body: "Redirecting to canonical Google Blog article",
+    };
+  }
+  if (pathname === "/google/blog/shared-launch") {
+    const title = `Google Shared Gemini Launch ${String(version)}`;
+    return html(`<!doctype html><html lang="en"><head><title>${title}</title>
+      <link rel="canonical" href="${articleSourceOrigin}/google/blog/shared-launch" />
+      <script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        headline: title,
+        datePublished: "2026-11-03T16:00:00Z",
+        dateModified: `2026-11-0${version === 1 ? "4" : "5"}T11:00:00Z`,
+        author: { "@type": "Person", name: "Google DeepMind Team" },
+        articleSection: "AI",
+        inLanguage: "en",
+      })}</script>
+    </head><body><article class="uni-blog-article">${articleBody(title)}</article></body></html>`);
   }
   if (pathname === "/google/ai/article") {
     const title = `Google AI Research ${String(version)}`;
@@ -823,6 +997,26 @@ const server = createServer((request, response) => {
       pathname.startsWith("/kimi/") ||
       pathname.startsWith("/minimax/") ||
       pathname.startsWith("/qoder/") ||
+      pathname.startsWith("/ithome/") ||
+      pathname.startsWith("/36kr/") ||
+      pathname.startsWith("/newsflashes/") ||
+      pathname.startsWith("/p/") ||
+      pathname.startsWith("/cnbeta/") ||
+      pathname.startsWith("/sina-tech/") ||
+      pathname.startsWith("/cnbc-tech/") ||
+      pathname.startsWith("/meta/") ||
+      pathname.startsWith("/arxiv/") ||
+      pathname.startsWith("/abs/") ||
+      pathname.startsWith("/html/") ||
+      pathname.startsWith("/pdf/") ||
+      pathname.startsWith("/github-releases/") ||
+      pathname.startsWith("/sec-edgar/") ||
+      pathname.startsWith("/submissions/") ||
+      pathname.startsWith("/Archives/") ||
+      pathname.startsWith("/bis/") ||
+      pathname.startsWith("/api/v1/documents") ||
+      pathname.startsWith("/eu-ai-act/") ||
+      pathname.startsWith("/cisa-kev/") ||
       pathname === "/blog" ||
       pathname === "/blog/qoder-source-adapter-e2e" ||
       pathname === "/blog/runtime-guide.md"
@@ -842,11 +1036,15 @@ const server = createServer((request, response) => {
       try {
         value = await readJson(request);
       } catch {
-        sendJson(response, 400, { error: "受控信源状态请求不是有效 JSON。" });
+        sendJson(response, 400, {
+          error: "The controlled source state request must be valid JSON.",
+        });
         return;
       }
       if (!updateState(value)) {
-        sendJson(response, 400, { error: "受控信源状态请求格式无效。" });
+        sendJson(response, 400, {
+          error: "The controlled source state request has an invalid shape.",
+        });
         return;
       }
       sendJson(response, 200, state());
@@ -862,16 +1060,48 @@ const server = createServer((request, response) => {
       const sourceResponse:
         | {
             readonly status?: number;
+            readonly headers?: Readonly<Record<string, string>>;
             readonly mediaType: string;
-            readonly body: string;
+            readonly body: string | Buffer;
+            readonly etag?: string;
+            readonly lastModified?: string;
           }
         | undefined =
+        builtinSourceResponse(
+          pathname,
+          builtinVersion,
+          articleSourceOrigin,
+          crossBinPaperVersion,
+        ) ??
         qoderSourceResponse(pathname) ??
         documentSourceResponse(pathname) ??
         articleSourceResponse(pathname);
       if (sourceResponse !== undefined) {
+        if (
+          sourceResponse.etag !== undefined ||
+          sourceResponse.lastModified !== undefined
+        ) {
+          sendFeed(
+            request,
+            response,
+            {
+              ...(sourceResponse.etag === undefined
+                ? {}
+                : { etag: sourceResponse.etag }),
+              ...(sourceResponse.lastModified === undefined
+                ? {}
+                : { lastModified: sourceResponse.lastModified }),
+            },
+            sourceResponse.mediaType,
+            typeof sourceResponse.body === "string"
+              ? sourceResponse.body
+              : sourceResponse.body.toString("latin1"),
+          );
+          return;
+        }
         response.writeHead(sourceResponse.status ?? 200, {
           "content-type": sourceResponse.mediaType,
+          ...sourceResponse.headers,
         });
         response.end(sourceResponse.body);
         return;
@@ -994,7 +1224,10 @@ const server = createServer((request, response) => {
   })().catch((error: unknown) => {
     if (!response.headersSent) {
       sendJson(response, 500, {
-        error: error instanceof Error ? error.message : "受控信源内部错误。",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Internal error in the controlled source.",
       });
     } else {
       response.destroy(error instanceof Error ? error : undefined);
@@ -1004,6 +1237,6 @@ const server = createServer((request, response) => {
 
 const port = Number(process.env.BINNY_RSS_SOURCE_PORT ?? "8081");
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-  throw new Error("受控 RSS 信源端口配置无效。");
+  throw new Error("The controlled RSS source port is invalid.");
 }
 server.listen(port, "0.0.0.0");

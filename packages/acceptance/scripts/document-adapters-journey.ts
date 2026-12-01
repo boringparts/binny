@@ -613,6 +613,196 @@ async function readRevision(
   );
 }
 
+function buildSearchTimeWindow(
+  sourceTime: unknown,
+): Record<string, unknown> | undefined {
+  if (
+    typeof sourceTime !== "object" ||
+    sourceTime === null ||
+    !("precision" in sourceTime) ||
+    !("value" in sourceTime) ||
+    typeof (sourceTime as { value?: unknown }).value !== "string"
+  ) {
+    return undefined;
+  }
+  const { precision, value, timeZone } = sourceTime as {
+    readonly precision: string;
+    readonly value: string;
+    readonly timeZone?: string;
+  };
+  if (precision === "instant") {
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return undefined;
+    return {
+      field: "sourcePublishedAt",
+      from: new Date(ms - 1000).toISOString(),
+      until: new Date(ms + 1000).toISOString(),
+      review: "certain",
+    };
+  }
+  if (precision === "day" && /^\d{4}-\d{2}-\d{2}$/u.test(value)) {
+    const [y, m, d] = value.split("-").map(Number);
+    const fromDate =
+      typeof timeZone === "string" && timeZone.length > 0
+        ? value
+        : new Date(Date.UTC(y!, m! - 1, d! - 1)).toISOString().slice(0, 10);
+    const untilDate = new Date(
+      Date.UTC(
+        y!,
+        m! - 1,
+        typeof timeZone === "string" && timeZone.length > 0 ? d! + 1 : d! + 2,
+      ),
+    )
+      .toISOString()
+      .slice(0, 10);
+    return {
+      field: "sourcePublishedAt",
+      from: fromDate,
+      until: untilDate,
+      timeZone:
+        typeof timeZone === "string" && timeZone.length > 0 ? timeZone : "UTC",
+      review: "certain",
+    };
+  }
+  return undefined;
+}
+
+async function verifyArchiveSearchAndBatchRead(
+  binId: string,
+  expectedItems: readonly {
+    readonly itemId: string;
+    readonly revisionId: string;
+    readonly title: string;
+    readonly bodyMarker: string;
+    readonly sourcePublishedAt?: unknown;
+  }[],
+  cli: Cli,
+): Promise<void> {
+  const searchPage = data<{
+    readonly results: readonly {
+      readonly itemId: string;
+      readonly title: string | null;
+      readonly matches: readonly {
+        readonly binId: string;
+        readonly revisionId: string;
+        readonly archiveSeq: string;
+      }[];
+    }[];
+  }>(
+    await cli([
+      "archive",
+      "search",
+      "--query",
+      JSON.stringify({ bins: [binId], limit: 50 }),
+    ]),
+    "found",
+  );
+
+  for (const expected of expectedItems) {
+    const timeWindow = buildSearchTimeWindow(expected.sourcePublishedAt);
+    if (timeWindow === undefined) continue;
+    const windowedPage = data<{
+      readonly results: readonly {
+        readonly itemId: string;
+        readonly matches: readonly {
+          readonly binId: string;
+          readonly revisionId: string;
+        }[];
+      }[];
+    }>(
+      await cli([
+        "archive",
+        "search",
+        "--query",
+        JSON.stringify({ bins: [binId], timeWindow, limit: 50 }),
+      ]),
+      "found",
+    );
+    const windowedHit = windowedPage.results.find(
+      (entry) => entry.itemId === expected.itemId,
+    );
+    assert.ok(
+      windowedHit?.matches.some(
+        (m) => m.binId === binId && m.revisionId === expected.revisionId,
+      ),
+      `timeWindow search for ${binId} missed ${expected.itemId} (${JSON.stringify(timeWindow)}).`,
+    );
+    break;
+  }
+
+  const references: {
+    readonly itemId: string;
+    readonly binId: string;
+    readonly revisionId: string;
+    readonly archiveSeq: string;
+  }[] = [];
+  for (const expected of expectedItems) {
+    const hit = searchPage.results.find(
+      (entry) => entry.itemId === expected.itemId,
+    );
+    assert.ok(
+      hit !== undefined,
+      `archive search for ${binId} missed item ${expected.itemId}.`,
+    );
+    assert.equal(hit.title, expected.title);
+    const match = hit.matches.find(
+      (candidate) =>
+        candidate.binId === binId &&
+        candidate.revisionId === expected.revisionId,
+    );
+    assert.ok(
+      match !== undefined,
+      `archive search for ${binId} missed revision ${expected.revisionId} on ${expected.itemId}.`,
+    );
+    references.push({
+      itemId: hit.itemId,
+      binId: match.binId,
+      revisionId: match.revisionId,
+      archiveSeq: match.archiveSeq,
+    });
+  }
+
+  const batchRead = data<{
+    readonly results: readonly {
+      readonly index: number;
+      readonly status: string;
+      readonly revision?: {
+        readonly revisionId: string;
+        readonly state: {
+          readonly title: string | null;
+          readonly body?: {
+            readonly markdown?: string;
+            readonly text?: string;
+          };
+        };
+      };
+    }[];
+  }>(
+    await cli([
+      "archive",
+      "batch-read",
+      "--references",
+      JSON.stringify(references),
+    ]),
+    "read",
+  );
+  assert.equal(batchRead.results.length, expectedItems.length);
+  for (const [index, expected] of expectedItems.entries()) {
+    const entry = batchRead.results[index];
+    assert.ok(entry !== undefined);
+    assert.equal(entry.index, index);
+    assert.equal(entry.status, "readable");
+    assert.equal(entry.revision?.revisionId, expected.revisionId);
+    assert.equal(entry.revision?.state.title, expected.title);
+    const bodyText =
+      entry.revision?.state.body?.markdown ??
+      entry.revision?.state.body?.text ??
+      "";
+    assert.match(bodyText, new RegExp(expected.bodyMarker, "u"));
+    assert.match(bodyText, /version 2/u);
+  }
+}
+
 async function assertQoderRejectsUndeclaredExtension(
   baseUrl: string,
   sourceAdapterVersion: string,
@@ -721,234 +911,260 @@ export async function runDocumentAdaptersJourney(options: {
           options.adapterIds!.includes(adapter.adapterId),
         );
 
+  const services = selectedAdapters.map(({ runtimeService }) => runtimeService);
   // Start these runtimes with their journey so earlier checks cannot idle them out.
   await options.compose([
     "up",
     "--detach",
     "--no-deps",
     "--no-build",
-    ...selectedAdapters.map(({ runtimeService }) => runtimeService),
+    ...services,
   ]);
-  for (const adapter of selectedAdapters) {
-    const registered = await options.fetchRegisteredBin(
-      options.baseUrl,
-      adapter.binId,
-    );
-    assert.equal(registered.id, adapter.binId);
-    assert.equal(registered.sourceAdapterId, adapter.sourceAdapterId);
-
-    const configured = data<{ readonly id: string }>(
-      await options.cli([
-        "bin",
-        "update",
+  try {
+    for (const adapter of selectedAdapters) {
+      const registered = await options.fetchRegisteredBin(
+        options.baseUrl,
         adapter.binId,
-        "--identity",
-        adapter.identityId,
-        "--config",
-        JSON.stringify(adapter.config(options.source.baseUrl)),
-      ]),
-      "updated",
-    );
-    assert.equal(configured.id, adapter.binId);
-    await options.waitForRuntimeHealth(adapter.runtimeService);
-    const manifest = await runtimeManifest(
-      options.compose,
-      adapter.runtimeService,
-    );
-    assertManifest(adapter, manifest);
-    assert.equal(registered.sourceAdapterVersion, manifest.version);
-    await options.waitForRuntime(options.baseUrl, adapter.binId);
-  }
-
-  const qoder = selectedAdapters.find(
-    (adapter) => adapter.adapterId === "qoder",
-  );
-  if (qoder !== undefined) {
-    const registered = await options.fetchRegisteredBin(
-      options.baseUrl,
-      qoder.binId,
-    );
-    await assertQoderRejectsUndeclaredExtension(
-      options.baseUrl,
-      registered.sourceAdapterVersion,
-    );
-  }
-
-  for (const adapter of selectedAdapters) {
-    const expected = expectedStates(adapter.adapterId);
-    await options.source.setDocumentVersion(1);
-
-    const baseline = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(baseline).length, 0);
-
-    const initial = await runAction(
-      adapter.binId,
-      "collect",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(initial).length, expected.length);
-    const itemIds = new Map<string, string>();
-    const firstRevisionIds = new Map<string, string>();
-    for (const source of expected) {
-      const committed = await committedItem(initial, source, options.cli);
-      const compoundKey = source.namespace + "\n" + source.key;
-      itemIds.set(compoundKey, committed.itemId);
-      firstRevisionIds.set(compoundKey, committed.revisionId);
-      const item = await readItem(committed.itemId, options.cli);
-      assert.equal(item.sourceKey.namespace, source.namespace);
-      assert.equal(item.sourceKey.key, source.key);
-      const view = item.views.find(
-        (candidate) => candidate.binId === adapter.binId,
       );
-      assert.ok(view);
-      assertState(view.state, source, 1);
+      assert.equal(registered.id, adapter.binId);
+      assert.equal(registered.sourceAdapterId, adapter.sourceAdapterId);
+
+      const configured = data<{ readonly id: string }>(
+        await options.cli([
+          "bin",
+          "update",
+          adapter.binId,
+          "--identity",
+          adapter.identityId,
+          "--config",
+          JSON.stringify(adapter.config(options.source.baseUrl)),
+        ]),
+        "updated",
+      );
+      assert.equal(configured.id, adapter.binId);
+      await options.waitForRuntimeHealth(adapter.runtimeService);
+      const manifest = await runtimeManifest(
+        options.compose,
+        adapter.runtimeService,
+      );
+      assertManifest(adapter, manifest);
+      assert.equal(registered.sourceAdapterVersion, manifest.version);
+      await options.waitForRuntime(options.baseUrl, adapter.binId);
     }
 
-    const unchanged = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
+    const qoder = selectedAdapters.find(
+      (adapter) => adapter.adapterId === "qoder",
     );
-    assert.equal(committedItems(unchanged).length, 0);
-
-    await options.source.setDocumentVersion(2);
-    const updated = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(updated).length, expected.length);
-    const updatedRevisionIds = new Map<string, string>();
-    for (const source of expected) {
-      const compoundKey = source.namespace + "\n" + source.key;
-      const committed = await committedItem(updated, source, options.cli);
-      assert.equal(committed.itemId, itemIds.get(compoundKey));
-      assert.notEqual(committed.revisionId, firstRevisionIds.get(compoundKey));
-      updatedRevisionIds.set(compoundKey, committed.revisionId);
-      const item = await readItem(committed.itemId, options.cli);
-      const view = item.views.find(
-        (candidate) => candidate.binId === adapter.binId,
+    if (qoder !== undefined) {
+      const registered = await options.fetchRegisteredBin(
+        options.baseUrl,
+        qoder.binId,
       );
-      assert.ok(view);
-      assert.equal(view.revisionId, committed.revisionId);
-      assertState(view.state, source, 2);
-      assert.ok(
-        item.revisions.some(
-          ({ revisionId }) => revisionId === firstRevisionIds.get(compoundKey),
-        ),
-      );
-      assert.ok(
-        item.revisions.some(
-          ({ revisionId }) => revisionId === committed.revisionId,
-        ),
+      await assertQoderRejectsUndeclaredExtension(
+        options.baseUrl,
+        registered.sourceAdapterVersion,
       );
     }
 
-    const repeatedSync = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(repeatedSync).length, 0);
-    const repeatedCollect = await runAction(
-      adapter.binId,
-      "collect",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(repeatedCollect).length, expected.length);
+    for (const adapter of selectedAdapters) {
+      const expected = expectedStates(adapter.adapterId);
+      await options.source.setDocumentVersion(1);
 
-    for (const source of expected) {
-      const compoundKey = source.namespace + "\n" + source.key;
-      const itemId = itemIds.get(compoundKey);
-      const firstRevisionId = firstRevisionIds.get(compoundKey);
-      const updatedRevisionId = updatedRevisionIds.get(compoundKey);
-      assert.ok(itemId);
-      assert.ok(firstRevisionId);
-      assert.ok(updatedRevisionId);
-      const reused = await committedItem(repeatedCollect, source, options.cli);
-      assert.equal(reused.itemId, itemId);
-      assert.equal(reused.revisionId, updatedRevisionId);
-
-      const item = await readItem(itemId, options.cli);
-      const view = item.views.find(
-        (candidate) => candidate.binId === adapter.binId,
-      );
-      assert.ok(view);
-      assert.equal(view.revisionId, updatedRevisionId);
-      assertState(view.state, source, 2);
-
-      const firstRevision = await readRevision(firstRevisionId, options.cli);
-      const updatedRevision = await readRevision(
-        updatedRevisionId,
+      const baseline = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
         options.cli,
       );
-      assert.equal(firstRevision.itemId, itemId);
-      assert.equal(updatedRevision.itemId, itemId);
-      assertState(firstRevision.state, source, 1);
-      assertState(updatedRevision.state, source, 2);
+      assert.equal(committedItems(baseline).length, 0);
 
-      const diff = data<{
-        readonly itemId: string;
-        readonly firstRevisionId: string;
-        readonly secondRevisionId: string;
-        readonly hasChanges: boolean;
-        readonly fields: {
-          readonly title: { readonly status: string };
-          readonly body: { readonly status: string };
-        };
-      }>(
-        await options.cli([
-          "archive",
-          "diff",
-          firstRevisionId,
+      const initial = await runAction(
+        adapter.binId,
+        "collect",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(initial).length, expected.length);
+      const itemIds = new Map<string, string>();
+      const firstRevisionIds = new Map<string, string>();
+      for (const source of expected) {
+        const committed = await committedItem(initial, source, options.cli);
+        const compoundKey = source.namespace + "\n" + source.key;
+        itemIds.set(compoundKey, committed.itemId);
+        firstRevisionIds.set(compoundKey, committed.revisionId);
+        const item = await readItem(committed.itemId, options.cli);
+        assert.equal(item.sourceKey.namespace, source.namespace);
+        assert.equal(item.sourceKey.key, source.key);
+        const view = item.views.find(
+          (candidate) => candidate.binId === adapter.binId,
+        );
+        assert.ok(view);
+        assertState(view.state, source, 1);
+      }
+
+      const unchanged = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(unchanged).length, 0);
+
+      await options.source.setDocumentVersion(2);
+      const updated = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(updated).length, expected.length);
+      const updatedRevisionIds = new Map<string, string>();
+      for (const source of expected) {
+        const compoundKey = source.namespace + "\n" + source.key;
+        const committed = await committedItem(updated, source, options.cli);
+        assert.equal(committed.itemId, itemIds.get(compoundKey));
+        assert.notEqual(
+          committed.revisionId,
+          firstRevisionIds.get(compoundKey),
+        );
+        updatedRevisionIds.set(compoundKey, committed.revisionId);
+        const item = await readItem(committed.itemId, options.cli);
+        const view = item.views.find(
+          (candidate) => candidate.binId === adapter.binId,
+        );
+        assert.ok(view);
+        assert.equal(view.revisionId, committed.revisionId);
+        assertState(view.state, source, 2);
+        assert.ok(
+          item.revisions.some(
+            ({ revisionId }) =>
+              revisionId === firstRevisionIds.get(compoundKey),
+          ),
+        );
+        assert.ok(
+          item.revisions.some(
+            ({ revisionId }) => revisionId === committed.revisionId,
+          ),
+        );
+      }
+
+      const repeatedSync = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(repeatedSync).length, 0);
+      const repeatedCollect = await runAction(
+        adapter.binId,
+        "collect",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(repeatedCollect).length, expected.length);
+
+      for (const source of expected) {
+        const compoundKey = source.namespace + "\n" + source.key;
+        const itemId = itemIds.get(compoundKey);
+        const firstRevisionId = firstRevisionIds.get(compoundKey);
+        const updatedRevisionId = updatedRevisionIds.get(compoundKey);
+        assert.ok(itemId);
+        assert.ok(firstRevisionId);
+        assert.ok(updatedRevisionId);
+        const reused = await committedItem(
+          repeatedCollect,
+          source,
+          options.cli,
+        );
+        assert.equal(reused.itemId, itemId);
+        assert.equal(reused.revisionId, updatedRevisionId);
+
+        const item = await readItem(itemId, options.cli);
+        const view = item.views.find(
+          (candidate) => candidate.binId === adapter.binId,
+        );
+        assert.ok(view);
+        assert.equal(view.revisionId, updatedRevisionId);
+        assertState(view.state, source, 2);
+
+        const firstRevision = await readRevision(firstRevisionId, options.cli);
+        const updatedRevision = await readRevision(
           updatedRevisionId,
-        ]),
-        "found",
-      );
-      assert.equal(diff.itemId, itemId);
-      assert.equal(diff.firstRevisionId, firstRevisionId);
-      assert.equal(diff.secondRevisionId, updatedRevisionId);
-      assert.equal(diff.hasChanges, true);
-      assert.equal(diff.fields.body.status, "changed");
-      assert.equal(
-        diff.fields.title.status,
-        source.titleChanges ? "changed" : "unchanged",
-      );
+          options.cli,
+        );
+        assert.equal(firstRevision.itemId, itemId);
+        assert.equal(updatedRevision.itemId, itemId);
+        assertState(firstRevision.state, source, 1);
+        assertState(updatedRevision.state, source, 2);
 
-      const timeline = data<{
-        readonly events: readonly { readonly runId?: string }[];
-      }>(
-        await options.cli([
-          "archive",
-          "timeline",
-          itemId,
-          "--bin",
-          adapter.binId,
-          "--limit",
-          "100",
-        ]),
-        "found",
+        const diff = data<{
+          readonly itemId: string;
+          readonly firstRevisionId: string;
+          readonly secondRevisionId: string;
+          readonly hasChanges: boolean;
+          readonly fields: {
+            readonly title: { readonly status: string };
+            readonly body: { readonly status: string };
+          };
+        }>(
+          await options.cli([
+            "archive",
+            "diff",
+            firstRevisionId,
+            updatedRevisionId,
+          ]),
+          "found",
+        );
+        assert.equal(diff.itemId, itemId);
+        assert.equal(diff.firstRevisionId, firstRevisionId);
+        assert.equal(diff.secondRevisionId, updatedRevisionId);
+        assert.equal(diff.hasChanges, true);
+        assert.equal(diff.fields.body.status, "changed");
+        assert.equal(
+          diff.fields.title.status,
+          source.titleChanges ? "changed" : "unchanged",
+        );
+
+        const timeline = data<{
+          readonly events: readonly { readonly runId?: string }[];
+        }>(
+          await options.cli([
+            "archive",
+            "timeline",
+            itemId,
+            "--bin",
+            adapter.binId,
+            "--limit",
+            "100",
+          ]),
+          "found",
+        );
+        assert.ok(timeline.events.some(({ runId }) => runId === initial.runId));
+        assert.ok(timeline.events.some(({ runId }) => runId === updated.runId));
+      }
+
+      await verifyArchiveSearchAndBatchRead(
+        adapter.binId,
+        expected.map((source) => {
+          const compoundKey = source.namespace + "\n" + source.key;
+          return {
+            itemId: itemIds.get(compoundKey)!,
+            revisionId: updatedRevisionIds.get(compoundKey)!,
+            title: source.title(2),
+            bodyMarker: source.bodyMarker,
+            sourcePublishedAt: source.publishedAt(2),
+          };
+        }),
+        options.cli,
       );
-      assert.ok(timeline.events.some(({ runId }) => runId === initial.runId));
-      assert.ok(timeline.events.some(({ runId }) => runId === updated.runId));
     }
-  }
 
-  const requestPaths = new Set(
-    (await options.source.requests()).map(({ path }) => path),
-  );
-  const requiredPaths: Readonly<Record<DocumentAdapterId, readonly string[]>> =
-    {
+    const requestPaths = new Set(
+      (await options.source.requests()).map(({ path }) => path),
+    );
+    const requiredPaths: Readonly<
+      Record<DocumentAdapterId, readonly string[]>
+    > = {
       deepseek: ["/deepseek/updates.md", "/deepseek/news/news261108.md"],
       qwen: ["/qwen/api/v2/article/retrieval"],
       kimi: ["/kimi/changelog.md", "/kimi/blog", "/kimi/blog/research-update"],
@@ -964,14 +1180,17 @@ export async function runDocumentAdaptersJourney(options: {
         "/blog/qoder-source-adapter-e2e",
       ],
     };
-  for (const path of selectedAdapters.flatMap(
-    (adapter) => requiredPaths[adapter.adapterId],
-  )) {
-    assert.ok(requestPaths.has(path), "Fixture did not serve " + path + ".");
+    for (const path of selectedAdapters.flatMap(
+      (adapter) => requiredPaths[adapter.adapterId],
+    )) {
+      assert.ok(requestPaths.has(path), "Fixture did not serve " + path + ".");
+    }
+    process.stdout.write(
+      "Document adapter SDK/runner/HTTP/PostgreSQL and installed CLI history acceptance passed: " +
+        selectedAdapters.map((adapter) => adapter.adapterId).join(", ") +
+        ".\n",
+    );
+  } finally {
+    await options.compose(["stop", ...services]);
   }
-  process.stdout.write(
-    "Document adapter SDK/runner/HTTP/PostgreSQL and installed CLI history acceptance passed: " +
-      selectedAdapters.map((adapter) => adapter.adapterId).join(", ") +
-      ".\n",
-  );
 }

@@ -13,7 +13,7 @@ const configSchema = z
   })
   .refine(({ section }) => section !== "forbidden!", {
     path: ["section"],
-    message: "该板块不可用。",
+    message: "This category is unavailable.",
   });
 const extensionsSchema = z.object({}).strict();
 
@@ -27,7 +27,7 @@ export default defineSourceAdapter({
   extensionsSchema,
   actions: {
     check: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "报告配置验证测试状态。",
+      description: "Report the configuration validation test status.",
       params: z.object({}),
       output: z.object({ available: z.boolean() }),
       async execute() {
@@ -35,7 +35,7 @@ export default defineSourceAdapter({
       },
     }),
     collect: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "报告配置验证测试范围。",
+      description: "Report the configuration validation test scope.",
       params: z.object({}),
       output: z.object({ section: z.string() }),
       async execute(context) {

@@ -308,7 +308,7 @@ export async function resolveArchiveResources(
     return failure(
       503,
       "resource_storage_unavailable",
-      "归档资源存储暂时不可用。",
+      "Archive resource storage is temporarily unavailable.",
     );
   }
 }

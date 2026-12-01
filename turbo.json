@@ -22,17 +22,22 @@
     "//#format:write": {
       "cache": false,
       "dependsOn": ["//#lint:fix"],
+      "outputs": [],
       "tags": ["work:repair"]
     },
     "//#lint": {
+      "dependsOn": ["^lint"],
       "outputs": [],
       "tags": ["quality:light"]
     },
     "//#lint:fix": {
       "cache": false,
+      "outputs": [],
       "tags": ["work:repair"]
     },
     "//#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$"],
       "outputs": [],
       "tags": ["quality:light"]
     },
@@ -78,6 +83,7 @@
         "scripts/binny-e2e-heartbeat-proxy.ts",
         "scripts/binny-image-update-context.ts",
         "scripts/binny-e2e-rss-source.ts",
+        "scripts/binny-e2e-builtin-sources.ts",
         "pnpm-lock.yaml",
         "packages/api/package.json",
         "packages/api/src/**",
@@ -101,7 +107,28 @@
         "source-adapters/lightweight-resource-fixture/**",
         "source-adapters/rss/Dockerfile",
         "source-adapters/rss/package.json",
+        "source-adapters/rss/turbo.json",
         "source-adapters/rss/src/**",
+        "source-adapters/openai/Dockerfile",
+        "source-adapters/openai/package.json",
+        "source-adapters/openai/turbo.json",
+        "source-adapters/openai/src/**",
+        "source-adapters/anthropic/Dockerfile",
+        "source-adapters/anthropic/package.json",
+        "source-adapters/anthropic/turbo.json",
+        "source-adapters/anthropic/src/**",
+        "source-adapters/google/Dockerfile",
+        "source-adapters/google/package.json",
+        "source-adapters/google/turbo.json",
+        "source-adapters/google/src/**",
+        "source-adapters/huggingface/Dockerfile",
+        "source-adapters/huggingface/package.json",
+        "source-adapters/huggingface/turbo.json",
+        "source-adapters/huggingface/src/**",
+        "source-adapters/mistral/Dockerfile",
+        "source-adapters/mistral/package.json",
+        "source-adapters/mistral/turbo.json",
+        "source-adapters/mistral/src/**",
         "source-adapters/qwen/turbo.json",
         "source-adapters/qwen/src/**",
         "source-adapters/qwen/package.json",
@@ -122,6 +149,54 @@
         "source-adapters/deepseek/src/**",
         "source-adapters/deepseek/package.json",
         "source-adapters/deepseek/Dockerfile",
+        "source-adapters/ithome/Dockerfile",
+        "source-adapters/ithome/package.json",
+        "source-adapters/ithome/turbo.json",
+        "source-adapters/ithome/src/**",
+        "source-adapters/36kr/Dockerfile",
+        "source-adapters/36kr/package.json",
+        "source-adapters/36kr/turbo.json",
+        "source-adapters/36kr/src/**",
+        "source-adapters/cnbeta/Dockerfile",
+        "source-adapters/cnbeta/package.json",
+        "source-adapters/cnbeta/turbo.json",
+        "source-adapters/cnbeta/src/**",
+        "source-adapters/sina-tech/Dockerfile",
+        "source-adapters/sina-tech/package.json",
+        "source-adapters/sina-tech/turbo.json",
+        "source-adapters/sina-tech/src/**",
+        "source-adapters/cnbc-tech/Dockerfile",
+        "source-adapters/cnbc-tech/package.json",
+        "source-adapters/cnbc-tech/turbo.json",
+        "source-adapters/cnbc-tech/src/**",
+        "source-adapters/meta/Dockerfile",
+        "source-adapters/meta/package.json",
+        "source-adapters/meta/turbo.json",
+        "source-adapters/meta/src/**",
+        "source-adapters/arxiv/Dockerfile",
+        "source-adapters/arxiv/package.json",
+        "source-adapters/arxiv/turbo.json",
+        "source-adapters/arxiv/src/**",
+        "source-adapters/github-releases/Dockerfile",
+        "source-adapters/github-releases/package.json",
+        "source-adapters/github-releases/turbo.json",
+        "source-adapters/github-releases/src/**",
+        "source-adapters/sec-edgar/Dockerfile",
+        "source-adapters/sec-edgar/package.json",
+        "source-adapters/sec-edgar/turbo.json",
+        "source-adapters/sec-edgar/src/**",
+        "source-adapters/bis/Dockerfile",
+        "source-adapters/bis/package.json",
+        "source-adapters/bis/turbo.json",
+        "source-adapters/bis/src/**",
+        "source-adapters/eu-ai-act/Dockerfile",
+        "source-adapters/eu-ai-act/package.json",
+        "source-adapters/eu-ai-act/turbo.json",
+        "source-adapters/eu-ai-act/src/**",
+        "source-adapters/cisa-kev/Dockerfile",
+        "source-adapters/cisa-kev/package.json",
+        "source-adapters/cisa-kev/turbo.json",
+        "source-adapters/cisa-kev/src/**",
         "packages/contracts/package.json",
         "packages/contracts/src/**",
         "packages/core/package.json",
@@ -135,8 +210,7 @@
         "source-adapters/linuxdo/src/**",
         "source-adapters/linuxdo/scripts/**",
         "packages/acceptance/**",
-        "packages/tooling-config/**",
-        "patches/**"
+        "packages/tooling-config/**"
       ],
       "outputs": [],
       "cache": false,
@@ -167,8 +241,7 @@
         "docker-bake.hcl",
         "package.json",
         "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "patches/**"
+        "pnpm-workspace.yaml"
       ],
       "outputs": [],
       "cache": false,
@@ -209,8 +282,7 @@
         "source-adapters/browser-session-fixture/**",
         "package.json",
         "pnpm-lock.yaml",
-        "pnpm-workspace.yaml",
-        "patches/**"
+        "pnpm-workspace.yaml"
       ],
       "outputs": [],
       "cache": false,
@@ -248,8 +320,7 @@
         "packages/db/**",
         "packages/server/package.json",
         "packages/server/src/**",
-        "packages/tooling-config/**",
-        "patches/**"
+        "packages/tooling-config/**"
       ],
       "outputs": [],
       "cache": false,
@@ -264,6 +335,11 @@
         }
       },
       "library": {
+        "dependencies": {
+          "allow": ["library"]
+        }
+      },
+      "native": {
         "dependencies": {
           "allow": ["library"]
         }
@@ -337,6 +413,8 @@
     }
   },
   "globalDependencies": [
+    "oxfmt.config.ts",
+    "oxlint.config.ts",
     "packages/tooling-config/oxfmt.config.ts",
     "packages/tooling-config/oxlint.config.ts"
   ]

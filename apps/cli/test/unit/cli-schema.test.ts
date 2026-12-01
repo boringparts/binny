@@ -5,31 +5,26 @@ import {
   archiveQueryContractVersion,
   publicApiProtocolVersion,
 } from "@binny/contracts";
+import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { runCli } from "../../src/main.ts";
+import { createCliContract } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 async function run(
   args: readonly string[],
   fetchImplementation?: typeof globalThis.fetch,
 ) {
-  let stdout = "";
-  let stderr = "";
   let requestCount = 0;
-  const exitCode = await runCli({
-    argv: ["node", "binny", ...args],
-    identity: { commandName: "binny", version: "0.0.0" },
+  const result = await captureCli(args, {
+    version: "0.0.0",
     fetch: async (input, init) => {
       requestCount += 1;
       if (fetchImplementation !== undefined)
         return fetchImplementation(input, init);
       throw new Error("Offline commands must not request the service.");
     },
-    write: async ({ destination, chunk }) => {
-      if (destination === "stdout") stdout += chunk;
-      else stderr += chunk;
-    },
   });
-  return { exitCode, stdout, stderr, requestCount };
+  return { ...result, requestCount };
 }
 
 type JsonSchema = Readonly<Record<string, unknown>>;
@@ -71,6 +66,22 @@ function assertLocalReferencesResolve(schema: JsonSchema): void {
 }
 
 void describe("native offline CLI contract discovery", () => {
+  void it("reuses the compiled contract for the same command name and version", () => {
+    const first = createCliContract({ commandName: "binny", version: "0.0.0" });
+    assert.equal(
+      first,
+      createCliContract({ commandName: "binny", version: "0.0.0" }),
+    );
+    assert.notEqual(
+      first,
+      createCliContract({ commandName: "binny", version: "1.0.0" }),
+    );
+    assert.notEqual(
+      first,
+      createCliContract({ commandName: "alternate", version: "0.0.0" }),
+    );
+  });
+
   void it("resolves bin update presence rules through native input discovery", async () => {
     const input = await run(["bin", "update", "--schema=input"]);
 
@@ -83,7 +94,7 @@ void describe("native offline CLI contract discovery", () => {
       readonly input: { readonly inputSchema: JsonSchema };
     };
     assert.equal(document.kind, "input");
-    assert.equal(document.schemaVersion, "5");
+    assert.equal(document.schemaVersion, "6");
     assert.deepEqual(document.path, ["bin", "update"]);
     assertLocalReferencesResolve(document.input.inputSchema);
 
@@ -192,6 +203,64 @@ void describe("native offline CLI contract discovery", () => {
     assert.equal(sleepPolicyChange.exitCode, 0, sleepPolicyChange.stderr);
   });
 
+  void it("discovers and enforces the schedule update requirement offline", async () => {
+    const input = await run(["schedule", "update", "--schema=input"]);
+    assert.equal(input.exitCode, 0, input.stderr);
+    assert.equal(input.requestCount, 0);
+    const document = JSON.parse(input.stdout) as {
+      readonly input: { readonly inputSchema: JsonSchema };
+    };
+    const validator = new Ajv2020({ strict: false, validateFormats: false });
+    const validate = validator.compile(document.input.inputSchema);
+    const target = {
+      binId: "rss-main",
+      scheduleId: "550e8400-e29b-41d4-a716-446655440000",
+    };
+    assert.equal(validate(target), false, "An update must supply a change.");
+    assert.equal(
+      validate({ ...target, apiUrl: "http://selected.test" }),
+      false,
+      "A service URL does not count as a change.",
+    );
+    const changes = {
+      expression: "0 */5 * * * *",
+      timeZone: "UTC",
+      action: "collect",
+      params: "{}",
+      overlapPolicy: "queue",
+    };
+    for (const [field, value] of Object.entries(changes)) {
+      assert.equal(
+        validate({ ...target, [field]: value }),
+        true,
+        `${field} should suffice. ${validator.errorsText(validate.errors)}`,
+      );
+    }
+
+    const missing = await run([
+      "schedule",
+      "update",
+      target.binId,
+      target.scheduleId,
+      "--url",
+      "http://selected.test",
+    ]);
+    assert.equal(missing.exitCode, 2);
+    assert.equal(missing.requestCount, 0);
+    assert.equal(missing.stdout, "");
+    const failure = JSON.parse(missing.stderr) as {
+      readonly schemaVersion: string;
+      readonly kind: string;
+      readonly issues: readonly { readonly code: string }[];
+    };
+    assert.equal(failure.schemaVersion, "3");
+    assert.equal(failure.kind, "usageFailure");
+    assert.deepEqual(
+      failure.issues.map(({ code }) => code),
+      ["countConstraintViolation"],
+    );
+  });
+
   void it("lists direct root children without expanding command schemas", async () => {
     const directory = await run(["--schema"]);
 
@@ -209,7 +278,7 @@ void describe("native offline CLI contract discovery", () => {
       }[];
     };
     assert.equal(listed.kind, "directory");
-    assert.equal(listed.schemaVersion, "5");
+    assert.equal(listed.schemaVersion, "6");
     assert.equal(listed.command, "cli");
     assert.equal(listed.name, "binny");
     assert.deepEqual(
@@ -419,7 +488,7 @@ void describe("native offline CLI contract discovery", () => {
     assert.equal(envelope.outputMode, "structured");
     assert.equal(envelope.kind, "data");
     assert.equal(envelope.variant, "exported");
-    assert.equal(envelope.data.manifest.schemaVersion, "5");
+    assert.equal(envelope.data.manifest.schemaVersion, "6");
     assert.deepEqual(envelope.data.grammar.root.name, "binny");
     assert.ok(envelope.data.grammar.controls.schema !== undefined);
     assert.equal(envelope.data.manifest.usageFailure.exitCode, 2);
@@ -447,17 +516,22 @@ void describe("native offline CLI contract discovery", () => {
   void it("points help at native discovery and the explicit full export", async () => {
     const rootHelp = await run(["--help"]);
     assert.equal(rootHelp.exitCode, 0);
+    assert.match(rootHelp.stdout, /^Usage$/mu);
     assert.match(rootHelp.stdout, /--schema/u);
     assert.match(rootHelp.stdout, /binny contract/u);
     assert.doesNotMatch(rootHelp.stdout, /binny schema/u);
 
     const updateHelp = await run(["bin", "update", "--help"]);
     assert.equal(updateHelp.exitCode, 0);
-    assert.match(updateHelp.stdout, /--output/u);
+    assert.match(updateHelp.stdout, /\[--output <mode>\]/u);
+    assert.match(updateHelp.stdout, /--identity <identity-id>/u);
+    assert.match(updateHelp.stdout, /--idle-timeout-seconds <seconds>/u);
+    assert.match(updateHelp.stdout, /--url <url>/u);
+    assert.doesNotMatch(updateHelp.stdout, /\b(?:atomic|delivery)\b/u);
     assert.match(updateHelp.stdout, /bin config-schema/u);
     assert.match(
       updateHelp.stdout,
-      /Provide at least 1 of: identityId, config, idleTimeoutSeconds/u,
+      /Provide at least 1 of: --identity, --config, --idle-timeout-seconds/u,
     );
 
     const contractHelp = await run(["contract", "--help"]);
@@ -478,6 +552,11 @@ void describe("native offline CLI contract discovery", () => {
     const archiveHelp = await run(["archive", "search", "--help"]);
     assert.equal(archiveHelp.exitCode, 0);
     assert.match(archiveHelp.stdout, /literal text groups/u);
+    assert.match(archiveHelp.stdout, /--query-file <path>/u);
+    assert.match(
+      archiveHelp.stdout,
+      /binny service query-contract --operation search/u,
+    );
     assert.match(archiveHelp.stdout, /extension-fields <bin-id>/u);
     assert.match(archiveHelp.stdout, /explicit bin/u);
     assert.match(archiveHelp.stdout, /hasAny/u);
@@ -495,6 +574,18 @@ void describe("native offline CLI contract discovery", () => {
     assert.match(runListHelp.stdout, /stopReasonCode/u);
     assert.match(runListHelp.stdout, /cancelled runs/iu);
     assert.match(runListHelp.stdout, /coverage/iu);
+
+    const resourceHelp = await run(["archive", "resource", "--help"]);
+    assert.equal(resourceHelp.exitCode, 0);
+    assert.match(resourceHelp.stdout, /<resource-id> --save-to <path>/u);
+    for (const { stdout } of [
+      rootHelp,
+      updateHelp,
+      archiveHelp,
+      resourceHelp,
+    ]) {
+      assert.doesNotMatch(stdout, /\p{Script=Han}/u);
+    }
 
     const runListSuccess = await run([
       "run",

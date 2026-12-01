@@ -104,7 +104,7 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
           sendJson(response, 400, {
             error: {
               code: "invalid_input",
-              message: "请求正文必须是有效 JSON。",
+              message: "The request body must be valid JSON.",
             },
           });
           return;
@@ -117,7 +117,9 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
           sendJson(response, 400, {
             error: {
               code: "invalid_input",
-              message: issue?.message ?? "配置验证请求格式无效。",
+              message:
+                issue?.message ??
+                "The configuration validation request is invalid.",
               ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
             },
           });
@@ -132,7 +134,8 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
             valid: false,
             error: {
               code: "source_adapter_version_mismatch",
-              message: "配置验证请求与当前运行器的信源适配器版本不一致。",
+              message:
+                "The configuration validation request does not match this runtime's source adapter version.",
             },
           });
           return;
@@ -148,7 +151,9 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
             valid: false,
             error: {
               code: "invalid_configuration",
-              message: issue?.message ?? "长期配置不符合信源适配器声明。",
+              message:
+                issue?.message ??
+                "The configuration does not match the source adapter's schema.",
               ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
             },
           });
@@ -181,7 +186,7 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
           sendJson(response, 400, {
             error: {
               code: "invalid_input",
-              message: "请求正文必须是有效 JSON。",
+              message: "The request body must be valid JSON.",
             },
           });
           return;
@@ -194,7 +199,9 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
           sendJson(response, 400, {
             error: {
               code: "invalid_input",
-              message: issue?.message ?? "动作参数验证请求格式无效。",
+              message:
+                issue?.message ??
+                "The action parameter validation request is invalid.",
               ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
             },
           });
@@ -209,7 +216,8 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
             valid: false,
             error: {
               code: "source_adapter_version_mismatch",
-              message: "动作参数验证请求与当前运行器的信源适配器版本不一致。",
+              message:
+                "The action parameter validation request does not match this runtime's source adapter version.",
             },
           });
           return;
@@ -226,7 +234,7 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
             valid: false,
             error: {
               code: "action_not_found",
-              message: "当前运行器没有请求的动作。",
+              message: "The requested action is unavailable in this runtime.",
               path: ["action"],
             },
           });
@@ -243,7 +251,9 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
             valid: false,
             error: {
               code: "invalid_action_parameters",
-              message: issue?.message ?? "动作参数不符合信源适配器声明。",
+              message:
+                issue?.message ??
+                "The action parameters do not match the source adapter's schema.",
               ...(issue === undefined ? {} : { path: pathParts(issue.path) }),
             },
           });
@@ -256,7 +266,7 @@ export function createRuntimeServer(options: RuntimeServerOptions): Server {
 
       sendJson(response, 404, {
         code: "ROUTE_NOT_FOUND",
-        message: "运行器没有该 HTTP 路由。",
+        message: "This HTTP route is unavailable in the runtime.",
       });
     },
   );

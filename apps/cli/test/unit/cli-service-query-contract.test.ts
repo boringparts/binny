@@ -6,7 +6,7 @@ import {
   publicApiProtocolVersion,
 } from "@binny/contracts";
 
-import { runCli } from "../../src/main.ts";
+import { captureCli } from "../capture-cli.ts";
 
 type RemoteOperation = {
   readonly method: string;
@@ -154,19 +154,10 @@ async function run(
   fetch: typeof globalThis.fetch,
   apiUrl: string | null = "http://service.test",
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  let stdout = "";
-  let stderr = "";
-  const exitCode = await runCli({
-    argv: ["node", "binny", ...argv],
-    identity: { commandName: "binny", version: "9.8.7" },
+  return captureCli(argv, {
     fetch,
     ...(apiUrl === null ? {} : { apiUrl }),
-    write: async ({ destination, chunk }) => {
-      if (destination === "stdout") stdout += chunk;
-      else stderr += chunk;
-    },
   });
-  return { exitCode, stdout, stderr };
 }
 
 type StructuredEnvelope = {
@@ -399,7 +390,7 @@ void describe("service query contract discovery", () => {
     assert.equal(result.stdout, "");
     const failure = failureData(result.stderr);
     assert.equal(failure.code, "service_metadata_unavailable");
-    assert.match(failure.message, /service|连接|unreachable/iu);
+    assert.match(failure.message, /service|unreachable/iu);
   });
 
   void it("fails when the service does not advertise query contract discovery", async () => {

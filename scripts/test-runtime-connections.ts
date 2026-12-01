@@ -164,7 +164,7 @@ async function compose(args: readonly string[]): Promise<ProcessResult> {
   assert.equal(
     result.code,
     0,
-    `Compose ${args.join(" ")} 失败：\n${(result.stdout + result.stderr).slice(-12_000)}`,
+    `Compose ${args.join(" ")} failed\n${(result.stdout + result.stderr).slice(-12_000)}`,
   );
   return result;
 }
@@ -195,7 +195,7 @@ async function publishedPort(
       Number.isInteger(port) &&
       port > 0 &&
       port <= 65_535,
-    `Compose 没有为 ${service}:${String(containerPort)} 返回有效宿主端口：${mapping}`,
+    `Compose returned an invalid host port for ${service}:${String(containerPort)} (${mapping}).`,
   );
   return port;
 }
@@ -210,14 +210,17 @@ function cliData<T>(result: ProcessResult, variant: string): T {
 
 async function waitForApi(): Promise<void> {
   const deadline = Date.now() + 90_000;
-  let lastError = "服务尚未就绪。";
+  let lastError = "The service is not ready.";
   while (Date.now() < deadline) {
     const result = await cli(["bin", "list"]);
     if (result.code === 0) return;
     lastError = result.stderr;
     await delay(500);
   }
-  throw new Error("等待正式 API、PostgreSQL 和 CLI 就绪超时：\n" + lastError);
+  throw new Error(
+    "Timed out waiting for the production API, PostgreSQL, and CLI.\n" +
+      lastError,
+  );
 }
 
 async function waitForManifest(port: number): Promise<Record<string, unknown>> {
@@ -230,7 +233,7 @@ async function waitForManifest(port: number): Promise<Record<string, unknown>> {
       });
       if (response.ok)
         return (await response.json()) as Record<string, unknown>;
-      lastError = new Error(`运行器返回 HTTP ${response.status}`);
+      lastError = new Error(`The runtime returned HTTP ${response.status}`);
     } catch (error) {
       lastError = error;
     }
@@ -241,12 +244,12 @@ async function waitForManifest(port: number): Promise<Record<string, unknown>> {
     run("docker", [...composePrefix(), "ps", "--all"]),
   ]);
   throw new Error(
-    "正式轻量镜像未发布清单：" +
+    "The production lightweight image did not publish a manifest.\n" +
       String(lastError) +
-      "\n服务状态：\n" +
+      "\nService status\n" +
       services.stdout +
       services.stderr +
-      "\n运行器日志：\n" +
+      "\nRuntime logs\n" +
       logs.stdout +
       logs.stderr,
   );
@@ -258,7 +261,7 @@ async function waitForCliStatus(
   reason?: string,
 ): Promise<Record<string, unknown> & { readonly execution: RuntimeStatus }> {
   const deadline = Date.now() + 25_000;
-  let lastResult = "尚未查询。";
+  let lastResult = "No query has completed.";
   while (Date.now() < deadline) {
     const result = await cli(["bin", "get", binId]);
     if (result.code === 0) {
@@ -278,7 +281,7 @@ async function waitForCliStatus(
     await delay(250);
   }
   throw new Error(
-    `等待 bin ${binId} 状态 ${expected}${reason === undefined ? "" : `/${reason}`} 超时：${lastResult}`,
+    `Timed out waiting for bin ${binId} to reach ${expected}${reason === undefined ? "" : `/${reason}`}. ${lastResult}`,
   );
 }
 
@@ -287,7 +290,7 @@ async function waitForBinRegistration(
   expectedSourceAdapter: Record<string, unknown>,
 ): Promise<void> {
   const deadline = Date.now() + 25_000;
-  let lastResult = "尚未查询。";
+  let lastResult = "No query has completed.";
   while (Date.now() < deadline) {
     const result = await cli(["bin", "get", binId]);
     if (result.code === 0) {
@@ -340,7 +343,9 @@ async function waitForBinRegistration(
     }
     await delay(250);
   }
-  throw new Error(`等待 bin ${binId} 自注册超时：${lastResult}`);
+  throw new Error(
+    `Timed out waiting for bin ${binId} to register. ${lastResult}`,
+  );
 }
 
 async function configureBin(binId: string, section: string): Promise<void> {

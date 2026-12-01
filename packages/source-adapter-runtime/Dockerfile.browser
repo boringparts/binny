@@ -9,7 +9,7 @@ WORKDIR /workspace
 COPY . .
 RUN pnpm install --frozen-lockfile \
   && pnpm --filter @binny/source-adapter-runtime... build \
-  && pnpm --filter @binny/source-adapter-runtime --prod deploy --config.allow-unused-patches=true /runtime-deploy
+  && pnpm --filter @binny/source-adapter-runtime --prod deploy /runtime-deploy
 
 FROM node-bookworm-slim AS browser
 

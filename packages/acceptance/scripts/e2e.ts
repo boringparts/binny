@@ -31,6 +31,7 @@ import {
   copyImageBuildContext,
   setBuildContextSourceAdapterVersion,
 } from "./build-context.ts";
+import { runBuiltinAdaptersJourney } from "./builtin-adapters-journey.ts";
 import { runDocumentAdaptersJourney } from "./document-adapters-journey.ts";
 import {
   createIsolatedCliConsumer,
@@ -129,14 +130,17 @@ type RssAcceptanceResult = {
 
 const artifactRoot = (() => {
   const value = process.env.BINNY_ACCEPTANCE_BUILD_CONTEXT;
-  assert.ok(value !== undefined, "集成验收需要准备好的临时构建制品。");
+  assert.ok(
+    value !== undefined,
+    "Integration acceptance requires a prepared build context.",
+  );
   return value;
 })();
 const composeFile = path.join(artifactRoot, "compose.acceptance.yaml");
 const capacityProfile = process.env.BINNY_E2E_CAPACITY_PROFILE ?? "smoke";
 assert.ok(
   capacityProfile === "full" || capacityProfile === "smoke",
-  "BINNY_E2E_CAPACITY_PROFILE 必须为 smoke 或 full。",
+  "BINNY_E2E_CAPACITY_PROFILE must be smoke or full.",
 );
 const capacityPhase =
   process.env.BINNY_E2E_CAPACITY_PHASE ??
@@ -146,7 +150,7 @@ assert.ok(
     capacityPhase === "seed" ||
     capacityPhase === "verify" ||
     capacityPhase === "delete",
-  "BINNY_E2E_CAPACITY_PHASE 必须为 all、seed、verify 或 delete。",
+  "BINNY_E2E_CAPACITY_PHASE must be all, seed, verify, or delete.",
 );
 const isFullCapacityRun = capacityProfile === "full";
 const internalStep = process.env.BINNY_E2E_INTERNAL_STEP;
@@ -161,6 +165,7 @@ const rssAdapterOnly = internalStep === "rss-adapter";
 const archiveModelJourney = archiveModelOnly || archiveSearchOnly;
 const articleAdaptersOnly = internalStep === "article-adapters";
 const documentAdaptersOnly = internalStep === "document-adapters";
+const builtinAdaptersOnly = internalStep === "builtin-adapters";
 const qoderAdapterOnly = internalStep === "qoder-adapter";
 const archiveLockHoldMs = 10_500;
 const archiveCancellationTimeoutMs = 3_000;
@@ -169,6 +174,7 @@ const manualRunsOnly =
   archiveModelJourney ||
   articleAdaptersOnly ||
   documentAdaptersOnly ||
+  builtinAdaptersOnly ||
   qoderAdapterOnly;
 const capacityPhaseOnly =
   isFullCapacityRun &&
@@ -206,6 +212,20 @@ const documentAdapterRuntimeImageNames = {
   kimi: projectName + "-document-kimi:local",
   minimax: projectName + "-document-minimax:local",
   qoder: projectName + "-document-qoder:local",
+} as const;
+const builtinAdapterRuntimeImageNames = {
+  ithome: projectName + "-builtin-ithome:local",
+  kr36: projectName + "-builtin-36kr:local",
+  cnbeta: projectName + "-builtin-cnbeta:local",
+  sinaTech: projectName + "-builtin-sina-tech:local",
+  cnbcTech: projectName + "-builtin-cnbc-tech:local",
+  meta: projectName + "-builtin-meta:local",
+  arxiv: projectName + "-builtin-arxiv:local",
+  githubReleases: projectName + "-builtin-github-releases:local",
+  secEdgar: projectName + "-builtin-sec-edgar:local",
+  bis: projectName + "-builtin-bis:local",
+  euAiAct: projectName + "-builtin-eu-ai-act:local",
+  cisaKev: projectName + "-builtin-cisa-kev:local",
 } as const;
 let activeServerImage = imageName;
 let activeRssRuntimeImage = rssRuntimeImageName;
@@ -308,7 +328,7 @@ function createHeartbeatDelayProxy(
           current.held &&
           typeof current.heldAt === "number" &&
           typeof current.heldRuntimeId === "string",
-        "代理暂存的原生 idle heartbeat",
+        "the runtime idle heartbeat held by the proxy",
       );
       assert.ok(status.heldAt !== undefined);
       assert.ok(status.heldRuntimeId !== undefined);
@@ -327,7 +347,7 @@ function createHeartbeatDelayProxy(
       const status = await waitFor(
         readStatus,
         (current) => typeof current.clientClosedAt === "number",
-        "运行器 heartbeat 客户端超时",
+        "the runtime heartbeat client to time out",
       );
       assert.ok(status.clientClosedAt !== undefined);
       return status.clientClosedAt;
@@ -336,7 +356,7 @@ function createHeartbeatDelayProxy(
       const status = await waitFor(
         readStatus,
         (current) => current.forwardedRuntimeId === runtimeId,
-        `新运行器 ${runtimeId} 的真实心跳`,
+        `the heartbeat from new runtime ${runtimeId}`,
       );
       return status.forwardedOwnerGeneration;
     },
@@ -407,6 +427,19 @@ function composeEnvironment(): Readonly<Record<string, string>> {
     BINNY_DOCUMENT_KIMI_IMAGE: documentAdapterRuntimeImageNames.kimi,
     BINNY_DOCUMENT_MINIMAX_IMAGE: documentAdapterRuntimeImageNames.minimax,
     BINNY_DOCUMENT_QODER_IMAGE: documentAdapterRuntimeImageNames.qoder,
+    BINNY_BUILTIN_ITHOME_IMAGE: builtinAdapterRuntimeImageNames.ithome,
+    BINNY_BUILTIN_36KR_IMAGE: builtinAdapterRuntimeImageNames.kr36,
+    BINNY_BUILTIN_CNBETA_IMAGE: builtinAdapterRuntimeImageNames.cnbeta,
+    BINNY_BUILTIN_SINA_TECH_IMAGE: builtinAdapterRuntimeImageNames.sinaTech,
+    BINNY_BUILTIN_CNBC_TECH_IMAGE: builtinAdapterRuntimeImageNames.cnbcTech,
+    BINNY_BUILTIN_META_IMAGE: builtinAdapterRuntimeImageNames.meta,
+    BINNY_BUILTIN_ARXIV_IMAGE: builtinAdapterRuntimeImageNames.arxiv,
+    BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:
+      builtinAdapterRuntimeImageNames.githubReleases,
+    BINNY_BUILTIN_SEC_EDGAR_IMAGE: builtinAdapterRuntimeImageNames.secEdgar,
+    BINNY_BUILTIN_BIS_IMAGE: builtinAdapterRuntimeImageNames.bis,
+    BINNY_BUILTIN_EU_AI_ACT_IMAGE: builtinAdapterRuntimeImageNames.euAiAct,
+    BINNY_BUILTIN_CISA_KEV_IMAGE: builtinAdapterRuntimeImageNames.cisaKev,
     BINNY_LINUXDO_BIN_ID: "binny-integration-linuxdo",
     BINNY_LINUXDO_BIN_ID_TWO: "binny-integration-linuxdo-two",
     BINNY_LINUXDO_IMAGE: activeLinuxdoRuntimeImage,
@@ -495,7 +528,7 @@ async function compose(args: readonly string[]): Promise<ProcessResult> {
   });
   if (result.code !== 0) {
     throw new Error(
-      "Compose 命令失败：" +
+      "Compose command failed: " +
         args.join(" ") +
         "\n" +
         result.stdout +
@@ -542,7 +575,7 @@ function startManagedProcess(
     stderr: () => stderr,
     write(input) {
       if (closeResult !== undefined) {
-        throw new Error("受控子进程已经退出。");
+        throw new Error("The controlled child process has exited.");
       }
       child.stdin.write(input);
     },
@@ -552,7 +585,9 @@ function startManagedProcess(
         const deadline = setTimeout(() => {
           cleanup();
           rejectMarker(
-            new Error(`等待子进程输出 ${marker} 超时：\n${stdout}\n${stderr}`),
+            new Error(
+              `Timed out waiting for the child process to emit ${marker}.\n${stdout}\n${stderr}`,
+            ),
           );
         }, 30_000);
         const onData = (): void => {
@@ -563,7 +598,9 @@ function startManagedProcess(
         const onClose = (): void => {
           cleanup();
           rejectMarker(
-            new Error(`子进程在输出 ${marker} 前退出：\n${stdout}\n${stderr}`),
+            new Error(
+              `The child process exited before emitting ${marker}.\n${stdout}\n${stderr}`,
+            ),
           );
         };
         const cleanup = (): void => {
@@ -584,7 +621,10 @@ async function cli(
   args: readonly string[],
   options: { readonly stdin?: string; readonly cwd?: string } = {},
 ): Promise<ProcessResult> {
-  assert.ok(installedCliConsumer !== undefined, "未安装独立 CLI 消费者。");
+  assert.ok(
+    installedCliConsumer !== undefined,
+    "The isolated CLI consumer is not installed.",
+  );
   return await installedCliConsumer.run(args, {
     apiUrl: baseUrl,
     environmentApiUrl: "http://127.0.0.1:1",
@@ -613,7 +653,7 @@ async function publishedPort(
       Number.isInteger(port) &&
       port > 0 &&
       port <= 65_535,
-    `Compose 没有为 ${service}:${String(containerPort)} 返回有效宿主端口：${mapping}`,
+    `Compose returned an invalid host port for ${service}:${String(containerPort)} (${mapping}).`,
   );
   return port;
 }
@@ -2073,7 +2113,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         },
         expected: {
           code: "invalid_input",
-          message: "信源适配器标识不能为空。",
+          message: "Source adapter ID must not be empty.",
           path: ["extensions", "sourceAdapterId"],
         },
       },
@@ -3202,13 +3242,16 @@ async function verifyArchiveSearchRequestCancellation(
   baseUrl: string,
 ): Promise<void> {
   const lock = await holdArchiveTableReadLock("archive_item");
+  const search = (signal: AbortSignal) =>
+    fetch(`${baseUrl}/archives/search`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bins: ["binny-runs-one"], limit: 1 }),
+      signal,
+    });
   const controller = new AbortController();
-  const request = fetch(`${baseUrl}/archives/search`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ bins: ["binny-runs-one"], limit: 1 }),
-    signal: controller.signal,
-  }).then(
+  const otherSearches: Promise<PromiseSettledResult<Response>>[] = [];
+  const request = search(controller.signal).then(
     (response) => ({ kind: "response" as const, response }),
     (error: unknown) => ({ kind: "error" as const, error }),
   );
@@ -3217,6 +3260,24 @@ async function verifyArchiveSearchRequestCancellation(
     const waiterPid = await waitForManualRunLockWaiterBlockedBy(
       lock.backendPid,
     );
+    // A reserved scheduler session and these nine searches fill the pool.
+    for (let index = 0; index < 8; index += 1) {
+      otherSearches.push(
+        search(AbortSignal.timeout(15_000)).then(
+          (value) => ({ status: "fulfilled", value }),
+          (reason: unknown) => ({ status: "rejected", reason }),
+        ),
+      );
+    }
+    await waitFor(
+      async () =>
+        (await readManualRunLockWaiters()).filter(({ blockers }) =>
+          blockers.includes(lock.backendPid),
+        ),
+      (waiters) => waiters.length === 9,
+      "archive searches to occupy every non-reserved PostgreSQL pool connection",
+    );
+
     const abortedAt = performance.now();
     controller.abort();
     const outcome = await request;
@@ -3247,14 +3308,15 @@ async function verifyArchiveSearchRequestCancellation(
     );
   } finally {
     await lock.release();
+    const outcomes = await Promise.all(otherSearches);
+    for (const result of outcomes) {
+      assert.equal(result.status, "fulfilled");
+      if (result.status === "fulfilled")
+        assert.equal(result.value.status, 200, await result.value.text());
+    }
   }
 
-  const recovered = await fetch(`${baseUrl}/archives/search`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ bins: ["binny-runs-one"], limit: 1 }),
-    signal: AbortSignal.timeout(5_000),
-  });
+  const recovered = await search(AbortSignal.timeout(5_000));
   assert.equal(recovered.status, 200);
 }
 
@@ -3512,7 +3574,7 @@ async function containerImageId(service: string): Promise<string> {
 async function runningContainerId(service: string): Promise<string> {
   const containers = await compose(["ps", "-q", service]);
   const containerId = containers.stdout.trim().split("\n")[0];
-  assert.ok(containerId, `没有找到 Compose 服务 ${service} 的容器。`);
+  assert.ok(containerId, `No container found for Compose service ${service}.`);
   return containerId;
 }
 
@@ -3584,13 +3646,13 @@ function archiveIds(state: string): {
 } {
   const parsed: unknown = JSON.parse(state);
   if (typeof parsed !== "object" || parsed === null) {
-    throw new Error("归档验收状态格式无效。");
+    throw new Error("Invalid archive acceptance state.");
   }
   const fields = parsed as Record<string, unknown>;
   const readText = (name: string): string => {
     const value = fields[name];
     if (typeof value !== "string") {
-      throw new Error(`归档验收状态缺少 ${name}。`);
+      throw new Error(`The archive acceptance state is missing ${name}.`);
     }
     return value;
   };
@@ -3692,14 +3754,53 @@ function archiveResponses(response: string): {
 
 async function waitForApiAndDatabase(baseUrl: string): Promise<void> {
   const deadline = Date.now() + 90_000;
-  let lastFailure = "服务尚未就绪。";
+  let lastFailure = "The service is not ready.";
   while (Date.now() < deadline) {
     const result = await cli(baseUrl, ["bin", "list"]);
     if (result.code === 0) return;
     lastFailure = result.stderr;
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 500));
   }
-  throw new Error("等待 HTTP API 和 PostgreSQL 就绪超时：\n" + lastFailure);
+  throw new Error(
+    "Timed out waiting for the HTTP API and PostgreSQL.\n" + lastFailure,
+  );
+}
+
+async function restartPostgresUnderRequestLoad(baseUrl: string): Promise<void> {
+  const loadAbort = new AbortController();
+  let loadAttempts = 0;
+  const loadWorker = async (): Promise<void> => {
+    while (!loadAbort.signal.aborted) {
+      loadAttempts += 1;
+      try {
+        const response = await fetch(`${baseUrl}/bins`, {
+          signal: AbortSignal.any([
+            loadAbort.signal,
+            AbortSignal.timeout(2_000),
+          ]),
+        });
+        await response.arrayBuffer();
+      } catch {
+        // Restarting PostgreSQL may abort an individual request.
+      }
+      await wait(10);
+    }
+  };
+  const loadWorkers = Array.from({ length: 16 }, () => loadWorker());
+  await wait(100);
+
+  try {
+    const attemptsBeforeRestart = loadAttempts;
+    await compose(["restart", "postgres"]);
+    assert.ok(
+      loadAttempts > attemptsBeforeRestart,
+      "The PostgreSQL restart must overlap real /bins requests.",
+    );
+    await waitForApiAndDatabase(baseUrl);
+  } finally {
+    loadAbort.abort();
+    await Promise.all(loadWorkers);
+  }
 }
 
 async function verifyEmptyBinList(baseUrl: string): Promise<void> {
@@ -3863,7 +3964,7 @@ async function waitForManualRunLockWaiterBlockedBy(
           candidate.blockers.includes(blockerPid),
       ),
     (candidate) => candidate !== undefined,
-    `PostgreSQL 行锁等待方被进程 ${String(blockerPid)} 阻塞`,
+    `a PostgreSQL row lock waiter blocked by process ${String(blockerPid)}`,
   );
   assert.ok(waiter !== undefined);
   return waiter.pid;
@@ -3933,14 +4034,14 @@ async function waitFor<T>(
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
   }
   throw new Error(
-    `等待 ${description} 超时，最近状态：${JSON.stringify(latest)}`,
+    `Timed out waiting for ${description}. Last observed state: ${JSON.stringify(latest)}`,
   );
 }
 
 async function waitForBlockedTableWrite(
   table: "archive_resource" | "archive_revision_resource",
 ): Promise<void> {
-  // 按关系 OID 观察未授予写锁，避免依赖 Drizzle 生成的标识符文本。
+  // Use the relation OID to find pending write locks independently of the SQL generated by Drizzle.
   const relationByTable = {
     archive_resource: "public.archive_resource",
     archive_revision_resource: "public.archive_revision_resource",
@@ -3956,7 +4057,7 @@ async function waitForBlockedTableWrite(
       return Number(result.stdout.trim());
     },
     (count) => count > 0,
-    `PostgreSQL 等待 ${table} 写锁`,
+    `a PostgreSQL waiter for the ${table} write lock`,
   );
 }
 
@@ -3999,7 +4100,7 @@ function archiveReferenceProcess(resourceId: string): ManagedProcess {
         title: "Interrupted resource reference",
         sourcePublishedAt: null,
         sourceModifiedAt: null,
-        body: { text: "引用登记被进程中断" },
+        body: { text: "Reference registration was interrupted" },
         extensions: {},
         resources: [{ resourceId }],
         capture: {
@@ -4051,7 +4152,7 @@ async function verifyResourceStorageInterruptions(
     const publishedFiles = await waitFor(
       () => resourceFiles(),
       (files) => files.some((file) => !filesBeforePublish.includes(file)),
-      "资源文件在登记前发布到持久目录",
+      "the resource file to appear on the persistent volume before registration",
     );
     const newPublishedFiles = publishedFiles.filter(
       (file) => !filesBeforePublish.includes(file),
@@ -4106,7 +4207,9 @@ async function verifyResourceStorageInterruptions(
   });
   assert.equal(uploadResponse.status, 201, await uploadResponse.clone().text());
   if (uploadResponse.status !== 201) {
-    throw new Error("引用登记中断场景的资源上传没有提交成功。");
+    throw new Error(
+      "The resource upload in the interrupted registration scenario did not commit.",
+    );
   }
   const uploaded = (await uploadResponse.json()) as {
     readonly resourceId: string;
@@ -4150,7 +4253,7 @@ async function verifyResourceStorageInterruptions(
     assert.deepEqual(
       new Uint8Array(await historicalResource.arrayBuffer()),
       new TextEncoder().encode("binny media bytes v1"),
-      "引用登记失败后的清理不能影响仍被历史版本引用的媒体。",
+      "Cleanup after failed registration must preserve media referenced by historical revisions.",
     );
   } finally {
     if (
@@ -4207,10 +4310,16 @@ async function validateApiInput(): Promise<void> {
   assert.equal(invalidField.status, 400);
   assert.equal(invalidField.body.error.code, "invalid_input");
   assert.deepEqual(invalidField.body.error.path, ["identityId"]);
-  assert.match(invalidField.body.error.message, /字段|标识/u);
+  assert.equal(
+    invalidField.body.error.message,
+    "A required field is missing or has an invalid type.",
+  );
   assert.equal(malformedJson.status, 400);
   assert.equal(malformedJson.body.error.code, "invalid_input");
-  assert.match(malformedJson.body.error.message, /JSON|格式/u);
+  assert.equal(
+    malformedJson.body.error.message,
+    "The request body must be valid JSON.",
+  );
 }
 
 async function createRuntimeFixtureManifest(): Promise<unknown> {
@@ -4247,7 +4356,7 @@ async function waitForRuntime(baseUrl: string, binId: string): Promise<void> {
     if (result.execution.status === "online") return;
     await wait(100);
   }
-  assert.fail(`bin ${binId} 的运行器没有上线。`);
+  assert.fail(`The runtime for bin ${binId} did not come online.`);
 }
 
 async function serviceContainerId(service: string): Promise<string> {
@@ -4292,7 +4401,7 @@ async function waitForBinRegistration(
   readonly sourceStateSnapshot: { readonly freshness: string };
 }> {
   const deadline = Date.now() + 30_000;
-  let lastResponse = "尚未查询。";
+  let lastResponse = "No query has completed.";
   while (Date.now() < deadline) {
     const response = await fetch(
       `${baseUrl}/bins/${encodeURIComponent(binId)}`,
@@ -4328,7 +4437,9 @@ async function waitForBinRegistration(
     if (response.status !== 404) throw new Error(lastResponse);
     await wait(100);
   }
-  throw new Error(`运行器没有自动登记 bin ${binId}：${lastResponse}`);
+  throw new Error(
+    `The runtime did not register bin ${binId} automatically. ${lastResponse}`,
+  );
 }
 
 type RssRequestRecord = {
@@ -4343,6 +4454,7 @@ type RssControlState = {
   readonly audioBytes: string;
   readonly articleVersion: number;
   readonly documentVersion: number;
+  readonly builtinVersion: number;
   readonly heldFeedPath?: string;
 };
 
@@ -4361,6 +4473,8 @@ type RssControlSource = {
   ) => Promise<void>;
   readonly setBrokenArticleAvailable: (available: boolean) => Promise<void>;
   readonly setDocumentVersion: (version: 1 | 2) => Promise<void>;
+  readonly setBuiltinVersion: (version: 1 | 2) => Promise<void>;
+  readonly setCrossBinPaperVersion: (version: 1 | 2) => Promise<void>;
   readonly setAtomTextMode: (mode: "text" | "html") => Promise<void>;
   readonly setTemporaryAvailable: (available: boolean) => Promise<void>;
   readonly setPhotoAvailable: (available: boolean) => Promise<void>;
@@ -4396,7 +4510,7 @@ async function createRssControlSource(port: number): Promise<RssControlSource> {
 
   const deadline = Date.now() + 30_000;
   let ready = false;
-  let lastFailure = "受控信源 Compose 服务尚未启动。";
+  let lastFailure = "The controlled source Compose service has not started.";
   while (Date.now() < deadline) {
     try {
       const response = await fetch(controlUrl + "/health", {
@@ -4406,13 +4520,16 @@ async function createRssControlSource(port: number): Promise<RssControlSource> {
         ready = true;
         break;
       }
-      lastFailure = `受控信源返回 HTTP ${String(response.status)}。`;
+      lastFailure = `The controlled source returned HTTP ${String(response.status)}.`;
     } catch (error) {
       lastFailure = error instanceof Error ? error.message : String(error);
     }
     await wait(100);
   }
-  assert.ok(ready, `受控信源没有在 Compose 随机宿主端口就绪：${lastFailure}`);
+  assert.ok(
+    ready,
+    `The controlled source did not become ready at its assigned host port. ${lastFailure}`,
+  );
   await readState();
 
   return {
@@ -4445,6 +4562,12 @@ async function createRssControlSource(port: number): Promise<RssControlSource> {
     async setDocumentVersion(version) {
       await updateState({ documentVersion: version });
     },
+    async setBuiltinVersion(version) {
+      await updateState({ builtinVersion: version });
+    },
+    async setCrossBinPaperVersion(version) {
+      await updateState({ crossBinPaperVersion: version });
+    },
     async setAtomTextMode(mode) {
       await updateState({ atomTextMode: mode });
     },
@@ -4461,7 +4584,7 @@ async function createRssControlSource(port: number): Promise<RssControlSource> {
       await waitFor(
         readState,
         (state) => state.heldFeedPath === pathname,
-        `受控 RSS 信源暂存 ${pathname} 响应`,
+        `the controlled RSS source to hold the response for ${pathname}`,
       );
     },
     async releaseFeed() {
@@ -4561,7 +4684,7 @@ async function waitForLinuxdoRuntimeHealth(
   service = "runtime-linuxdo",
 ): Promise<void> {
   const deadline = Date.now() + 90_000;
-  let latest = "Linux.do 浏览器运行器尚未就绪。";
+  let latest = "The Linux.do browser runtime is not ready.";
   while (Date.now() < deadline) {
     const result = await run(
       "docker",
@@ -4581,7 +4704,9 @@ async function waitForLinuxdoRuntimeHealth(
     latest = result.stderr + result.stdout;
     await wait(250);
   }
-  throw new Error(`Linux.do 正式浏览器运行器没有就绪：\n${latest}`);
+  throw new Error(
+    `The production Linux.do browser runtime did not become ready.\n${latest}`,
+  );
 }
 
 async function createLinuxdoBin(
@@ -4765,7 +4890,7 @@ async function collectLinuxdoOnSchedule(
         "found",
       ),
     (schedule) => Date.parse(schedule.nextDueAt) > dueTimestamp,
-    "Linux.do 主题采集计划到期并推进",
+    "the Linux.do topic collection schedule to become due and advance",
   );
   assert.ok(Date.parse(advanced.nextDueAt) > dueTimestamp);
   cliData(
@@ -4797,7 +4922,7 @@ async function collectLinuxdoOnSchedule(
       view?.runId !== undefined &&
       view.runId !== previousRunId &&
       (view.state.body?.markdown ?? "").includes("主题正文版本 2"),
-    "计划采集提交 Linux.do 主题更新",
+    "the scheduled collection to archive the Linux.do topic update",
   );
   assert.ok(currentRoot !== undefined);
   const scheduledRunId = currentRoot.runId;
@@ -4810,7 +4935,7 @@ async function collectLinuxdoOnSchedule(
       ),
     (runState) =>
       runState.status === "completed" || runState.status === "failed",
-    "计划 Linux.do 运行终结",
+    "the scheduled Linux.do run to finish",
   );
   assert.equal(scheduledRun.status, "completed");
   assert.equal(scheduledRun.action, "collect");
@@ -5084,6 +5209,17 @@ async function verifyLinuxdoArchiveJourney(
   );
   assert.ok(firstCommitItem !== undefined);
   assert.equal(firstCommitItem.revisionId, originalRootView.revisionId);
+  const firstRunFinalCommitLocator =
+    journey.firstCollection.result?.commits?.at(-1);
+  assert.ok(firstRunFinalCommitLocator !== undefined);
+  const firstRunFinalCommit = cliData<typeof firstCommit>(
+    await cliForLinuxdo([
+      "archive",
+      "commit",
+      firstRunFinalCommitLocator.commitId,
+    ]),
+    "found",
+  );
   const firstRevisionId = firstCommitItem.revisionId;
   const firstRevision = cliData<{
     readonly revisionId: string;
@@ -5445,7 +5581,7 @@ async function verifyLinuxdoArchiveJourney(
       "--query",
       JSON.stringify({
         ...linuxdoReplySearchQuery,
-        asOf: firstCommit.archiveSeq,
+        asOf: firstRunFinalCommit.archiveSeq,
       }),
     ]),
     "found",
@@ -5587,7 +5723,7 @@ async function verifyLinuxdoArchiveJourney(
       "--query",
       JSON.stringify({
         ...linuxdoTopicWithRootQuery,
-        asOf: firstCommit.archiveSeq,
+        asOf: firstRunFinalCommit.archiveSeq,
       }),
     ]),
     "found",
@@ -5708,7 +5844,9 @@ async function verifyLinuxdoArchiveJourney(
     ...new Set([
       rootItemId,
       ...journey.itemIds,
-      ...secondCommit.items.map(({ itemId }) => itemId),
+      ...(secondCollection.result?.commits?.flatMap(({ items }) =>
+        items.map(({ itemId }) => itemId),
+      ) ?? []),
     ]),
   ];
   assert.deepEqual(
@@ -5739,20 +5877,45 @@ async function verifyLinuxdoArchiveJourney(
     ]),
     "revision_not_found",
   );
-  const deletedCommit = cliData<{
+  const partialCollectionCommits = partialCollection.result?.commits ?? [];
+  assert.ok(partialCollectionCommits.length > 0);
+  const deletedPartialCommits: {
+    readonly archiveSeq: string;
     readonly gaps?: {
       readonly items: readonly { readonly itemId: string }[];
       readonly relations: readonly { readonly relationId: string }[];
     };
-  }>(
-    await cliForLinuxdo(["archive", "commit", partialCommit.commitId]),
-    "found",
-  );
-  assert.deepEqual(
-    deletedCommit.gaps?.items.map(({ itemId }) => itemId).toSorted(),
-    deletedItemIds.toSorted(),
-  );
-  assert.equal(deletedCommit.gaps?.relations.length, 3);
+  }[] = [];
+  for (const { commitId } of partialCollectionCommits) {
+    deletedPartialCommits.push(
+      cliData<{
+        readonly archiveSeq: string;
+        readonly gaps?: {
+          readonly items: readonly { readonly itemId: string }[];
+          readonly relations: readonly { readonly relationId: string }[];
+        };
+      }>(await cliForLinuxdo(["archive", "commit", commitId]), "found"),
+    );
+  }
+  const deletedGapItemIds = [
+    ...new Set(
+      deletedPartialCommits.flatMap(
+        (commit) => commit.gaps?.items.map(({ itemId }) => itemId) ?? [],
+      ),
+    ),
+  ];
+  const deletedGapRelationIds = [
+    ...new Set(
+      deletedPartialCommits.flatMap(
+        (commit) =>
+          commit.gaps?.relations.map(({ relationId }) => relationId) ?? [],
+      ),
+    ),
+  ];
+  assert.deepEqual(deletedGapItemIds.toSorted(), deletedItemIds.toSorted());
+  assert.equal(deletedGapRelationIds.length, 3);
+  const finalDeletedPartialCommit = deletedPartialCommits.at(-1);
+  assert.ok(finalDeletedPartialCommit !== undefined);
   const historicalTimeline = cliData<{
     readonly events: readonly {
       readonly kind: string;
@@ -5770,7 +5933,7 @@ async function verifyLinuxdoArchiveJourney(
       "--bin",
       binId,
       "--as-of",
-      partialCommit.archiveSeq,
+      finalDeletedPartialCommit.archiveSeq,
       "--limit",
       "100",
     ]),
@@ -5801,7 +5964,7 @@ async function verifyLinuxdoArchiveJourney(
   );
   assert.equal(rssStillPresent.itemId, rss.itemId);
   process.stdout.write(
-    "整合查询、更新历史、最新 partial、媒体保留与声明级联删除通过：" +
+    "Archive queries, revision history, latest partial revision, media retention, and declared cascade deletion passed: " +
       JSON.stringify({
         binId,
         linuxdoRunIds: [
@@ -5993,7 +6156,7 @@ async function verifyLinuxdoIndependentBrowsersJourney(
       (bin) =>
         bin.execution.status === "online" &&
         bin.execution.environment?.browser?.power?.status === status,
-      `${binId} 浏览器进入 ${status}`,
+      `the browser for ${binId} to reach state ${status}`,
     );
   const waitForContainerSleeping = async (
     binId: string,
@@ -6054,7 +6217,7 @@ async function verifyLinuxdoIndependentBrowsersJourney(
           "found",
         ),
       (session) => session.status === "closed",
-      `${binId} 人工会话关闭`,
+      `the human session for ${binId} to close`,
     );
   };
   const triggerCheck = async (binId: string): Promise<ManualRunCliState> =>
@@ -6081,7 +6244,7 @@ async function verifyLinuxdoIndependentBrowsersJourney(
         ),
       (current) =>
         current.status === "completed" || current.status === "failed",
-      `${binId} 检查运行结束`,
+      `the check run for ${binId} to finish`,
     );
 
   await updateIdleTimeout(firstBinId, 0);
@@ -6233,7 +6396,7 @@ async function buildRssImageUpdate(
   assert.notEqual(
     candidateImageId,
     baselineImageId,
-    "RSS A/B 应由不同源码构建出不同镜像制品。",
+    "The baseline and candidate RSS builds must produce different images.",
   );
   await setBuildContextSourceAdapterVersion(
     buildContextDirectory,
@@ -6371,7 +6534,7 @@ async function rebuildRssRuntimeWithComposeWatch(
         return result.code === 0 ? result.stdout.trim() : "";
       },
       (imageId) => imageId.length > 0 && imageId !== previousImageId,
-      "Compose Watch 编译新的 RSS 镜像",
+      "Compose Watch to build the new RSS image",
     );
     await waitFor(
       async () => {
@@ -6382,7 +6545,7 @@ async function rebuildRssRuntimeWithComposeWatch(
         }
       },
       (imageId) => imageId === imageIdAfterRebuild,
-      "Compose Watch 替换 RSS 运行器",
+      "Compose Watch to replace the RSS runtime",
     );
     await waitForRuntimeHealth("runtime-rss");
     await waitForRuntime(baseUrl, "binny-rss-one");
@@ -6409,7 +6572,7 @@ async function waitForRuntimeHealth(service: string): Promise<void> {
     "const response = await fetch('http://127.0.0.1:8080/health');",
     'const body = await response.json(); if (!response.ok || body.process !== "ready") process.exit(1);',
   ].join("\n");
-  let lastFailure = "运行器尚未启动。";
+  let lastFailure = "The runtime has not started.";
   while (Date.now() < deadline) {
     const result = await run(
       "docker",
@@ -6429,7 +6592,9 @@ async function waitForRuntimeHealth(service: string): Promise<void> {
     lastFailure = result.stderr + result.stdout;
     await wait(100);
   }
-  assert.fail(`Compose 运行器 ${service} 没有就绪：${lastFailure}`);
+  assert.fail(
+    `Compose runtime ${service} did not become ready. ${lastFailure}`,
+  );
 }
 
 async function triggerRssAction(
@@ -6464,7 +6629,9 @@ async function triggerRssAction(
       return latest;
     await wait(100);
   }
-  assert.fail(`等待 RSS ${action} 运行终结超时：${JSON.stringify(latest)}`);
+  assert.fail(
+    `Timed out waiting for the RSS ${action} run to finish. ${JSON.stringify(latest)}`,
+  );
 }
 
 type RssArchiveRead = {
@@ -6568,7 +6735,11 @@ async function readRssArchive(
   text: string,
 ): Promise<RssArchiveRead> {
   const results = await searchRssArchive(baseUrl, binId, text);
-  assert.equal(results.length, 1, `归档正文检索「${text}」应命中一项。`);
+  assert.equal(
+    results.length,
+    1,
+    `The archive body search for "${text}" must return one item.`,
+  );
   const result = results[0];
   assert.ok(result !== undefined);
   const item = cliData<RssArchiveRead>(
@@ -6584,7 +6755,10 @@ function rssArchiveView(
   binId: string,
 ): RssArchiveRead["views"][number]["state"] {
   const view = item.views.find((entry) => entry.binId === binId);
-  assert.ok(view !== undefined, `归档条目没有 ${binId} 的视图。`);
+  assert.ok(
+    view !== undefined,
+    `The archive item does not have a view for ${binId}.`,
+  );
   return view.state;
 }
 
@@ -6643,7 +6817,9 @@ async function waitForSourceArrival(
     if (sourceArrived(status, gateKey, runId, binId)) return;
     await wait(50);
   }
-  assert.fail(`运行没有到达受控信源：${gateKey}`);
+  assert.fail(
+    `The run did not reach the controlled source for gate ${gateKey}.`,
+  );
 }
 
 async function waitForScheduledArrival(
@@ -6688,7 +6864,9 @@ async function waitForScheduledArrival(
     }
     await wait(50);
   }
-  assert.fail("重启后没有受控信源到达计划运行。");
+  assert.fail(
+    "No scheduled run reached the controlled source after the restart.",
+  );
 }
 
 async function countSourceArrivals(
@@ -6774,11 +6952,13 @@ async function waitForManualRunSource(): Promise<void> {
       });
       if (response.status === 200) return;
     } catch {
-      // Compose 服务可能比 `up --wait` 晚几毫秒开始监听。
+      // The Compose service may begin listening shortly after `up --wait` returns.
     }
     await wait(50);
   }
-  assert.fail("受控信源没有在 Compose 网络入口启动。");
+  assert.fail(
+    "The controlled source did not become available on the Compose network.",
+  );
 }
 
 async function waitForSourceMarker(
@@ -6811,7 +6991,7 @@ async function waitForSourceMarker(
           "marker" in entry &&
           entry.marker === marker,
       ),
-    `运行 ${runId} 写出信源标记 ${marker}`,
+    `run ${runId} to write the source marker ${marker}`,
   );
 }
 
@@ -6824,7 +7004,7 @@ async function runtimeProcessSnapshot(service: string): Promise<
 > {
   const containers = await compose(["ps", "-q", service]);
   const containerId = containers.stdout.trim().split("\n")[0];
-  assert.ok(containerId, `没有找到 Compose 服务 ${service} 的容器。`);
+  assert.ok(containerId, `No container found for Compose service ${service}.`);
   const processes = await run(
     "docker",
     ["top", containerId, "-eo", "pid,pgid,args"],
@@ -6904,7 +7084,9 @@ async function waitForCliManualRunState(
     if (statuses.includes(current.status)) return current;
     await wait(50);
   }
-  assert.fail(`运行没有进入预期状态：${statuses.join("/")}`);
+  assert.fail(
+    `The run did not reach an expected state (${statuses.join("/")}).`,
+  );
 }
 
 type RuntimeExecutionState = {
@@ -6935,7 +7117,7 @@ async function waitForReplacementRuntime(
       current.status === "online" &&
       current.runtimeId !== undefined &&
       current.runtimeId !== previousRuntimeId,
-    `bin ${binId} 的替换运行器上线`,
+    `the replacement runtime for bin ${binId} to come online`,
   );
   assert.ok(replacement.runtimeId !== undefined);
   return replacement.runtimeId;
@@ -6973,7 +7155,7 @@ async function verifyDelayedOldOwnerCannotDisturbRun(
   const worker = (await runtimeProcessSnapshot(service)).find((process) =>
     process.command.includes("worker.js"),
   );
-  assert.ok(worker, `${label} 应有真实的新 owner worker 正在运行。`);
+  assert.ok(worker, `${label} must have an active worker for the new owner.`);
 
   await heartbeatProxy.release();
   await wait(150);
@@ -6984,7 +7166,7 @@ async function verifyDelayedOldOwnerCannotDisturbRun(
   assert.equal(
     afterLateHeartbeat.status,
     "executing",
-    `${label} 的迟到旧 idle 不能终结新 owner 的运行。`,
+    `A late idle heartbeat from the previous owner must leave the new owner's run active (${label}).`,
   );
   assert.equal(afterLateHeartbeat.stopConfirmedAt, undefined);
   const ownerAfterLateHeartbeat = await readRuntimeExecutionState(
@@ -6997,7 +7179,7 @@ async function verifyDelayedOldOwnerCannotDisturbRun(
     (await runtimeProcessSnapshot(service)).some(
       (process) => process.pgid === worker.pgid,
     ),
-    `${label} 的迟到旧 idle 不能确认仍在运行的 worker 已停止。`,
+    `A late idle heartbeat must leave the active worker's stop unconfirmed (${label}).`,
   );
 
   const cancellation = cliData<ManualRunCliState>(
@@ -7012,7 +7194,7 @@ async function verifyDelayedOldOwnerCannotDisturbRun(
   await waitFor(
     () => runtimeProcessSnapshot(service),
     (processes) => !processes.some((process) => process.pgid === worker.pgid),
-    `${label} 的取消确认等待真实 worker 退出`,
+    `cancellation confirmation for ${label} after the worker exits`,
   );
 
   const completedGate = `18-${label}-replacement-run-${randomUUID()}`;
@@ -7079,7 +7261,7 @@ async function ownerGenerationOverlapStep(
   assert.ok(
     BigInt(registeredReplacementGeneration) >
       BigInt(registeredOldHeartbeat.ownerGeneration),
-    "通过同卷 owner lock 的合法替换必须持久推进所有权代际。",
+    "A replacement using the same volume's owner lock must persist an incremented ownership generation.",
   );
   await verifyDelayedOldOwnerCannotDisturbRun(
     baseUrl,
@@ -7094,7 +7276,7 @@ async function ownerGenerationOverlapStep(
     (current) =>
       current.status === "offline" &&
       current.runtimeId === registeredReplacementId,
-    "当前运行器正常断开",
+    "the current runtime to disconnect normally",
   );
   assert.equal(stoppedOwner.reason, "runtime_not_connected");
 
@@ -7113,7 +7295,7 @@ async function ownerGenerationOverlapStep(
   assert.equal(
     stillStopped.runtimeId,
     registeredReplacementId,
-    "core 尚未见到新 controller 的首个 idle 心跳。",
+    "Core must still be waiting for the new controller's first idle heartbeat.",
   );
   const unseenClientClosedAt = await heartbeatProxy.waitUntilTimedOut();
   assert.ok(unseenClientClosedAt - unseenOldHeartbeat.heldAt >= 2_500);
@@ -7131,7 +7313,7 @@ async function ownerGenerationOverlapStep(
   assert.ok(
     BigInt(unseenReplacementGeneration) >
       BigInt(unseenOldHeartbeat.ownerGeneration),
-    "核心未见旧首包时，新 controller 仍须携带更高的持久代际。",
+    "The new controller must report a higher persisted generation even when core never saw the first heartbeat from the previous one.",
   );
   await verifyDelayedOldOwnerCannotDisturbRun(
     baseUrl,
@@ -7216,7 +7398,9 @@ async function replacementPreservesAcceptedCancellationStep(
   assert.ok(cancellationRequest !== undefined);
   const acceptedResponse = await cancellationRequest;
   if ("error" in acceptedResponse)
-    assert.fail(`取消请求失败：${String(acceptedResponse.error)}`);
+    assert.fail(
+      `The cancellation request failed. ${String(acceptedResponse.error)}`,
+    );
   assert.equal(acceptedResponse.status, 200);
   const acceptedCancellation = acceptedResponse.body as ManualRunCliState;
   assert.equal(acceptedCancellation.status, "cancelling");
@@ -7389,7 +7573,7 @@ async function manualRunsCliStep(
   assert.equal(
     await countAllSourceArrivals(sourceControlUrl),
     sourceArrivalsBeforeRunList,
-    "只读运行列表不能增加来源请求。",
+    "Listing runs must leave the source request count unchanged.",
   );
   await releaseSource(sourceControlUrl, gateKey);
 
@@ -7406,7 +7590,10 @@ async function manualRunsCliStep(
     }
     await wait(100);
   }
-  assert.ok(completed !== undefined, "CLI 没有读取到终结运行结果。");
+  assert.ok(
+    completed !== undefined,
+    "The CLI did not return the completed run result.",
+  );
   assert.equal(completed.status, "completed");
   assert.equal(completed.result?.stopReason.code, "completed");
   assert.deepEqual(completed.result?.output?.completedScopes, [
@@ -7449,7 +7636,7 @@ async function manualRunsCliStep(
       };
     }[];
   }>(await cli(baseUrl, ["archive", "item", savedItem.itemId]), "found");
-  assert.equal(item.views[0]?.state.title, "受控资料 " + gateKey);
+  assert.equal(item.views[0]?.state.title, "Controlled item " + gateKey);
   assert.deepEqual(item.views[0]?.state.sourcePublishedAt, {
     precision: "month",
     value: "2026-11",
@@ -7466,7 +7653,7 @@ async function manualRunsCliStep(
     item.views[0]?.state.extensions.referenceTime,
     triggered.referenceTime,
   );
-  assert.equal(item.views[0]?.state.body?.text, "受控正文 " + gateKey);
+  assert.equal(item.views[0]?.state.body?.text, "Controlled body " + gateKey);
 
   const checkGateKey = "check-cli-check-unknown";
   const checkTriggered = cliData<{
@@ -7516,7 +7703,10 @@ async function manualRunsCliStep(
     }
     await wait(100);
   }
-  assert.ok(checkedRun !== undefined, "CLI 没有读取到 check 终结结果。");
+  assert.ok(
+    checkedRun !== undefined,
+    "The CLI did not return the completed check result.",
+  );
   assert.equal(checkedRun.status, "completed");
   assert.equal(checkedRun.result?.output?.availability, "unknown");
   assert.deepEqual(checkedRun.result?.commits, []);
@@ -7567,7 +7757,7 @@ async function manualRunsCliStep(
   }
   assert.ok(
     collectedAfterCheck !== undefined,
-    "最近 check 结果之后没有产生新的 collect 运行结果。",
+    "No collect run result followed the latest check.",
   );
   assert.equal(collectedAfterCheck.status, "completed");
   assert.deepEqual(collectedAfterCheck.result?.output?.completedScopes, [
@@ -7752,7 +7942,7 @@ async function manualRunsCliStep(
   assert.equal(
     secondHistoryPage.runs.some(({ runId }) => runId === pageInsertRun.runId),
     false,
-    "翻页期间新增的较新运行不能滑入旧游标之后。",
+    "A newer run created during pagination must stay outside the previous cursor.",
   );
   assert.equal(secondHistoryPage.nextCursor, undefined);
 
@@ -7822,7 +8012,10 @@ async function manualRunsCliStep(
   const originalWorker = (
     await runtimeProcessSnapshot("runtime-fifteen-one")
   ).find((process) => process.command.includes("worker.js"));
-  assert.ok(originalWorker, "慢动作应由独立执行进程运行。");
+  assert.ok(
+    originalWorker,
+    "The slow action must run in a separate worker process.",
+  );
 
   const nextGateKey = "lifecycle-cli-next-after-stop";
   const nextRun = cliData<ManualRunCliState>(
@@ -7931,7 +8124,7 @@ async function manualRunsCliStep(
   assert.equal(
     stoppedProcesses.some((process) => process.pgid === originalWorker.pgid),
     false,
-    "取消完成后旧 worker 进程组必须已经退出。",
+    "The previous worker process group must have exited when cancellation completes.",
   );
   const sourceAfterStopResponse = await fetch(
     sourceControlUrl + "/control/arrivals",
@@ -8012,7 +8205,7 @@ async function manualRunsCliStep(
     (current) =>
       current.status === "offline" &&
       current.runtimeId === ownerBeforeRecreation.runtimeId,
-    "重建前的运行器断开",
+    "the runtime to disconnect before recreation",
   );
 
   cliFailure<{ readonly code: string }>(
@@ -8071,7 +8264,7 @@ async function manualRunsCliStep(
       current.status === "online" &&
       current.runtimeId !== undefined &&
       current.runtimeId !== ownerBeforeRecreation.runtimeId,
-    "无本地持久卷的轻量运行器重建后成功重新上线并申领新所有权",
+    "the recreated lightweight runtime without a local persistent volume to reconnect and claim ownership",
   );
 
   const generationAfter = (
@@ -8730,7 +8923,7 @@ async function scheduledRunsStep(
   );
   assert.ok(
     shortOutageScheduledAt - shortOutageStoppedAt > 500,
-    `所有 server 停止时应距离触发仍超过0.5秒，实际 ${String(shortOutageScheduledAt - shortOutageStoppedAt)}ms。`,
+    `The schedule must be more than 500 ms away when all servers stop. The observed interval was ${String(shortOutageScheduledAt - shortOutageStoppedAt)} ms.`,
   );
   await wait(shortOutageScheduledAt - shortOutageStoppedAt + 250);
   await compose(["start", "server"]);
@@ -8740,7 +8933,7 @@ async function scheduledRunsStep(
   const shortOutageResumedAt = Date.now();
   assert.ok(
     shortOutageResumedAt - shortOutageStartedAt < 10_000,
-    `全部 core 停机和恢复耗时应少于10秒，实际 ${String(shortOutageResumedAt - shortOutageStartedAt)}ms。`,
+    `Stopping and restoring all core instances must take under 10 seconds. The observed interval was ${String(shortOutageResumedAt - shortOutageStartedAt)} ms.`,
   );
   await waitForRuntime(baseUrl, binId);
   await wait(1_500);
@@ -8773,7 +8966,7 @@ async function scheduledRunsStep(
     "removed",
   );
 
-  // 两个正式 server 实例共享 PostgreSQL，验证竞争扫描只会排入一次到期运行。
+  // Both production server instances share PostgreSQL. Concurrent scans must enqueue a due run only once.
   await compose([
     "up",
     "--detach",
@@ -8918,7 +9111,7 @@ async function scheduledRunsStep(
         "found",
       ),
     (schedule) => schedule.lastRunId !== undefined,
-    "活 core 应为短轮询延迟到期计划创建运行",
+    "a live core instance to enqueue the schedule that became due during a short polling delay",
   );
   const checkAfterFirstTrigger = await waitFor(
     async () =>
@@ -8935,7 +9128,7 @@ async function scheduledRunsStep(
         "found",
       ),
     (schedule) => schedule.lastRunId !== undefined,
-    "第二个活 core 并发扫描也应创建对应计划运行",
+    "the second live core instance to enqueue the corresponding run during concurrent scans",
   );
   assert.ok(collectAfterFirstTrigger.lastRunId !== undefined);
   assert.ok(checkAfterFirstTrigger.lastRunId !== undefined);
@@ -8989,7 +9182,7 @@ async function scheduledRunsStep(
   composePort = await publishedPort("server", 3000);
   baseUrl = apiBaseUrl();
   process.stdout.write(
-    `计划服务端点重启后刷新：${apiUrlBeforeRestart} -> ${baseUrl}\n`,
+    `Refreshed the schedule service endpoint after restart: ${apiUrlBeforeRestart} -> ${baseUrl}\n`,
   );
   await waitForApiAndDatabase(baseUrl);
 
@@ -9195,7 +9388,7 @@ async function scheduledRunsStep(
   );
   assert.equal(finishedManualRun.status, "completed");
 
-  // 队尾人工运行到达前，所有并发扫描已排入的计划运行都应已先行执行。
+  // All scheduled runs enqueued by concurrent scans must execute before the manual run at the tail of the queue.
   assert.equal(
     await countSourceArrivals(sourceControlUrl, collectGateKey, binId),
     1,
@@ -9255,7 +9448,7 @@ async function scheduledRunsStep(
       historyAfterPlanRemoval.runs.some(
         ({ runId: listedRunId }) => listedRunId === runId,
       ),
-      "删除运行计划后，已完成运行仍可通过运行列表发现。",
+      "Completed runs must remain visible in the run list after their schedule is deleted.",
     );
   }
 
@@ -9386,17 +9579,17 @@ async function scheduledRunsStep(
       [
         "inspect",
         "--format",
-        "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.State.StartedAt}}|{{.State.Status}}",
+        "{{.Name}}|{{.Id}}|{{.State.Pid}}|{{.State.StartedAt}}|{{.State.Status}}|{{.State.ExitCode}}|{{.RestartCount}}",
         containerId,
       ],
       { env: composeEnvironment() },
     );
     assert.equal(result.code, 0, result.stderr);
-    const [name, id, pidText, startedAt, status] = result.stdout
-      .trim()
-      .split("|");
+    const [name, id, pidText, startedAt, status, exitCode, restartCount] =
+      result.stdout.trim().split("|");
     assert.ok(name !== undefined && id !== undefined);
     assert.ok(pidText !== undefined && startedAt !== undefined);
+    assert.ok(exitCode !== undefined && restartCount !== undefined);
     const replicaNumber = /-server-(\d+)$/u.exec(name)?.[1];
     assert.ok(replicaNumber !== undefined);
     return {
@@ -9407,6 +9600,8 @@ async function scheduledRunsStep(
       replicaNumber: Number(replicaNumber),
       startedAt,
       status,
+      exitCode: Number(exitCode),
+      restartCount: Number(restartCount),
     };
   };
   const serverReplicas = await Promise.all(
@@ -9426,8 +9621,7 @@ async function scheduledRunsStep(
 
   composePort = await publishedPort("server", 3000, 1);
   baseUrl = apiBaseUrl();
-  await compose(["restart", "postgres"]);
-  await waitForApiAndDatabase(baseUrl);
+  await restartPostgresUnderRequestLoad(baseUrl);
   await wait(1_500);
   const serverAAfterPostgresRestart = await inspectServer(serverA.containerId);
   const serverBAfterPostgresRestart = await inspectServer(serverB.containerId);
@@ -9437,12 +9631,14 @@ async function scheduledRunsStep(
       pid: serverAAfterPostgresRestart.pid,
       startedAt: serverAAfterPostgresRestart.startedAt,
       status: serverAAfterPostgresRestart.status,
+      restartCount: serverAAfterPostgresRestart.restartCount,
     },
     {
       id: serverABeforePostgresRestart.id,
       pid: serverABeforePostgresRestart.pid,
       startedAt: serverABeforePostgresRestart.startedAt,
       status: "running",
+      restartCount: serverABeforePostgresRestart.restartCount,
     },
   );
   assert.deepEqual(
@@ -9451,12 +9647,14 @@ async function scheduledRunsStep(
       pid: serverBAfterPostgresRestart.pid,
       startedAt: serverBAfterPostgresRestart.startedAt,
       status: serverBAfterPostgresRestart.status,
+      restartCount: serverBAfterPostgresRestart.restartCount,
     },
     {
       id: serverBBeforePostgresRestart.id,
       pid: serverBBeforePostgresRestart.pid,
       startedAt: serverBBeforePostgresRestart.startedAt,
       status: "running",
+      restartCount: serverBBeforePostgresRestart.restartCount,
     },
   );
 
@@ -9466,6 +9664,12 @@ async function scheduledRunsStep(
     { env: composeEnvironment() },
   );
   assert.equal(stoppedRecoveryServer.code, 0, stoppedRecoveryServer.stderr);
+  const stoppedServerB = await inspectServer(serverB.containerId);
+  assert.equal(
+    stoppedServerB.exitCode,
+    0,
+    "The replica must shut down gracefully after rebuilding its scheduler session.",
+  );
   await compose(["create", "--no-recreate", "--scale", "server=2", "server"]);
   const serverAAfterReplicaPrepare = await inspectServer(serverA.containerId);
   assert.equal(serverAAfterReplicaPrepare.status, "running");
@@ -9562,7 +9766,7 @@ async function scheduledRunsStep(
           "found",
         ),
       (bin) => bin.execution.status !== "online",
-      "PostgreSQL 恢复验收在计划到期前停止运行器",
+      "the runtime to stop before the schedule is due in the PostgreSQL recovery test",
     );
     await wait(Math.max(0, recoveryScheduledAt - Date.now() - 4_000));
     assert.ok(recoveryScheduledAt > Date.now());
@@ -9621,7 +9825,7 @@ async function scheduledRunsStep(
           "found",
         ),
       (schedule) => schedule.lastRunId !== undefined,
-      "PostgreSQL reserved session 恢复后 B 应触发计划 D",
+      "server B to trigger schedule D after restoring its PostgreSQL session",
     );
     assert.ok(recoveryScheduleAfterStart.lastRunId !== undefined);
     const recoveryRun = cliData<ManualRunCliState>(
@@ -9701,7 +9905,7 @@ async function scheduledRunsStep(
   await verifyScheduleOverlapPolicy(baseUrl);
   baseUrl = await verifyScheduledSleepWakeupJourney(baseUrl, heartbeatProxy);
   process.stdout.write(
-    "计划的跨重启合并触发、并发扫描去重、同 bin 串行、来源保留与正式 runner 结果通过。\n",
+    "Schedule checks passed for coalescing across restarts, deduplicating concurrent scans, running one action per bin, preserving trigger provenance, and returning production runtime results.\n",
   );
   return baseUrl;
 }
@@ -10498,7 +10702,7 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
     const firstRunSchedule = await waitFor(
       () => readSchedule(created.scheduleId),
       ({ lastRunId }) => lastRunId !== undefined,
-      "skip 策略的首个到期点创建一个正式计划运行",
+      "the first due tick of the skip policy to enqueue a scheduled run",
     );
     const firstRunId = firstRunSchedule.lastRunId;
     assert.ok(firstRunId !== undefined);
@@ -10551,7 +10755,7 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
       ({ lastRunId, lastSkip }) =>
         lastRunId !== firstRunId ||
         lastSkip?.scheduledFor === changedPolicy.nextDueAt,
-      "同计划有排队运行时跳过下一次到期触发",
+      "the next tick to be skipped while the same schedule has a queued run",
     );
     assert.equal(queuedSkip.lastRunId, firstRunId);
     assert.equal(queuedSkip.lastSkip?.reason, "overlap");
@@ -10636,14 +10840,14 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
       ({ lastRunId, lastSkip }) =>
         lastRunId !== firstRunId ||
         lastSkip?.scheduledFor === queuedSkip.nextDueAt,
-      "同计划运行执行中跳过下一次到期触发",
+      "the next tick to be skipped while the same schedule has an executing run",
     );
     assert.equal(executingSkip.lastRunId, firstRunId);
     assert.equal(executingSkip.lastSkip?.scheduledFor, queuedSkip.nextDueAt);
     assert.equal(
       (await readSchedule(otherSchedule.scheduleId)).lastRunId !== undefined,
       true,
-      "另一计划首次到期时仍应创建运行。",
+      "The other schedule must still enqueue a run at its first due tick.",
     );
     const otherRunId = (await readSchedule(otherSchedule.scheduleId)).lastRunId;
     assert.ok(otherRunId !== undefined);
@@ -10706,7 +10910,7 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
         (lastSkip !== undefined &&
           Date.parse(lastSkip.scheduledFor) >
             Date.parse(executingSkip.lastSkip?.scheduledFor ?? "")),
-      "取消尚未确认时跳过同计划到期触发",
+      "the due tick to be skipped while cancellation of the same schedule's run is unconfirmed",
     );
     assert.equal(cancellingSkip.lastRunId, firstRunId);
     assert.equal(cancellingSkip.lastSkip?.reason, "overlap");
@@ -10736,7 +10940,7 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
     const recoveredSchedule = await waitFor(
       () => readSchedule(created.scheduleId),
       ({ lastRunId }) => lastRunId !== undefined && lastRunId !== firstRunId,
-      "同计划运行终结后，后续到期点恢复创建运行",
+      "the next due tick to enqueue a run after the previous run from the same schedule finishes",
     );
     const recoveredRunId = recoveredSchedule.lastRunId;
     assert.ok(recoveredRunId !== undefined);
@@ -10823,7 +11027,7 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
     const expiredRunSchedule = await waitFor(
       () => readSchedule(unconfirmedSchedule.scheduleId),
       ({ lastRunId }) => lastRunId !== undefined,
-      "等待受控长动作的首次计划触发",
+      "the first scheduled trigger of the controlled long-running action",
     );
     const expiredRunId = expiredRunSchedule.lastRunId;
     assert.ok(expiredRunId !== undefined);
@@ -10858,7 +11062,7 @@ async function verifyScheduleOverlapPolicy(baseUrl: string): Promise<void> {
       ({ lastRunId, lastSkip }) =>
         lastRunId !== expiredRunId ||
         lastSkip?.scheduledFor === dueWhileUnconfirmed,
-      "失败但未确认停止的同计划运行仍应阻止重叠触发",
+      "an overlapping tick to be skipped while the failed run from the same schedule has no stop confirmation",
     );
     assert.equal(skippedUnconfirmed.lastRunId, expiredRunId);
     assert.equal(skippedUnconfirmed.lastSkip?.reason, "overlap");
@@ -11199,7 +11403,10 @@ async function manualRunControllerPartitionStep(): Promise<void> {
   const oldWorker = (await runtimeProcessSnapshot("runtime-fifteen-two")).find(
     (process) => process.command.includes("worker.js"),
   );
-  assert.ok(oldWorker, "失联验收应观察到真实执行子进程。");
+  assert.ok(
+    oldWorker,
+    "The disconnection test must observe a worker child process.",
+  );
   const bin = cliData<{
     readonly execution: { readonly runtimeId?: string };
   }>(await cli(baseUrl, ["bin", "get", binId]), "found");
@@ -11284,7 +11491,7 @@ async function manualRunControllerPartitionStep(): Promise<void> {
         ({ runId, status }) =>
           runId === interrupted.runId && status === "failed",
       ),
-      "运行器无法连接时仍可查询已保存的失败历史。",
+      "Saved failure history must remain readable when the runtime is unreachable.",
     );
     const stillQueued = cliData<ManualRunCliState>(
       await cli(baseUrl, ["run", "get", binId, next.runId]),
@@ -11306,7 +11513,7 @@ async function manualRunControllerPartitionStep(): Promise<void> {
     const liveProcesses = await runtimeProcessSnapshot("runtime-fifteen-two");
     assert.ok(
       liveProcesses.some((process) => process.pgid === oldWorker.pgid),
-      "失联超时不能伪称旧执行进程已经退出。",
+      "A runtime disconnection timeout must leave the previous worker's stop unconfirmed.",
     );
 
     const attached = await run(
@@ -11343,7 +11550,7 @@ async function manualRunControllerPartitionStep(): Promise<void> {
     assert.equal(
       processesAfterAck.some((process) => process.pgid === oldWorker.pgid),
       false,
-      "恢复控制连接并收到停止确认后旧 worker 进程组应消失。",
+      "The previous worker process group must exit after the control connection is restored and the stop is confirmed.",
     );
     await releaseSource(sourceControlUrl, nextGateKey);
     const completedNext = await waitForCliManualRunState(
@@ -11510,7 +11717,7 @@ async function verifyConfigurationJourney(
   assert.equal(
     await countAllSourceArrivals(sourceControlUrl),
     sourceArrivalsBefore,
-    "动作声明读取不应启动运行或访问来源。",
+    "Reading an action declaration must leave the run and source request counts unchanged.",
   );
 
   const blockedRun = await fetch(`${baseUrl}/bins/${binId}/runs`, {
@@ -11646,44 +11853,12 @@ async function verifyRestartAndRemoval(
   const serverBeforePostgresRestart = await inspectServer();
   assert.equal(serverBeforePostgresRestart.status, "running");
 
-  const loadAbort = new AbortController();
-  let loadAttempts = 0;
-  const loadWorker = async (): Promise<void> => {
-    while (!loadAbort.signal.aborted) {
-      loadAttempts += 1;
-      try {
-        const response = await fetch(`${baseUrl}/bins`, {
-          signal: AbortSignal.any([
-            loadAbort.signal,
-            AbortSignal.timeout(2_000),
-          ]),
-        });
-        await response.arrayBuffer();
-      } catch {
-        // Restarting PostgreSQL may abort an individual request.
-      }
-      await wait(10);
-    }
-  };
-  const loadWorkers = Array.from({ length: 16 }, () => loadWorker());
-  await wait(100);
-
   let waitFailure: unknown;
   try {
-    await compose(["restart", "postgres"]);
-    try {
-      await waitForApiAndDatabase(baseUrl);
-    } catch (error) {
-      waitFailure = error;
-    }
-  } finally {
-    loadAbort.abort();
-    await Promise.all(loadWorkers);
+    await restartPostgresUnderRequestLoad(baseUrl);
+  } catch (error) {
+    waitFailure = error;
   }
-  assert.ok(
-    loadAttempts > 0,
-    "The PostgreSQL restart must overlap real /bins requests.",
-  );
   assert.equal(
     apiBaseUrl(),
     baseUrl,
@@ -12053,7 +12228,7 @@ async function runRssAcceptance(
   assert.ok(initialAtomRequest !== undefined);
   assert.equal(initialAtomRequest.ifModifiedSince, undefined);
   process.stdout.write(
-    "受控信源首批运行结果：" +
+    "Initial controlled source run results: " +
       JSON.stringify({ run: initialRun, requests: initialRequests }) +
       "\n",
   );
@@ -12188,11 +12363,11 @@ async function runRssAcceptance(
   );
   assert.ok(
     rssResourceBytes.some((bytes) => bytes.equals(sourceMediaBytes.photoBytes)),
-    "RSS 图片资源应能通过公开 HTTP 归档端点读取为信源原始字节。",
+    "The public HTTP archive endpoint must return the original bytes of the RSS image.",
   );
   assert.ok(
     rssResourceBytes.some((bytes) => bytes.equals(sourceMediaBytes.audioBytes)),
-    "RSS enclosure 应能通过公开 HTTP 归档端点读取为信源原始字节。",
+    "The public HTTP archive endpoint must return the original bytes of the RSS enclosure.",
   );
 
   const rssSummary = await readRssArchive(
@@ -12301,7 +12476,7 @@ async function runRssAcceptance(
   assert.equal(
     literalWidgetMatches.length,
     6,
-    "RSS HTML 与 Atom text、HTML、XHTML 正文中的代码文字应能按字面标签搜索。",
+    "Literal tag search must match code in RSS HTML and Atom text, HTML, and XHTML bodies.",
   );
   const literalWidgetItems = await Promise.all(
     literalWidgetMatches.map(async ({ itemId }) =>
@@ -12489,7 +12664,7 @@ async function runRssAcceptance(
         "found",
       ),
     (run) => run.status === "failed",
-    "被镜像更新中断的 RSS 运行",
+    "the RSS run interrupted by the image upgrade",
   );
   assert.equal(interruptedResult.result?.error?.code, "runtime_interrupted");
   assert.ok(interruptedResult.stopConfirmedAt);
@@ -12537,7 +12712,7 @@ async function runRssAcceptance(
     manifestVersion(activeManifest),
   );
   process.stdout.write(
-    "RSS 正式镜像 A→B 更新与活动运行中断：" +
+    "Production RSS image upgrade and interruption of the active run: " +
       JSON.stringify({
         baselineImage: rssBaselineRuntimeImageName,
         baselineImageId: imageUpdate.baselineImageId,
@@ -12586,7 +12761,7 @@ async function runRssAcceptance(
   assert.equal(
     atomModeHtmlV2.revisions.length,
     2,
-    "Atom 正文同值从 text 切换到 html 时应形成新的归档状态。",
+    "Changing an Atom body from text to HTML must produce a new archive state even when the content is the same.",
   );
   assert.equal(
     rssArchiveView(atomModeHtmlV2, "binny-rss-one").extensions?.item?.bodyType,
@@ -12715,7 +12890,10 @@ async function runRssAcceptance(
   const cancelledCheckWorker = (
     await runtimeProcessSnapshot("runtime-rss")
   ).find((process) => process.command.includes("worker.js"));
-  assert.ok(cancelledCheckWorker, "执行中的 RSS check 应有真实 worker 进程。");
+  assert.ok(
+    cancelledCheckWorker,
+    "An executing RSS check must have an active worker process.",
+  );
   const cancellationRequest = cliData<{ readonly status: string }>(
     await cli(baseUrl, ["run", "cancel", "binny-rss-one", cancelledCheckRunId]),
     "cancellation",
@@ -12733,7 +12911,7 @@ async function runRssAcceptance(
         "found",
       ),
     (run) => run.status === "cancelled",
-    "执行中的 RSS check 收到取消并终结",
+    "the executing RSS check to receive cancellation and finish",
   );
   assert.ok(cancelledCheckResult.stopConfirmedAt);
   assert.equal(cancelledCheckResult.result?.stopReason.code, "cancelled");
@@ -12742,7 +12920,7 @@ async function runRssAcceptance(
     () => runtimeProcessSnapshot("runtime-rss"),
     (processes) =>
       !processes.some(({ pgid }) => pgid === cancelledCheckWorker.pgid),
-    "取消确认后的 RSS check worker 退出",
+    "the RSS check worker to exit after cancellation is confirmed",
   );
   await source.releaseFeed();
   assert.deepEqual(
@@ -12756,7 +12934,7 @@ async function runRssAcceptance(
     (await runtimeProcessSnapshot("runtime-rss")).some((process) =>
       process.command.includes("worker.js"),
     ),
-    "被中断的 RSS check 应有真实 worker 进程。",
+    "The RSS check must have a live worker before interruption.",
   );
   await compose(["stop", "--timeout", "30", "runtime-rss"]);
   assert.equal(await containerStatus(oldCheckRuntimeContainerId), "exited");
@@ -12780,7 +12958,7 @@ async function runRssAcceptance(
         "found",
       ),
     (run) => run.status === "failed",
-    "RSS check 运行器停止后报中断并确认退出",
+    "the RSS check to report interruption and confirm the stop after its runtime stops",
   );
   assert.equal(
     interruptedCheckResult.result?.error?.code,
@@ -12841,7 +13019,7 @@ async function runRssAcceptance(
   assert.equal(afterCheck.status, "completed");
   assert.equal((await latestRequest("/rss"))?.ifNoneMatch, '"rss-2"');
   process.stdout.write(
-    "RSS 独立 check 执行中取消与运行器中断：" +
+    "RSS check cancellation and runtime interruption: " +
       JSON.stringify({
         cancelledCheckRunId,
         cancelledStatus: cancelledCheckResult.status,
@@ -12887,7 +13065,8 @@ async function runRssAcceptance(
   assert.ok(
     partialState.capture.missing.some(
       ({ path, reason }) =>
-        path.startsWith("media.") && reason.includes("本次未能取得或归档"),
+        path.startsWith("media.") &&
+        reason.includes("could not be retrieved or archived in this run"),
     ),
   );
   assert.equal(partialState.resources?.length, 1);
@@ -12982,11 +13161,11 @@ async function runRssAcceptance(
       ),
     ),
     rssResourceBytes,
-    "Watch 更新后既有 RSS 媒体仍应可从归档读取。",
+    "Archived RSS media must remain readable after the Compose Watch upgrade.",
   );
   if (watchUpdateEvidence !== undefined) {
     process.stdout.write(
-      "Compose Watch RSS rebuild 更新证据：" +
+      "Compose Watch RSS image rebuild: " +
         JSON.stringify({
           candidateImageId: imageUpdate.candidateImageId,
           ...watchUpdateEvidence,
@@ -13030,7 +13209,7 @@ async function runRssAcceptance(
   assert.notEqual(
     await containerImageId("runtime-rss-two"),
     secondOldImageId,
-    "第二个 bin 的 RSS 运行器应切换到更新后的镜像。",
+    "The RSS runtime for the second bin must use the updated image.",
   );
   await waitForRuntimeHealth("runtime-rss-two");
   await waitForRuntime(baseUrl, "binny-rss-two");
@@ -13115,7 +13294,7 @@ async function runRssAcceptance(
       ),
     ),
     rssResourceBytes,
-    "最新部分版本不得使先前版本的媒体字节失效。",
+    "A partial revision must preserve access to media from earlier revisions.",
   );
   const crossBinItem = cliData<RssArchiveRead>(
     await cli(baseUrl, ["archive", "item", rssItemV1.itemId]),
@@ -13183,10 +13362,10 @@ async function runRssAcceptance(
   assert.equal(realFeedCheck.status, "completed");
   assert.deepEqual(realFeedCheck.result?.output?.scope, ["real-feed-parser"]);
   process.stdout.write(
-    "真实 feed 兼容性结果：" +
+    "Feed compatibility results: " +
       JSON.stringify({
         url: realFeedUrl,
-        environment: "Compose runtime-rss 正式轻量镜像",
+        environment: "Production Compose runtime-rss lightweight image",
         action: "check",
         scope: realFeedCheck.result?.output?.scope,
         availability: realFeedCheck.result?.output?.availability,
@@ -13669,7 +13848,7 @@ function parseDockerBytes(value: string): number {
   const matched = /^([\d.]+)\s*(B|kB|KiB|MB|MiB|GB|GiB|TB|TiB)$/u.exec(
     value.trim(),
   );
-  assert.ok(matched, "无法解析 Docker 内存字节值：" + value);
+  assert.ok(matched, "Could not parse Docker memory usage in bytes: " + value);
   const scale: Readonly<Record<string, number>> = {
     B: 1,
     kB: 1_000,
@@ -13728,7 +13907,7 @@ async function readPostgresPerformanceStats(): Promise<PostgresPerformanceStats>
 
 async function inspectContainerLimit(service: string): Promise<ContainerLimit> {
   const id = (await compose(["ps", "-q", service])).stdout.trim();
-  assert.ok(id, "没有找到容量验收服务容器：" + service);
+  assert.ok(id, "No container found for the capacity test service " + service);
   const result = await run("docker", [
     "inspect",
     "--format",
@@ -13781,8 +13960,14 @@ async function readContainerUsage(
     [...byId].find(([id]) => containerId.startsWith(id))?.[1];
   const server = findUsage(serverId);
   const postgres = findUsage(postgresId);
-  assert.ok(server, "Docker stats 没有返回 core 容器采样。");
-  assert.ok(postgres, "Docker stats 没有返回 PostgreSQL 容器采样。");
+  assert.ok(
+    server,
+    "Docker stats did not report a sample for the core container.",
+  );
+  assert.ok(
+    postgres,
+    "Docker stats did not report a sample for the PostgreSQL container.",
+  );
   return { server, postgres };
 }
 
@@ -13946,7 +14131,7 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
   for (const limit of limits) {
     assert.ok(
       Math.abs(limit.cpuCores - 1) < 0.001,
-      limit.service + " 应限制为 1 vCPU。",
+      limit.service + " must be limited to 1 vCPU.",
     );
     assert.equal(limit.memoryBytes, 2 * 1024 * 1024 * 1024);
   }
@@ -13962,7 +14147,7 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
   if (preserveCapacityProject && capacityPhase === "seed") {
     assert.ok(
       resourceVolumeBefore.availableBytes >= 102_000_000_000,
-      "百 GB 媒体负载前可用卷空间不足；没有开始上传。",
+      "The volume has insufficient free space for the 100 GB media workload. Uploads have not started.",
     );
   }
   const before = await readPostgresPerformanceStats();
@@ -13993,11 +14178,11 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
     );
     if (sampler.samples % 12 === 0) {
       process.stdout.write(
-        "容量负载采样：已运行 " +
+        "Capacity load sample at " +
           String(Math.floor((Date.now() - stageStartedAt) / 1000)) +
-          " 秒，core+PostgreSQL 峰值内存 " +
+          " seconds. Peak memory for core and PostgreSQL: " +
           String(sampler.peakCombinedMemoryBytes) +
-          " B。\n",
+          " bytes.\n",
       );
     }
   };
@@ -14051,12 +14236,12 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
     assert.equal(
       resourceVolumeDelta.fileCount,
       capacityReport.uniqueReferencedResourceCount,
-      "磁盘新增资源文件数应与正式上传的唯一资源数相符。",
+      "The number of new resource files must match the number of unique resources uploaded.",
     );
     assert.equal(
       resourceVolumeDelta.apparentBytes,
       capacityReport.expectedReferencedUniqueMediaBytes,
-      "磁盘新增资源正文总字节数应与 HTTP 上传的唯一媒体字节相符。",
+      "The total bytes in the new resource files must match the unique media bytes uploaded over HTTP.",
     );
   } else if (capacityPhase === "delete") {
     assert.equal(resourceVolumeDelta.fileCount, 0);
@@ -14065,7 +14250,7 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
   const commit = process.env.BINNY_ACCEPTANCE_COMMIT;
   assert.ok(
     commit !== undefined && /^[0-9a-f]{40}$/u.test(commit),
-    "根准备入口应提供提交标识。",
+    "The root preparation script must provide the commit ID.",
   );
   const serverImageId = await containerImageId("server");
   const serverBuildImageId = await imageId(activeServerImage);
@@ -14073,7 +14258,7 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
   const tree = process.env.BINNY_ACCEPTANCE_TREE;
   assert.ok(
     tree !== undefined && /^[0-9a-f]{40}$/u.test(tree),
-    "根准备入口应提供源码树标识。",
+    "The root preparation script must provide the source tree ID.",
   );
   const delta = {
     sequentialScans: after.sequentialScans - before.sequentialScans,
@@ -14085,7 +14270,7 @@ async function runCapacityAcceptance(baseUrl: string): Promise<void> {
     temporaryBytes: after.temporaryBytes - before.temporaryBytes,
   };
   process.stdout.write(
-    "归档容量验收实测：" +
+    "Archive capacity acceptance results: " +
       JSON.stringify(
         {
           project: projectName,
@@ -14268,6 +14453,7 @@ async function main(): Promise<void> {
       !capacityPhaseOnly &&
       !articleAdaptersOnly &&
       !documentAdaptersOnly &&
+      !builtinAdaptersOnly &&
       !qoderAdapterOnly &&
       !rssLinuxdoOnly &&
       !rssAdapterOnly
@@ -14382,6 +14568,84 @@ async function main(): Promise<void> {
       for (const imageName of Object.values(documentAdapterRuntimeImageNames))
         builtImages.add(imageName);
     }
+    if (builtinAdaptersOnly || (runFunctionalJourney && !rssLinuxdoOnly)) {
+      if (
+        builtinAdaptersOnly &&
+        !articleAdaptersOnly &&
+        !runFunctionalJourney
+      ) {
+        lightweightImageTasks.push({
+          task: "@binny/source-adapter-huggingface#image:build",
+          imageVariable: "BINNY_ARTICLE_HUGGINGFACE_IMAGE",
+          image: articleAdapterRuntimeImageNames.huggingface,
+        });
+        builtImages.add(articleAdapterRuntimeImageNames.huggingface);
+      }
+      lightweightImageTasks.push(
+        {
+          task: "@binny/source-adapter-ithome#image:build",
+          imageVariable: "BINNY_ITHOME_IMAGE",
+          image: builtinAdapterRuntimeImageNames.ithome,
+        },
+        {
+          task: "@binny/source-adapter-36kr#image:build",
+          imageVariable: "BINNY_36KR_IMAGE",
+          image: builtinAdapterRuntimeImageNames.kr36,
+        },
+        {
+          task: "@binny/source-adapter-cnbeta#image:build",
+          imageVariable: "BINNY_CNBETA_IMAGE",
+          image: builtinAdapterRuntimeImageNames.cnbeta,
+        },
+        {
+          task: "@binny/source-adapter-sina-tech#image:build",
+          imageVariable: "BINNY_SINA_TECH_IMAGE",
+          image: builtinAdapterRuntimeImageNames.sinaTech,
+        },
+        {
+          task: "@binny/source-adapter-cnbc-tech#image:build",
+          imageVariable: "BINNY_CNBC_TECH_IMAGE",
+          image: builtinAdapterRuntimeImageNames.cnbcTech,
+        },
+        {
+          task: "@binny/source-adapter-meta#image:build",
+          imageVariable: "BINNY_META_IMAGE",
+          image: builtinAdapterRuntimeImageNames.meta,
+        },
+        {
+          task: "@binny/source-adapter-arxiv#image:build",
+          imageVariable: "BINNY_ARXIV_IMAGE",
+          image: builtinAdapterRuntimeImageNames.arxiv,
+        },
+        {
+          task: "@binny/source-adapter-github-releases#image:build",
+          imageVariable: "BINNY_GITHUB_RELEASES_IMAGE",
+          image: builtinAdapterRuntimeImageNames.githubReleases,
+        },
+        {
+          task: "@binny/source-adapter-sec-edgar#image:build",
+          imageVariable: "BINNY_SEC_EDGAR_IMAGE",
+          image: builtinAdapterRuntimeImageNames.secEdgar,
+        },
+        {
+          task: "@binny/source-adapter-bis#image:build",
+          imageVariable: "BINNY_BIS_IMAGE",
+          image: builtinAdapterRuntimeImageNames.bis,
+        },
+        {
+          task: "@binny/source-adapter-eu-ai-act#image:build",
+          imageVariable: "BINNY_EU_AI_ACT_IMAGE",
+          image: builtinAdapterRuntimeImageNames.euAiAct,
+        },
+        {
+          task: "@binny/source-adapter-cisa-kev#image:build",
+          imageVariable: "BINNY_CISA_KEV_IMAGE",
+          image: builtinAdapterRuntimeImageNames.cisaKev,
+        },
+      );
+      for (const imageName of Object.values(builtinAdapterRuntimeImageNames))
+        builtImages.add(imageName);
+    }
     if (lightweightImageTasks.length > 0)
       await buildPackageImages(lightweightImageTasks);
     if (rssCandidateImageBuilt) {
@@ -14426,7 +14690,10 @@ async function main(): Promise<void> {
 
     const e2eServices = capacityPhaseOnly
       ? ["postgres", "server"]
-      : articleAdaptersOnly || qoderAdapterOnly || documentAdaptersOnly
+      : articleAdaptersOnly ||
+          qoderAdapterOnly ||
+          documentAdaptersOnly ||
+          builtinAdaptersOnly
         ? ["postgres", "server", "rss-e2e-source"]
         : manualRunsOnly
           ? [
@@ -14485,6 +14752,7 @@ async function main(): Promise<void> {
       !capacityPhaseOnly &&
       !articleAdaptersOnly &&
       !documentAdaptersOnly &&
+      !builtinAdaptersOnly &&
       !qoderAdapterOnly &&
       !rssLinuxdoOnly &&
       !rssAdapterOnly
@@ -14505,6 +14773,7 @@ async function main(): Promise<void> {
     if (
       articleAdaptersOnly ||
       documentAdaptersOnly ||
+      builtinAdaptersOnly ||
       qoderAdapterOnly ||
       runFunctionalJourney ||
       rssAdapterOnly
@@ -14638,6 +14907,17 @@ async function main(): Promise<void> {
         waitForRuntime,
         waitForRuntimeHealth,
       });
+    } else if (builtinAdaptersOnly) {
+      assert.ok(rssControlSource !== undefined);
+      await runBuiltinAdaptersJourney({
+        baseUrl,
+        source: rssControlSource,
+        cli: (args) => cli(baseUrl, args),
+        compose,
+        fetchRegisteredBin: waitForBinRegistration,
+        waitForRuntime,
+        waitForRuntimeHealth,
+      });
     } else if (rssAdapterOnly) {
       assert.ok(rssImageUpdate !== undefined);
       assert.ok(rssControlSource !== undefined);
@@ -14698,6 +14978,15 @@ async function main(): Promise<void> {
           waitForRuntime,
           waitForRuntimeHealth,
         });
+        await runBuiltinAdaptersJourney({
+          baseUrl,
+          source: rssControlSource,
+          cli: (args) => cli(baseUrl, args),
+          compose,
+          fetchRegisteredBin: waitForBinRegistration,
+          waitForRuntime,
+          waitForRuntimeHealth,
+        });
         await archiveHttpStep("fixed-search", baseUrl);
         const batchReadFixture = await archiveBatchReadHttpStep(baseUrl);
         await verifyArchiveBatchReadWaitCompletion(
@@ -14723,7 +15012,7 @@ async function main(): Promise<void> {
         baseUrl = await verifyResourceStorageInterruptions(baseUrl, archive);
         baseUrl = await verifyRestartAndRemoval(baseUrl, archive, sdkResource);
         process.stdout.write(
-          "隔离客户端、RSS/Atom 全文、媒体状态、Compose、PostgreSQL、HTTP API、归档与构建 CLI 旅程通过。\n",
+          "The isolated client, RSS and Atom full text, media states, Compose, PostgreSQL, HTTP API, archive, and built CLI checks passed.\n",
         );
       }
       await compose([
@@ -14763,7 +15052,7 @@ async function main(): Promise<void> {
         password: "linuxdo-fixture",
       });
       process.stdout.write(
-        "Linux.do 同项目正式镜像旅程：" +
+        "Linux.do production image checks within the same Compose project: " +
           JSON.stringify({
             binId: "binny-integration-linuxdo",
             checkRunId: linuxdoJourney.authenticatedCheck.runId,
@@ -14803,7 +15092,9 @@ async function main(): Promise<void> {
       { env: composeEnvironment() },
     );
     process.stderr.write(
-      "Compose 验收失败日志：\n" + logs.stdout + logs.stderr,
+      "Logs from the failed Compose acceptance run\n" +
+        logs.stdout +
+        logs.stderr,
     );
   } finally {
     if (installedCliConsumer !== undefined) {
@@ -14833,9 +15124,9 @@ async function main(): Promise<void> {
     }
     if (preserveCapacityProject || acceptanceFailed) {
       process.stdout.write(
-        "保留当前验收 Compose 项目与持久卷供最终聚合验收：" +
+        "Preserving the current acceptance Compose project and persistent volumes for final verification: " +
           projectName +
-          "。\n",
+          ".\n",
       );
     } else {
       const cleanup = await run(
@@ -14852,7 +15143,9 @@ async function main(): Promise<void> {
       );
       if (cleanup.code !== 0) {
         cleanupError = new Error(
-          "清理 Compose 资源失败：\n" + cleanup.stdout + cleanup.stderr,
+          "Failed to clean up Compose resources.\n" +
+            cleanup.stdout +
+            cleanup.stderr,
         );
       } else if (builtImages.size > 0) {
         const imageCleanup = await run(
@@ -14862,7 +15155,7 @@ async function main(): Promise<void> {
         );
         if (imageCleanup.code !== 0) {
           cleanupError = new Error(
-            "清理本次 Compose 构建镜像失败：\n" +
+            "Failed to remove images built for this Compose run.\n" +
               imageCleanup.stdout +
               imageCleanup.stderr,
           );

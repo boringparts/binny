@@ -21,7 +21,7 @@ void describe("neutral output contracts and legacy persistence", () => {
       code: "discourse_login_required",
       message: "Persistent browser profile is not authenticated.",
       impact: "Protected categories were not read.",
-      suggestion: "使用 human open 登录后重试。",
+      suggestion: "Sign in with human open and retry.",
       requiresHuman: true,
       sessionState: "unauthenticated",
       stage: "checking-session",

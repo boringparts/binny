@@ -69,7 +69,7 @@ function positiveInteger(name: string, fallback: number, minimum = 0): number {
   if (value === undefined) return fallback;
   const parsed = Number(value);
   if (!Number.isSafeInteger(parsed) || parsed < minimum)
-    throw new Error(`${name} 必须是大于等于 ${minimum} 的整数。`);
+    throw new Error(`${name} must be an integer of at least ${minimum}.`);
   return parsed;
 }
 
@@ -81,27 +81,31 @@ const stopConfirmationLogMs = positiveInteger(
 );
 
 if (binId === undefined || binId.trim() === "") {
-  throw new Error("缺少 BINNY_BIN_ID，运行器无法标识已配置 bin。");
+  throw new Error(
+    "Set BINNY_BIN_ID so the runtime can identify its configured bin.",
+  );
 }
 const runtimeBinId = binId;
 
 if (apiUrl === undefined) {
-  throw new Error("缺少 BINNY_API_URL，运行器无法连接 Binny 核心。");
+  throw new Error("Set BINNY_API_URL so the runtime can connect to Binny.");
 }
 const runtimeApiUrl = apiUrl;
 
 try {
   new URL(apiUrl);
 } catch {
-  throw new Error(`BINNY_API_URL 不是有效 URL：${apiUrl}`);
+  throw new Error(`BINNY_API_URL is not a valid URL: ${apiUrl}`);
 }
 
 if (!Number.isInteger(runtimePort) || runtimePort < 1 || runtimePort > 65_535) {
-  throw new Error(`BINNY_RUNTIME_PORT 不是有效端口：${String(runtimePort)}`);
+  throw new Error(
+    `BINNY_RUNTIME_PORT is not a valid port: ${String(runtimePort)}`,
+  );
 }
 
 if (!Number.isInteger(heartbeatInterval) || heartbeatInterval < 250) {
-  throw new Error("BINNY_RUNTIME_HEARTBEAT_INTERVAL_MS 必须大于等于 250。");
+  throw new Error("BINNY_RUNTIME_HEARTBEAT_INTERVAL_MS must be at least 250.");
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -136,7 +140,7 @@ const sourceAdapter =
   importedSourceAdapter.default ?? importedSourceAdapter.sourceAdapter;
 if (sourceAdapter === undefined)
   throw new Error(
-    `信源适配器模块 ${sourceAdapterPath} 必须导出 default 或 sourceAdapter。`,
+    `Source adapter module ${sourceAdapterPath} must export either default or sourceAdapter.`,
   );
 
 const activeSourceAdapter: SourceAdapterDefinition = sourceAdapter;
@@ -159,12 +163,14 @@ async function claimOwnership(): Promise<string | undefined> {
     );
     if (response.status === 409) {
       const data = await response.json().catch(() => ({}));
-      process.stderr.write(`所有权冲突，退出：${JSON.stringify(data)}\n`);
+      process.stderr.write(
+        `Exiting due to an ownership conflict: ${JSON.stringify(data)}\n`,
+      );
       process.exit(1);
     }
     if (!response.ok) {
       process.stderr.write(
-        `申领所有权失败（HTTP ${response.status}），稍后重试\n`,
+        `Could not claim ownership (HTTP ${response.status}). Retrying later.\n`,
       );
       return undefined;
     }
@@ -172,7 +178,7 @@ async function claimOwnership(): Promise<string | undefined> {
     return data.ownerGeneration;
   } catch (error) {
     process.stderr.write(
-      `申领所有权网络错误，稍后重试：${error instanceof Error ? error.message : String(error)}\n`,
+      `Network error while claiming ownership. Retrying later: ${error instanceof Error ? error.message : String(error)}\n`,
     );
     return undefined;
   }
@@ -190,7 +196,7 @@ async function ensureStateCoordinators(generation: string): Promise<void> {
     } catch (error) {
       sourceAccessUnavailable = true;
       process.stderr.write(
-        `来源准入持久状态不可用，相关来源访问已停止：${error instanceof Error ? error.message : String(error)}\n`,
+        `Persistent source admission state is unavailable. Affected source access has stopped: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
   }
@@ -211,7 +217,7 @@ async function ensureStateCoordinators(generation: string): Promise<void> {
     } catch (error) {
       persistentSourceAdapterStateUnavailable = true;
       process.stderr.write(
-        `信源适配器持久状态不可用，相关同步已停止：${error instanceof Error ? error.message : String(error)}\n`,
+        `Persistent source adapter state is unavailable. Affected syncs have stopped: ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
   }
@@ -308,9 +314,9 @@ type ActionWorker = {
 function logStatus(status: string, detail?: string): void {
   if (lastStatus === status) return;
   lastStatus = status;
-  const suffix = detail === undefined ? "" : `：${detail}`;
+  const suffix = detail === undefined ? "" : `: ${detail}`;
   process.stdout.write(
-    `运行器连接状态：bin=${binId} status=${status}${suffix}\n`,
+    `Runtime connection status: bin=${binId} status=${status}${suffix}\n`,
   );
 }
 
@@ -394,7 +400,7 @@ function runtimeSourceStateSnapshot(): RuntimeSourceStateSnapshot {
     if (checked !== undefined && !checked.success) {
       persistentSourceAdapterStateUnavailable = true;
       process.stderr.write(
-        "信源适配器状态快照不符合原生 schema，相关同步已停止。\n",
+        "The source adapter state snapshot does not match its native schema. Affected syncs have stopped.\n",
       );
       sync = unavailableSourceAdapterStateSnapshot();
     } else if (checked?.success) {
@@ -404,7 +410,7 @@ function runtimeSourceStateSnapshot(): RuntimeSourceStateSnapshot {
       } else {
         persistentSourceAdapterStateUnavailable = true;
         process.stderr.write(
-          "信源适配器状态快照不是 JSON 对象，相关同步已停止。\n",
+          "The source adapter state snapshot is not a JSON object. Affected syncs have stopped.\n",
         );
         sync = unavailableSourceAdapterStateSnapshot();
       }
@@ -485,7 +491,8 @@ function startActionWorker(
     stdio: ["ignore", "inherit", "inherit", "ipc"],
   });
   const pid = child.pid;
-  if (pid === undefined) throw new Error("无法启动隔离的信源适配器执行进程。");
+  if (pid === undefined)
+    throw new Error("Could not start the isolated source adapter worker.");
   const ownerId = randomUUID();
   const accessRequests = new Map<string, AbortController>();
   let worker!: ActionWorker;
@@ -520,7 +527,8 @@ function startActionWorker(
         void sendWorkerMessage(worker, {
           type: "adapter-state-rejected",
           requestId: record.requestId,
-          message: "信源适配器持久状态请求不属于当前运行。",
+          message:
+            "This persistent source adapter state request does not belong to the current run.",
         });
         return;
       }
@@ -532,7 +540,8 @@ function startActionWorker(
           type: "adapter-state-rejected",
           requestId: record.requestId,
           code: "source_adapter_state_unavailable",
-          message: "信源适配器持久状态不可用，相关同步已停止。",
+          message:
+            "Persistent source adapter state is unavailable. Affected syncs have stopped.",
         });
         return;
       }
@@ -562,10 +571,10 @@ function startActionWorker(
               message:
                 error instanceof Error
                   ? error.message
-                  : "信源适配器持久状态不可用，相关同步已停止。",
+                  : "Persistent source adapter state is unavailable. Affected syncs have stopped.",
             }).catch((sendError: unknown) => {
               process.stderr.write(
-                `无法拒绝信源适配器状态请求：${sendError instanceof Error ? sendError.message : String(sendError)}\n`,
+                `Could not reject the source adapter state request: ${sendError instanceof Error ? sendError.message : String(sendError)}\n`,
               );
             });
           });
@@ -575,7 +584,8 @@ function startActionWorker(
         void sendWorkerMessage(worker, {
           type: "adapter-state-rejected",
           requestId: record.requestId,
-          message: "信源适配器持久状态写入内容缺失。",
+          message:
+            "The persistent source adapter state write is missing its payload.",
         });
         return;
       }
@@ -604,7 +614,7 @@ function startActionWorker(
             message:
               error instanceof Error
                 ? error.message
-                : "信源适配器持久状态无法保存。",
+                : "Could not save persistent source adapter state.",
           }).catch(() => undefined);
         });
       return;
@@ -627,8 +637,8 @@ function startActionWorker(
             : {}),
           message:
             sourceAccessUnavailable || coordinator === undefined
-              ? "来源访问状态不可用，相关来源访问已停止。"
-              : "本次运行没有可用的来源准入声明。",
+              ? "Source access state is unavailable. Affected source access has stopped."
+              : "This run has no source admission policy.",
         });
         return;
       }
@@ -637,7 +647,7 @@ function startActionWorker(
         void sendWorkerMessage(worker, {
           type: "source-access-rejected",
           requestId: record.requestId,
-          message: "来源准入请求格式无效。",
+          message: "The source admission request is invalid.",
         });
         return;
       }
@@ -714,7 +724,9 @@ function startActionWorker(
                   ? { code: "runtime_owner_mismatch" }
                   : {}),
             message:
-              error instanceof Error ? error.message : "来源准入请求失败。",
+              error instanceof Error
+                ? error.message
+                : "The source admission request failed.",
           }).catch(() => undefined);
         });
       return;
@@ -731,7 +743,8 @@ function startActionWorker(
           type: "source-access-rejected",
           requestId: record.requestId,
           code: "source_access_state_unavailable",
-          message: "来源访问状态不可用，冷却依据未能保存。",
+          message:
+            "Source access state is unavailable. The cooldown observation was not saved.",
         });
         return;
       }
@@ -741,7 +754,7 @@ function startActionWorker(
         void sendWorkerMessage(worker, {
           type: "source-access-rejected",
           requestId: record.requestId,
-          message: "来源响应冷却依据格式无效。",
+          message: "The source response cooldown observation is invalid.",
         });
         return;
       }
@@ -769,7 +782,7 @@ function startActionWorker(
             message:
               error instanceof Error
                 ? error.message
-                : "来源冷却状态无法持久保存。",
+                : "Could not persist source cooldown state.",
           }).catch(() => undefined);
         });
       return;
@@ -795,7 +808,8 @@ function startActionWorker(
         void sendWorkerMessage(worker, {
           type: "source-access-rejected",
           requestId: record.requestId,
-          message: "来源访问状态不可用，许可无法释放。",
+          message:
+            "Source access state is unavailable. The permit could not be released.",
         });
         return;
       }
@@ -820,7 +834,9 @@ function startActionWorker(
                 ? { code: "source_access_state_unavailable" }
                 : {}),
               message:
-                error instanceof Error ? error.message : "许可释放失败。",
+                error instanceof Error
+                  ? error.message
+                  : "Could not release the permit.",
             }).catch(() => undefined);
           })(),
         );
@@ -849,7 +865,9 @@ function startActionWorker(
   });
   child.once("close", (code, signal) => {
     if (!readyResolved)
-      rejectReady(new Error("信源适配器执行进程在启动完成前退出。"));
+      rejectReady(
+        new Error("The source adapter worker exited before startup completed."),
+      );
     if (!outcomeResolved) {
       outcomeResolved = true;
       resolveOutcome({ type: "exit", code, signal });
@@ -865,7 +883,7 @@ function sendWorkerMessage(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!worker.child.connected) {
-      reject(new Error("信源适配器执行进程 IPC 通道已经关闭。"));
+      reject(new Error("The source adapter worker IPC channel is closed."));
       return;
     }
     worker.child.send(JSON.stringify(value), (error) =>
@@ -905,7 +923,7 @@ function signalProcessGroup(
     )
       return;
     process.stderr.write(
-      `无法向信源适配器进程组发送 ${signal}：${String(error)}；继续保留 bin 占用。\n`,
+      `Could not send ${signal}: ${String(error)}. The bin remains occupied.\n`,
     );
   }
 }
@@ -926,7 +944,7 @@ function stopActionWorker(worker: ActionWorker): Promise<void> {
       if (!failureReported && Date.now() - startedAt >= stopConfirmationLogMs) {
         failureReported = true;
         process.stderr.write(
-          `信源适配器进程组仍未确认退出：pid=${worker.pid} bin=${binId}；运行继续占用 bin。\n`,
+          `The source adapter process group has not confirmed exit: pid=${worker.pid} bin=${binId}. The run still holds the bin.\n`,
         );
       }
       await delay(25);
@@ -955,8 +973,9 @@ function interruptFailure(): ManualRunCompletion {
     completedScopes: [],
     error: {
       code: "runtime_interrupted",
-      message: "运行器正在停止，本次动作没有恢复执行。",
-      impact: "本次运行已终结；之前提交的资料仍然保留。",
+      message: "The runtime is stopping. This action did not resume.",
+      impact:
+        "This run has ended. Previously submitted material remains archived.",
       requiresHuman: false,
     },
   };
@@ -980,7 +999,7 @@ async function finishRun(
     case 409: {
       const failure = await result.json();
       process.stderr.write(
-        `运行结果未能写入：run=${run.runId} code=${failure.error.code} message=${failure.error.message}\n`,
+        `Could not record the run result: run=${run.runId} code=${failure.error.code} message=${failure.error.message}\n`,
       );
       return;
     }
@@ -1031,8 +1050,10 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
       completedScopes: [],
       error: {
         code: "source_adapter_state_unavailable",
-        message: "信源适配器持久状态不可用，相关动作没有启动。",
-        impact: "本次运行没有发起来源请求；运行器没有重置或推进接续位置。",
+        message:
+          "Persistent source adapter state is unavailable. The affected action did not start.",
+        impact:
+          "This run made no source requests. The runtime did not reset or advance the sync cursor.",
         requiresHuman: true,
       },
     });
@@ -1053,7 +1074,7 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
     }
     if (browserBound) {
       if (browserLifecycle === undefined)
-        throw new Error("浏览器运行环境没有可用的生命周期控制器。");
+        throw new Error("The browser runtime has no lifecycle controller.");
       await browserLifecycle.cleanAutomaticPages();
       browserBound = false;
     }
@@ -1068,7 +1089,7 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
           await sendHeartbeatNow(false, false).catch(() => undefined);
         }
         process.stderr.write(
-          `关闭来源访问 owner 时持久确认失败：${error instanceof Error ? error.message : String(error)}\n`,
+          `Could not confirm persistence when closing the source access owner: ${error instanceof Error ? error.message : String(error)}\n`,
         );
       }
     }
@@ -1077,7 +1098,7 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
     if (activeSourceAdapter.environment.browser.required) {
       if (browserLifecycle === undefined)
         throw new Error(
-          "本次信源适配器需要浏览器，但运行镜像没有浏览器控制器。",
+          "This source adapter requires a browser, but the runtime image has no browser controller.",
         );
       await browserLifecycle.ensureReady();
       browserConnection = await browserLifecycle.bindWorkerEndpoint(run.runId);
@@ -1097,7 +1118,7 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
       worker.ready,
       (async () => {
         while (Date.now() < readyDeadline) await delay(25);
-        throw new Error("信源适配器执行进程启动超时。");
+        throw new Error("The source adapter worker did not start in time.");
       })(),
     ]);
     const afterStart = await awaitExecutionPermission(run);
@@ -1144,7 +1165,7 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
         worker.outcome,
         delay(250).then(() => undefined),
       ]);
-      // 容器停机时 worker 可能先回传动作错误；该结果不能覆盖运行器中断语义。
+      // During container shutdown, a worker can report an action error first. Preserve the runtime interruption as the run outcome.
       if (outcome?.type === "completion") {
         await stopWorker();
         const current = await readRun(run);
@@ -1168,8 +1189,9 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
                   completedScopes: [],
                   error: {
                     code: "source_adapter_process_interrupted",
-                    message: "信源适配器执行进程意外退出。",
-                    impact: "本次运行未恢复执行；之前提交的资料仍然保留。",
+                    message: "The source adapter worker exited unexpectedly.",
+                    impact:
+                      "This run did not resume. Previously submitted material remains archived.",
                     requiresHuman: false,
                   },
                 }
@@ -1210,18 +1232,18 @@ async function executeRun(run: ManualRunExecution): Promise<void> {
           completedScopes: [],
           error: {
             code: "source_adapter_process_start_failed",
-            message: "无法启动隔离的信源适配器执行进程。",
-            impact: "本次运行未执行。",
+            message: "Could not start the isolated source adapter worker.",
+            impact: "This run did not execute.",
             requiresHuman: false,
           },
         });
       } catch (completionError) {
         process.stderr.write(
-          `运行结果提交失败：run=${run.runId} ${completionError instanceof Error ? completionError.message : String(completionError)}\n`,
+          `Could not submit the run result: run=${run.runId} ${completionError instanceof Error ? completionError.message : String(completionError)}\n`,
         );
       }
       process.stderr.write(
-        `运行器无法启动信源适配器执行进程：run=${run.runId} ${error instanceof Error ? error.message : String(error)}\n`,
+        `Could not start the source adapter worker: run=${run.runId} ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
     if (worker === undefined || workerStopped)
@@ -1390,7 +1412,7 @@ async function applyHumanSessionControl(
         event: "failed",
         failure: {
           code: "browser_unavailable",
-          message: "运行器镜像没有浏览器环境。",
+          message: "The runtime image has no browser environment.",
         },
       };
       return;
@@ -1441,11 +1463,11 @@ async function applyHumanSessionControl(
         event: "failed",
         failure: {
           code: "browser_human_session_open_failed",
-          message: "浏览器维护入口没有正常启动。",
+          message: "The browser maintenance endpoint failed to start.",
         },
       };
       process.stderr.write(
-        `浏览器人工会话没有就绪：session=${control.sessionId} ${error instanceof Error ? error.message : String(error)}\n`,
+        `The manual browser session did not become ready: session=${control.sessionId} ${error instanceof Error ? error.message : String(error)}\n`,
       );
     }
     return;
@@ -1462,7 +1484,7 @@ async function applyHumanSessionControl(
     };
   } catch (error) {
     process.stderr.write(
-      `浏览器人工会话仍未确认关闭：session=${control.sessionId} ${error instanceof Error ? error.message : String(error)}\n`,
+      `The manual browser session has not confirmed closure: session=${control.sessionId} ${error instanceof Error ? error.message : String(error)}\n`,
     );
   }
 }
@@ -1473,7 +1495,7 @@ async function closeBrowserRuntime(): Promise<void> {
     await browserLifecycle.close();
   } catch (error) {
     process.stderr.write(
-      `浏览器运行环境仍有资源未确认退出：${error instanceof Error ? error.message : String(error)}\n`,
+      `Some browser runtime processes have not confirmed exit: ${error instanceof Error ? error.message : String(error)}\n`,
     );
     throw error;
   }
@@ -1506,7 +1528,7 @@ async function pollRun(): Promise<void> {
           },
           (error: unknown) => {
             process.stderr.write(
-              `运行器尚未确认 worker 已停止：run=${result.run?.runId ?? "unknown"} ${error instanceof Error ? error.message : String(error)}；保留执行引用与 bin 占用。\n`,
+              `The runtime has not confirmed that the worker stopped: run=${result.run?.runId ?? "unknown"} ${error instanceof Error ? error.message : String(error)}. The runtime still holds the worker reference and the bin.\n`,
             );
           },
         );
@@ -1517,14 +1539,14 @@ async function pollRun(): Promise<void> {
       case 409: {
         const result = await response.json();
         process.stderr.write(
-          `运行器领取失败：code=${result.error.code} message=${result.error.message}\n`,
+          `Could not claim an action run: code=${result.error.code} message=${result.error.message}\n`,
         );
         return;
       }
     }
   } catch (error) {
     process.stderr.write(
-      `运行器暂时无法领取任务：${error instanceof Error ? error.message : String(error)}\n`,
+      `The runtime is temporarily unable to claim an action run: ${error instanceof Error ? error.message : String(error)}\n`,
     );
   } finally {
     claimInFlight = false;
@@ -1559,7 +1581,7 @@ async function disconnect(): Promise<void> {
       },
     });
   } catch {
-    // API 不可达时保留核心中最后一次执行者与 run 的对应关系。
+    // When the API is unreachable, keep the last recorded association between the run and its worker in Binny.
   }
 }
 
@@ -1599,7 +1621,7 @@ if (browserLifecycle !== undefined) {
 
 server.listen(runtimePort, "0.0.0.0", () => {
   process.stdout.write(
-    `运行器已启动：bin=${binId} sourceAdapter=${sourceAdapter.id} port=${runtimePort}\n`,
+    `Runtime started: bin=${binId} sourceAdapter=${sourceAdapter.id} port=${runtimePort}\n`,
   );
   if (browserLifecycle === undefined) {
     startHeartbeat();

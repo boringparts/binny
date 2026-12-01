@@ -6,10 +6,10 @@ services:
     environment:
       POSTGRES_DB: binny
       POSTGRES_USER: binny
-      POSTGRES_PASSWORD: ${BINNY_POSTGRES_PASSWORD:?请设置数据库密码}
+      POSTGRES_PASSWORD: ${BINNY_POSTGRES_PASSWORD:?Set BINNY_POSTGRES_PASSWORD}
     volumes:
       - type: bind
-        source: ${BINNY_APPDATA_DIRECTORY:?请设置应用数据目录}/postgres
+        source: ${BINNY_APPDATA_DIRECTORY:?Set BINNY_APPDATA_DIRECTORY}/postgres
         target: /var/lib/postgresql/data
         bind:
           create_host_path: false
@@ -26,7 +26,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://binny:${BINNY_POSTGRES_PASSWORD:?请设置数据库密码}@postgres:5432/binny
+      DATABASE_URL: postgres://binny:${BINNY_POSTGRES_PASSWORD:?Set BINNY_POSTGRES_PASSWORD}@postgres:5432/binny
       BINNY_API_URL: http://127.0.0.1:3000
       BINNY_HUMAN_SESSION_VIEWER_WAIT_MS: ${BINNY_HUMAN_SESSION_VIEWER_WAIT_MS:-60000}
       BINNY_RESOURCE_DIRECTORY: /var/lib/binny/resources
@@ -35,7 +35,7 @@ services:
       - "${BINNY_LISTEN_ADDRESS:-0.0.0.0}:${BINNY_PORT:-5030}:3000"
     volumes:
       - type: bind
-        source: ${BINNY_ARCHIVE_DIRECTORY:?请设置归档资源目录}
+        source: ${BINNY_ARCHIVE_DIRECTORY:?Set BINNY_ARCHIVE_DIRECTORY}
         target: /var/lib/binny/resources
         bind:
           create_host_path: false
@@ -233,6 +233,198 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
+  runtime-ithome:
+    image: ${BINNY_ITHOME_IMAGE:-binny/ithome:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-ithome:8080
+      BINNY_BIN_ID: ${BINNY_ITHOME_BIN_ID:-ithome}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-36kr:
+    image: ${BINNY_36KR_IMAGE:-binny/36kr:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-36kr:8080
+      BINNY_BIN_ID: ${BINNY_36KR_BIN_ID:-36kr}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-cnbeta:
+    image: ${BINNY_CNBETA_IMAGE:-binny/cnbeta:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-cnbeta:8080
+      BINNY_BIN_ID: ${BINNY_CNBETA_BIN_ID:-cnbeta}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-sina-tech:
+    image: ${BINNY_SINA_TECH_IMAGE:-binny/sina-tech:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-sina-tech:8080
+      BINNY_BIN_ID: ${BINNY_SINA_TECH_BIN_ID:-sina-tech}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-cnbc-tech:
+    image: ${BINNY_CNBC_TECH_IMAGE:-binny/cnbc-tech:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-cnbc-tech:8080
+      BINNY_BIN_ID: ${BINNY_CNBC_TECH_BIN_ID:-cnbc-tech}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-meta:
+    image: ${BINNY_META_IMAGE:-binny/meta:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-meta:8080
+      BINNY_BIN_ID: ${BINNY_META_BIN_ID:-meta}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-arxiv:
+    image: ${BINNY_ARXIV_IMAGE:-binny/arxiv:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-arxiv:8080
+      BINNY_BIN_ID: ${BINNY_ARXIV_BIN_ID:-arxiv}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-github-releases:
+    image: ${BINNY_GITHUB_RELEASES_IMAGE:-binny/github-releases:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-github-releases:8080
+      BINNY_BIN_ID: ${BINNY_GITHUB_RELEASES_BIN_ID:-github-releases}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-sec-edgar:
+    image: ${BINNY_SEC_EDGAR_IMAGE:-binny/sec-edgar:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-sec-edgar:8080
+      BINNY_BIN_ID: ${BINNY_SEC_EDGAR_BIN_ID:-sec-edgar}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-bis:
+    image: ${BINNY_BIS_IMAGE:-binny/bis:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-bis:8080
+      BINNY_BIN_ID: ${BINNY_BIS_BIN_ID:-bis}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-eu-ai-act:
+    image: ${BINNY_EU_AI_ACT_IMAGE:-binny/eu-ai-act:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-eu-ai-act:8080
+      BINNY_BIN_ID: ${BINNY_EU_AI_ACT_BIN_ID:-eu-ai-act}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  runtime-cisa-kev:
+    image: ${BINNY_CISA_KEV_IMAGE:-binny/cisa-kev:local}
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      BINNY_API_URL: http://server:3000
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-cisa-kev:8080
+      BINNY_BIN_ID: ${BINNY_CISA_KEV_BIN_ID:-cisa-kev}
+      BINNY_RUNTIME_ENVIRONMENT: lightweight
+      BINNY_RUNTIME_PORT: 8080
+    labels:
+      io.binny.managed-runtime: "true"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
   runtime-linuxdo:
     image: ${BINNY_LINUXDO_IMAGE:-binny/linuxdo:local}
     depends_on:
@@ -249,7 +441,7 @@ services:
       - "5900"
     volumes:
       - type: bind
-        source: ${BINNY_APPDATA_DIRECTORY:?请设置应用数据目录}/browser-profiles/linuxdo
+        source: ${BINNY_APPDATA_DIRECTORY:?Set BINNY_APPDATA_DIRECTORY}/browser-profiles/linuxdo
         target: /var/lib/binny/browser-profile
         bind:
           create_host_path: false

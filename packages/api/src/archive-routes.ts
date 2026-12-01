@@ -26,7 +26,7 @@ import {
   toArchiveJsonSchema,
   type ArchiveOperations,
 } from "@binny/contracts";
-// 文本归档 HTTP 子路由；公开客户端类型直接由这些正式路由推导。
+// Archive HTTP routes and the source of public client types.
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import * as z from "zod";
@@ -78,7 +78,7 @@ function makeArchiveRoutes(operations: ArchiveOperations) {
           {
             error: {
               code: "invalid_input" as const,
-              message: "请求正文必须包含资源字节。",
+              message: "The request body must contain the resource bytes.",
               path: ["body"],
             },
           },
@@ -579,7 +579,7 @@ function makeArchiveRoutes(operations: ArchiveOperations) {
 
 export type ArchiveRoutes = ReturnType<typeof makeArchiveRoutes>;
 
-/** 公开归档输入输出的 JSON Schema 与正式运行时契约保持一致。 */
+/** Exports archive input and output JSON Schemas from the runtime contracts. */
 export const archiveApiSchemas: {
   readonly submitInput: Record<string, unknown>;
   readonly searchInput: Record<string, unknown>;

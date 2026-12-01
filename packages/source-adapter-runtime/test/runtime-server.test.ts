@@ -19,7 +19,7 @@ const environment = {
 
 function action() {
   return defineSourceAdapterAction(configSchema, extensionsSchema, {
-    description: "执行测试动作。",
+    description: "Run the test action.",
     params: z.object({}),
     output: z.object({ accepted: z.boolean() }),
     async execute() {
@@ -86,8 +86,8 @@ async function validateAction(
   });
 }
 
-void describe("运行器动作参数校验 HTTP", () => {
-  void it("拒绝未声明的 constructor 后仍能服务其他动作", async () => {
+void describe("runtime HTTP action parameter validation", () => {
+  void it("rejects an undeclared constructor action and continues to serve other actions", async () => {
     await withRuntimeServer(false, async (baseUrl) => {
       const missing = await validateAction(baseUrl, "constructor");
       assert.equal(missing.status, 422);
@@ -95,7 +95,7 @@ void describe("运行器动作参数校验 HTTP", () => {
         valid: false,
         error: {
           code: "action_not_found",
-          message: "当前运行器没有请求的动作。",
+          message: "The requested action is unavailable in this runtime.",
           path: ["action"],
         },
       });
@@ -110,7 +110,7 @@ void describe("运行器动作参数校验 HTTP", () => {
     });
   });
 
-  void it("接受适配器自身声明的 constructor 动作", async () => {
+  void it("accepts a constructor action explicitly declared by the adapter", async () => {
     await withRuntimeServer(true, async (baseUrl) => {
       const response = await validateAction(baseUrl, "constructor");
       assert.equal(response.status, 200);

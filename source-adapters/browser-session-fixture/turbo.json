@@ -22,7 +22,6 @@
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/pnpm-workspace.yaml",
-        "$TURBO_ROOT$/patches/**",
         "$TURBO_ROOT$/packages/api/**",
         "$TURBO_ROOT$/packages/contracts/**",
         "$TURBO_ROOT$/packages/source-adapter-sdk/**",
@@ -46,7 +45,7 @@
       "tags": ["work:repair"]
     },
     "lint": {
-      "dependsOn": [],
+      "dependsOn": ["^lint"],
       "inputs": [],
       "outputs": [],
       "tags": ["quality:light"]

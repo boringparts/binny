@@ -1,4 +1,4 @@
-// 公开客户端只依赖 API 路由类型和 Hono RPC，不导入 core 或 server。
+// The public client uses API route types and Hono RPC independently of the core and server packages.
 import { hc } from "hono/client";
 
 import type { ApiRoutes } from "./routes.ts";

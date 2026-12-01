@@ -1,20 +1,28 @@
 import { fileURLToPath } from "node:url";
 
-import type { SQL } from "drizzle-orm";
-import { DrizzleQueryError } from "drizzle-orm";
+import { DrizzleQueryError, type SQL } from "drizzle-orm";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { migrate } from "drizzle-orm/postgres-js/migrator";
-import postgres from "postgres";
+import {
+  Client,
+  Pool,
+  Query,
+  type ClientConfig,
+  type Connection,
+  type QueryConfig,
+  type QueryResult,
+} from "pg";
 
 import { archiveWriteClock } from "./schema.ts";
 
-export type Database = PostgresJsDatabase;
+export type Database = NodePgDatabase;
 export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export type ReservedDatabaseConnection = {
   readonly database: Database;
-  readonly release: () => void;
+  /** Return the session to the pool, discarding it if its state is uncertain. */
+  readonly release: (discard?: boolean) => void;
 };
 
 export type CancellableDatabaseQuery<Row> = {
@@ -33,45 +41,196 @@ export type DatabaseConnection = {
   readonly close: () => Promise<void>;
 };
 
-/** 创建单一数据库连接池；服务关闭时调用返回的 close。 */
+const connectionTimeoutMs = 10_000;
+
+class DatabaseClient extends Client {
+  constructor(config?: ClientConfig) {
+    // The pool also applies its connect timeout to queued checkouts.
+    super({ ...config, connectionTimeoutMillis: connectionTimeoutMs });
+    // Cover the event handoff from pg-pool to the checkout or transaction.
+    this.on("error", () => undefined);
+  }
+}
+
+async function checkout(pool: Pool) {
+  const client = await pool.connect();
+  let connectionError: Error | undefined;
+  const markBroken = (error: Error): void => {
+    connectionError ??= error;
+  };
+  client.on("error", markBroken);
+  return {
+    client,
+    release: (discard = false) => {
+      if (!discard && connectionError === undefined)
+        client.off("error", markBroken);
+      client.release(connectionError ?? discard);
+    },
+  };
+}
+
+function queryCancelled(): Error {
+  return Object.assign(new Error("PostgreSQL query was cancelled."), {
+    code: "57014",
+  });
+}
+
+class CancellablePgQuery<Row extends Record<string, unknown>> extends Query<
+  Row,
+  unknown[]
+> {
+  readonly #beforeSubmit: () => boolean;
+
+  constructor(
+    config: QueryConfig<unknown[]>,
+    callback: (error: Error | undefined, result: QueryResult<Row>) => void,
+    beforeSubmit: () => boolean,
+  ) {
+    super(config, callback);
+    this.#beforeSubmit = beforeSubmit;
+  }
+
+  override submit = (connection: Connection) => {
+    // A previously used client can still be waiting for ReadyForQuery.
+    if (!this.#beforeSubmit()) return queryCancelled();
+    return Query.prototype.submit.call(this, connection);
+  };
+}
+
+// pg exposes the cancel protocol on Connection. These pg 8 members are absent
+// from @types/pg, and Client.cancel sends before TLS negotiation completes.
+type CancelReceiver = Client & {
+  readonly processID: number;
+  readonly secretKey: number;
+  readonly sslNegotiation: "postgres" | "direct";
+};
+type CancelConnection = Connection & {
+  connect(port: number, host: string): void;
+  connect(path: string): void;
+  requestSsl(): void;
+  cancel(processId: number, secretKey: number): void;
+};
+
+async function sendCancelRequest(
+  target: Client,
+  signal: AbortSignal,
+): Promise<void> {
+  const receiver = target as CancelReceiver;
+  const connection = new Client({
+    host: receiver.host,
+    port: receiver.port,
+    ssl: receiver.ssl,
+    sslnegotiation: receiver.sslNegotiation,
+  }).connection as CancelConnection;
+  return new Promise((resolve, reject) => {
+    const stop = () => connection.stream.destroy();
+    signal.addEventListener("abort", stop, { once: true });
+    connection.on("error", (error) => {
+      stop();
+      reject(error);
+    });
+    connection.once("end", () => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    });
+    if (receiver.ssl && receiver.sslNegotiation === "postgres")
+      connection.once("connect", () => connection.requestSsl());
+    connection.once(receiver.ssl ? "sslconnect" : "connect", () => {
+      try {
+        connection.cancel(receiver.processID, receiver.secretKey);
+      } catch (error) {
+        stop();
+        reject(error);
+      }
+    });
+    if (target.host.startsWith("/")) {
+      connection.connect(`${target.host}/.s.PGSQL.${target.port}`);
+    } else {
+      connection.connect(target.port, target.host);
+    }
+  });
+}
+
+/** Open one connection pool. Call close when the service shuts down. */
 export function connectDatabase(connectionString: string): DatabaseConnection {
-  const client = postgres(connectionString, {
+  const pool = new Pool({
+    connectionString,
+    Client: DatabaseClient,
     max: 10,
-    connect_timeout: 10,
-    idle_timeout: 20,
+    idleTimeoutMillis: 20_000,
+  });
+  pool.on("error", (error) => {
+    console.error("Idle PostgreSQL connection failed:", error.message);
   });
   const dialect = new PgDialect();
 
   return {
-    database: drizzle({ client }),
+    database: drizzle({ client: pool }),
     reserveSession: async () => {
-      const reservedClient = await client.reserve();
-      // postgres.js 3.4.9 的 ReservedSql 运行时对象不包含 Sql.options，Drizzle 的 postgres-js 驱动会读取该公开属性。
-      reservedClient.options = client.options;
-      return {
-        database: drizzle({ client: reservedClient }),
-        release: () => reservedClient.release(),
-      };
+      const { client, release } = await checkout(pool);
+      return { database: drizzle({ client }), release };
     },
     executeCancellableQuery<Row extends Record<string, unknown>>(
       query: SQL<Row[]>,
     ) {
-      const compiled = dialect.sqlToQuery(query);
-      // PgDialect has prepared these values; postgres.js types an unconfigured parameter list as never[].
-      const pending = client.unsafe<Row[]>(
-        compiled.sql,
-        compiled.params as never[],
-      );
+      const { sql: text, params: values } = dialect.sqlToQuery(query);
+      let cancelled = false;
+      let cancelInFlight: (() => void) | undefined;
+      const rows = (async () => {
+        const { client, release } = await checkout(pool);
+        let cancelTimer: NodeJS.Timeout | undefined;
+        const cancelTransport = new AbortController();
+        let discard = false;
+        try {
+          if (cancelled) throw queryCancelled();
+          return await new Promise<Row[]>((resolve, reject) => {
+            client.query(
+              new CancellablePgQuery<Row>(
+                { text, values },
+                (error, result) => {
+                  cancelInFlight = undefined;
+                  if (error) reject(error);
+                  else resolve(result.rows);
+                },
+                () => {
+                  if (cancelled) return false;
+                  cancelInFlight = () => {
+                    // A late cancel can hit a later statement on the same backend.
+                    discard = true;
+                    const disconnect = () => client.connection.stream.destroy();
+                    cancelTimer = setTimeout(disconnect, connectionTimeoutMs);
+                    cancelTimer.unref();
+                    void sendCancelRequest(
+                      client,
+                      cancelTransport.signal,
+                    ).catch(disconnect);
+                  };
+                  return true;
+                },
+              ),
+            );
+          });
+        } finally {
+          cancelInFlight = undefined;
+          clearTimeout(cancelTimer);
+          cancelTransport.abort();
+          release(discard);
+        }
+      })();
       return {
-        rows: pending,
-        cancel: () => pending.cancel(),
+        rows,
+        cancel: () => {
+          if (cancelled) return;
+          cancelled = true;
+          cancelInFlight?.();
+        },
       };
     },
-    close: () => client.end(),
+    close: () => pool.end(),
   };
 }
 
-/** 提取 Drizzle 包装链最内层驱动错误的 SQLSTATE。 */
+/** Extract the driver's SQLSTATE from nested Drizzle query errors. */
 export function databaseErrorCode(error: unknown): string | undefined {
   if (error instanceof DrizzleQueryError) {
     return databaseErrorCode(error.cause);
@@ -82,7 +241,7 @@ export function databaseErrorCode(error: unknown): string | undefined {
   return typeof error.code === "string" ? error.code : undefined;
 }
 
-/** 应用随包发布的迁移，并在迁移后安全种入归档写入时钟。 */
+/** Apply the packaged migrations and seed the archive write clock. */
 export async function migrateDatabase(database: Database): Promise<void> {
   const migrationsFolder = fileURLToPath(
     new URL("../migrations/", import.meta.url),

@@ -47,10 +47,9 @@ function run(
   stdin?: string,
 ): Promise<ProcessResult> {
   return new Promise((resolveResult, reject) => {
-    const env = { ...process.env, ...environment };
     const child = spawn(command, [...args], {
       cwd,
-      env,
+      env: environment ?? process.env,
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -82,7 +81,7 @@ async function runChecked(
   assert.equal(
     result.code,
     0,
-    `${command} ${args.join(" ")} 失败：\n${result.stdout}${result.stderr}`,
+    `${command} ${args.join(" ")} failed\n${result.stdout}${result.stderr}`,
   );
   return result;
 }
@@ -101,7 +100,11 @@ async function packPackage(
   const created = (await readdir(artifactDirectory)).filter(
     (entry) => entry.endsWith(".tgz") && !before.has(entry),
   );
-  assert.equal(created.length, 1, `${packageDirectory} 应产生一个 tarball。`);
+  assert.equal(
+    created.length,
+    1,
+    `${packageDirectory} must produce one tarball.`,
+  );
   return path.join(artifactDirectory, created[0]!);
 }
 
@@ -110,20 +113,110 @@ async function packageVersion(packageDirectory: string): Promise<string> {
     await readFile(path.join(packageDirectory, "package.json"), "utf8"),
   ) as { readonly version?: unknown };
   if (typeof manifest.version !== "string") {
-    throw new Error(`${packageDirectory} package.json 缺少版本。`);
+    throw new Error(`${packageDirectory}/package.json is missing a version.`);
   }
   return manifest.version;
 }
 
-function consumerEnvironment(apiUrl: string | null): Record<string, string> {
+function consumerEnvironment(
+  nodeDirectory: string,
+  apiUrl: string | null,
+): Record<string, string> {
   const environment = Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   );
+  environment.PATH = [nodeDirectory, environment.PATH]
+    .filter((entry) => entry !== undefined)
+    .join(path.delimiter);
   if (apiUrl === null) delete environment.BINNY_API_URL;
   else environment.BINNY_API_URL = apiUrl;
   return environment;
+}
+
+async function rootNodeVersion(artifactRoot: string): Promise<string> {
+  const root = JSON.parse(
+    await readFile(path.join(artifactRoot, "package.json"), "utf8"),
+  ) as {
+    readonly devEngines?: {
+      readonly runtime?: {
+        readonly name?: string;
+        readonly version?: string;
+      };
+    };
+  };
+  const runtime = root.devEngines?.runtime;
+  assert.equal(runtime?.name, "node");
+  const version = runtime.version;
+  assert.ok(version, "The workspace must pin its Node.js runtime.");
+  assert.match(version, /^26\.\d+\.\d+$/u);
+  return version;
+}
+
+async function installConsumer(
+  temporaryRoot: string,
+  runtimeProject: string,
+  nodeVersion: string,
+  packageArtifacts: Readonly<Record<string, string>>,
+) {
+  const consumerDirectory = path.join(
+    temporaryRoot,
+    `consumer-node-${nodeVersion}`,
+  );
+  await mkdir(consumerDirectory);
+
+  const nodeExecutable = await runChecked(
+    "pnpm",
+    ["exec", "node", "--print", "process.execPath"],
+    runtimeProject,
+  );
+  const nodeDirectory = path.dirname(nodeExecutable.stdout.trim());
+  const offlineEnvironment = consumerEnvironment(
+    nodeDirectory,
+    "http://127.0.0.1:1",
+  );
+  const actualVersion = await runChecked(
+    "node",
+    ["--version"],
+    consumerDirectory,
+    offlineEnvironment,
+  );
+  assert.equal(actualVersion.stdout.trim(), `v${nodeVersion}`);
+
+  const dependencies = Object.fromEntries(
+    Object.entries(packageArtifacts).map(([name, artifact]) => [
+      name,
+      `file:${path.relative(consumerDirectory, artifact)}`,
+    ]),
+  );
+  await writeFile(
+    path.join(consumerDirectory, "package.json"),
+    JSON.stringify(
+      {
+        name: "binny-installed-cli-consumer",
+        version: "0.0.0",
+        private: true,
+        type: "module",
+        dependencies,
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  await runChecked(
+    "npm",
+    ["install", "--omit=dev", "--no-audit", "--no-fund"],
+    consumerDirectory,
+    offlineEnvironment,
+  );
+  return {
+    consumerDirectory,
+    binary: path.join(consumerDirectory, "node_modules", ".bin", "binny"),
+    nodeDirectory,
+    nodeVersion,
+    offlineEnvironment,
+  };
 }
 
 export async function createIsolatedCliConsumer({
@@ -133,15 +226,10 @@ export async function createIsolatedCliConsumer({
     path.join(tmpdir(), "binny-installed-cli-consumer-"),
   );
   const artifactDirectory = path.join(temporaryRoot, "artifacts");
-  const consumerDirectory = path.join(temporaryRoot, "consumer");
-  const binary = path.join(consumerDirectory, "node_modules", ".bin", "binny");
   let closed = false;
 
   try {
-    await Promise.all([
-      mkdir(artifactDirectory, { recursive: true }),
-      mkdir(consumerDirectory, { recursive: true }),
-    ]);
+    await mkdir(artifactDirectory);
     const packageDirectories = {
       "@ykdz/binny": path.join(artifactRoot, "apps/cli"),
       "@binny/api": path.join(artifactRoot, "packages/api"),
@@ -159,33 +247,21 @@ export async function createIsolatedCliConsumer({
           artifactDirectory,
         );
     }
-    const dependencies = Object.fromEntries(
-      await Promise.all(
-        Object.entries(packageArtifacts).map(async ([name, artifact]) => [
-          name,
-          `file:${path.relative(consumerDirectory, artifact)}`,
-        ]),
-      ),
+    const node24 = await installConsumer(
+      temporaryRoot,
+      packageDirectories["@ykdz/binny"],
+      "24.0.0",
+      packageArtifacts,
     );
-    await writeFile(
-      path.join(consumerDirectory, "package.json"),
-      JSON.stringify(
-        {
-          name: "binny-installed-cli-consumer",
-          version: "0.0.0",
-          private: true,
-          type: "module",
-          dependencies,
-        },
-        null,
-        2,
-      ) + "\n",
+    // Install only the public CLI on Node 26 to check its runtime dependencies in isolation.
+    const node26 = await installConsumer(
+      temporaryRoot,
+      artifactRoot,
+      await rootNodeVersion(artifactRoot),
+      { "@ykdz/binny": packageArtifacts["@ykdz/binny"] },
     );
-    await runChecked(
-      "npm",
-      ["install", "--omit=dev", "--no-audit", "--no-fund"],
-      consumerDirectory,
-    );
+    const { binary, consumerDirectory, nodeDirectory, offlineEnvironment } =
+      node24;
 
     for (const [name, directory] of Object.entries(packageDirectories)) {
       const installedManifestPath = path.join(
@@ -198,6 +274,7 @@ export async function createIsolatedCliConsumer({
         await readFile(installedManifestPath, "utf8"),
       ) as {
         readonly version?: unknown;
+        readonly engines?: { readonly node?: string };
         readonly bin?: Readonly<Record<string, string>>;
         readonly dependencies?: Readonly<Record<string, string>>;
         readonly devDependencies?: Readonly<Record<string, string>>;
@@ -214,20 +291,22 @@ export async function createIsolatedCliConsumer({
         assert.ok(
           !dependency.startsWith("workspace:") &&
             !dependency.startsWith("link:"),
-          `${name} 打包后仍包含工作区依赖 ${dependency}。`,
+          `Packed ${name} still declares the workspace dependency ${dependency}.`,
         );
       }
       assert.equal(installedManifest.version, await packageVersion(directory));
       if (name === "@ykdz/binny") {
         assert.deepEqual(installedManifest.bin, { binny: "./dist/cli.js" });
-        for (const dependencyName of Object.keys(
-          installedManifest.dependencies ?? {},
-        )) {
-          assert.ok(
-            !dependencyName.startsWith("@binny/"),
-            `${name} 打包后不应依赖私有工作区包 ${dependencyName}。`,
-          );
-        }
+        assert.equal(installedManifest.engines?.node, ">=24.0.0");
+        assert.deepEqual(
+          Object.keys(installedManifest.dependencies ?? {}).sort(),
+          ["@boringparts/cli-contract", "zod"],
+        );
+        const packageFiles = await readdir(path.dirname(installedManifestPath));
+        assert.ok(
+          !packageFiles.some((file) => /^readme(?:\.|$)/iu.test(file)),
+          "The published Binny package must omit a README.",
+        );
       }
     }
 
@@ -251,7 +330,7 @@ export async function createIsolatedCliConsumer({
             module: "NodeNext",
             moduleResolution: "NodeNext",
             strict: true,
-            // 类型检查只走已安装包的类型与默认导出，不启用工作区 source 条件。
+            // Type-check the installed package exports with the workspace source condition disabled.
             customConditions: [],
             rootDir: ".",
             outDir: "dist-consumer",
@@ -270,7 +349,6 @@ export async function createIsolatedCliConsumer({
       consumerDirectory,
     );
 
-    const offlineEnvironment = consumerEnvironment("http://127.0.0.1:1");
     const cliVersion = await packageVersion(packageDirectories["@ykdz/binny"]);
     const version = await runChecked(
       binary,
@@ -290,8 +368,11 @@ export async function createIsolatedCliConsumer({
     );
     assert.match(help.stdout, /--url/u);
 
-    async function verifyOfflineSchema(): Promise<void> {
-      const offlineEnvironment = consumerEnvironment("http://127.0.0.1:1");
+    async function verifyConsumerOfflineSchema({
+      binary,
+      consumerDirectory,
+      offlineEnvironment,
+    }: Awaited<ReturnType<typeof installConsumer>>): Promise<void> {
       const rootHelp = await runChecked(
         binary,
         ["--help"],
@@ -318,7 +399,7 @@ export async function createIsolatedCliConsumer({
         }[];
       };
       assert.equal(listed.kind, "directory");
-      assert.equal(listed.schemaVersion, "5");
+      assert.equal(listed.schemaVersion, "6");
       assert.equal(listed.name, "binny");
       assert.ok(
         listed.children.some(
@@ -383,6 +464,7 @@ export async function createIsolatedCliConsumer({
         offlineEnvironment,
       );
       const catalog = JSON.parse(catalogFull.stdout) as {
+        readonly schemaVersion: string;
         readonly kind: string;
         readonly variant: string;
         readonly data: {
@@ -397,13 +479,14 @@ export async function createIsolatedCliConsumer({
           };
         };
       };
+      assert.equal(catalog.schemaVersion, "3");
       assert.equal(catalog.kind, "data");
       assert.equal(catalog.variant, "exported");
       assert.equal(catalog.data.grammar.root.name, "binny");
       assert.ok(
         catalog.data.grammar.nodes.some(({ id }) => id === "archiveSearch"),
       );
-      assert.equal(catalog.data.manifest.schemaVersion, "5");
+      assert.equal(catalog.data.manifest.schemaVersion, "6");
       assert.ok("archiveSearch" in catalog.data.manifest.commands);
       assert.ok("binConfigSchema" in catalog.data.manifest.commands);
       assert.notEqual(catalog.data.manifest.usageFailure.wire, undefined);
@@ -436,9 +519,11 @@ export async function createIsolatedCliConsumer({
       );
       assert.equal(unknown.code, 2, unknown.stdout + unknown.stderr);
       const failure = JSON.parse(unknown.stderr) as {
+        readonly schemaVersion: string;
         readonly kind: string;
         readonly issues: readonly { readonly code: string }[];
       };
+      assert.equal(failure.schemaVersion, "3");
       assert.equal(failure.kind, "usageFailure");
       assert.ok(
         failure.issues.some(({ code }) => code === "invalidSchemaQuery"),
@@ -449,7 +534,7 @@ export async function createIsolatedCliConsumer({
       args: readonly string[],
       options: CliRunOptions = {},
     ): Promise<ProcessResult> => {
-      assert.equal(closed, false, "CLI 消费者已经关闭。");
+      assert.equal(closed, false, "The CLI consumer is already closed.");
       const environmentApiUrl =
         options.environmentApiUrl === undefined
           ? "http://127.0.0.1:1"
@@ -462,13 +547,20 @@ export async function createIsolatedCliConsumer({
         binary,
         invocation,
         options.cwd ?? consumerDirectory,
-        consumerEnvironment(environmentApiUrl),
+        consumerEnvironment(nodeDirectory, environmentApiUrl),
         options.stdin,
       );
     };
     return {
       run: invoke,
-      verifyOfflineSchema,
+      async verifyOfflineSchema() {
+        for (const installation of [node24, node26]) {
+          await verifyConsumerOfflineSchema(installation);
+          process.stdout.write(
+            `Packed CLI offline checks passed on Node.js ${installation.nodeVersion}.\n`,
+          );
+        }
+      },
       async verifyRemoteUrlSelection(apiUrl) {
         const explicit = await invoke(["service", "info"], {
           apiUrl,
@@ -477,7 +569,7 @@ export async function createIsolatedCliConsumer({
         assert.equal(
           explicit.code,
           0,
-          `显式 --url 应覆盖错误环境地址：\n${explicit.stdout}${explicit.stderr}`,
+          `An explicit --url must override the invalid environment URL.\n${explicit.stdout}${explicit.stderr}`,
         );
         assert.match(explicit.stdout, /archive\.query-contract/u);
         const serviceInfo = JSON.parse(explicit.stdout) as {
@@ -522,7 +614,7 @@ export async function createIsolatedCliConsumer({
         assert.equal(
           queryContract.code,
           0,
-          `安装 CLI 应读取服务查询契约：\n${queryContract.stdout}${queryContract.stderr}`,
+          `The installed CLI must read the service query contract.\n${queryContract.stdout}${queryContract.stderr}`,
         );
         const contract = JSON.parse(queryContract.stdout) as {
           readonly data: {
@@ -592,7 +684,7 @@ export async function createIsolatedCliConsumer({
         assert.equal(
           environment.code,
           0,
-          `仅设置 BINNY_API_URL 应连接服务：\n${environment.stdout}${environment.stderr}`,
+          `BINNY_API_URL alone must select the service.\n${environment.stdout}${environment.stderr}`,
         );
         assert.match(environment.stdout, /archive\.query-contract/u);
 
@@ -603,7 +695,7 @@ export async function createIsolatedCliConsumer({
         assert.notEqual(
           wrongExplicitUrl.code,
           0,
-          "错误显式地址不能回退到可用的 BINNY_API_URL。",
+          "An invalid explicit URL must fail even when BINNY_API_URL is reachable.",
         );
 
         const unreachableContract = await invoke(
@@ -616,7 +708,7 @@ export async function createIsolatedCliConsumer({
         assert.equal(
           unreachableContract.code,
           1,
-          `服务不可达时应明确失败，而不是本地回退：\n${unreachableContract.stdout}${unreachableContract.stderr}`,
+          `An unreachable service must produce a connection error.\n${unreachableContract.stdout}${unreachableContract.stderr}`,
         );
         assert.equal(unreachableContract.stdout, "");
         const unreachableFailure = JSON.parse(unreachableContract.stderr) as {

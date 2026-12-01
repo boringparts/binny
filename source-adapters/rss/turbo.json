@@ -27,8 +27,7 @@
         "../../docker-bake.hcl",
         "../../package.json",
         "../../pnpm-lock.yaml",
-        "../../pnpm-workspace.yaml",
-        "../../patches/**"
+        "../../pnpm-workspace.yaml"
       ],
       "outputs": [],
       "cache": false,
@@ -47,7 +46,7 @@
       "tags": ["work:repair"]
     },
     "lint": {
-      "dependsOn": [],
+      "dependsOn": ["^lint"],
       "inputs": [],
       "outputs": [],
       "tags": ["quality:light"]

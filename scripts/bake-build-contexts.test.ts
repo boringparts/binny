@@ -36,6 +36,18 @@ const expectedTargets = [
   "adapter-minimax",
   "adapter-qoder",
   "adapter-linuxdo",
+  "adapter-ithome",
+  "adapter-36kr",
+  "adapter-cnbeta",
+  "adapter-sina-tech",
+  "adapter-cnbc-tech",
+  "adapter-meta",
+  "adapter-arxiv",
+  "adapter-github-releases",
+  "adapter-sec-edgar",
+  "adapter-bis",
+  "adapter-eu-ai-act",
+  "adapter-cisa-kev",
 ] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -48,12 +60,13 @@ void describe("Buildx Bake base image contexts", () => {
       await readFile(path.join(repositoryRoot, "package.json"), "utf8"),
     );
     assert.ok(isRecord(rootPackage));
-    assert.ok(isRecord(rootPackage.engines));
-    const nodeVersion = rootPackage.engines.node;
+    assert.ok(isRecord(rootPackage.devEngines));
+    assert.ok(isRecord(rootPackage.devEngines.runtime));
+    const nodeVersion = rootPackage.devEngines.runtime.version;
     const packageManager = rootPackage.packageManager;
     if (typeof nodeVersion !== "string" || typeof packageManager !== "string") {
       assert.fail(
-        "Root package.json must declare engines.node and packageManager.",
+        "Root package.json must declare devEngines.runtime.version and packageManager.",
       );
     }
     const expectedPnpmVersion = packageManager
@@ -67,7 +80,7 @@ void describe("Buildx Bake base image contexts", () => {
     });
   });
 
-  void it("propagates updated root package.json versions to all 22 Bake targets", async () => {
+  void it("propagates updated root package.json versions to all 34 Bake targets", async () => {
     const tempDirectory = await mkdtemp(
       path.join(tmpdir(), "binny-bake-contexts-"),
     );
@@ -81,7 +94,9 @@ void describe("Buildx Bake base image contexts", () => {
         JSON.stringify(
           {
             ...rootPackage,
-            engines: { node: "26.99.0" },
+            devEngines: {
+              runtime: { name: "node", version: "26.99.0", onFail: "download" },
+            },
             packageManager: "pnpm@12.99.0+sha512.deadbeef",
           },
           null,

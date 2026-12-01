@@ -70,6 +70,7 @@ type ArticleRun = {
   readonly status: string;
   readonly result?: {
     readonly commits?: readonly RunCommit[];
+    readonly completedScopes?: readonly string[];
     readonly output?: {
       readonly collectionCompleteness?: "complete" | "partial";
       readonly completedScopes?: readonly string[];
@@ -79,9 +80,16 @@ type ArticleRun = {
         readonly message: string;
       }[];
       readonly bodyGaps?: readonly ArticleBodyGap[];
-    };
-    readonly error?: { readonly code?: string; readonly message?: string };
+    } | null;
+    readonly error?: {
+      readonly code?: string;
+      readonly message?: string;
+      readonly impact?: string;
+      readonly stage?: string;
+      readonly target?: string;
+    } | null;
   };
+  readonly report?: unknown;
 };
 
 type ArchiveItemRead = {
@@ -115,6 +123,7 @@ type ArchiveRevisionRead = {
 
 type ArticleExpectedState = {
   readonly namespace: string;
+  readonly keyPattern?: RegExp;
   readonly title: (version: 1 | 2) => string;
   readonly sourcePublishedAt: (version: 1 | 2) => unknown;
   readonly sourceModifiedAt: (version: 1 | 2) => unknown;
@@ -153,8 +162,12 @@ const adapters: readonly ArticleAdapterDefinition[] = [
         listUrl: `${runtimeOrigin}/openai/blog`,
         preferMarkdown: true,
       },
+      securityAdvisories: {
+        enabled: true,
+        listUrl: `${runtimeOrigin}/openai/security/advisories/`,
+      },
     }),
-    params: { scopes: ["news", "developers-blog"] },
+    params: { scopes: ["news", "developers-blog", "security-advisories"] },
   },
   {
     adapterId: "anthropic",
@@ -163,9 +176,17 @@ const adapters: readonly ArticleAdapterDefinition[] = [
     runtimeService: "runtime-article-anthropic",
     sourceAdapterId: "anthropic",
     config: (runtimeOrigin) => ({
-      sections: [{ id: "news", url: `${runtimeOrigin}/anthropic/news` }],
+      sections: [
+        { id: "news", url: `${runtimeOrigin}/anthropic/news` },
+        { id: "legal", url: `${runtimeOrigin}/anthropic/legal` },
+      ],
+      securityAdvisories: {
+        enabled: true,
+        repository: "anthropics/claude-code",
+        url: `${runtimeOrigin}/anthropic/advisories`,
+      },
     }),
-    params: { sectionIds: ["news"] },
+    params: { sectionIds: ["news", "legal", "claude-code-advisories"] },
   },
   {
     adapterId: "google",
@@ -180,9 +201,14 @@ const adapters: readonly ArticleAdapterDefinition[] = [
           url: `${runtimeOrigin}/google/ai/feed.xml`,
           title: "Google AI Blog",
         },
+        {
+          id: "google-deepmind",
+          url: `${runtimeOrigin}/google/deepmind/feed.xml`,
+          title: "Google DeepMind Blog",
+        },
       ],
     }),
-    params: { sourceIds: ["google-ai"] },
+    params: { sourceIds: ["google-ai", "google-deepmind"] },
   },
   {
     adapterId: "huggingface",
@@ -258,6 +284,7 @@ async function runAction(
   action: "collect" | "sync",
   params: Readonly<Record<string, unknown>>,
   cli: Cli,
+  expectedStatus: "completed" | "failed" = "completed",
 ): Promise<ArticleRun> {
   const triggered = data<{ readonly runId: string; readonly status: string }>(
     await cli([
@@ -285,8 +312,8 @@ async function runAction(
   assert.ok(latest, `Timed out waiting for ${action} on ${binId}.`);
   assert.equal(
     latest.status,
-    "completed",
-    `${action} failed for ${binId}: ${JSON.stringify(latest.result?.error)}`,
+    expectedStatus,
+    `${action} status mismatch for ${binId} (expected ${expectedStatus}, got ${latest.status}): ${JSON.stringify(latest.result?.error)}`,
   );
   return latest;
 }
@@ -300,14 +327,26 @@ function committedItems(run: ArticleRun): readonly {
 
 async function committedItem(
   run: ArticleRun,
-  namespace: string,
+  expected: ArticleExpectedState,
   cli: Cli,
 ): Promise<{ readonly itemId: string; readonly revisionId: string }> {
   for (const candidate of committedItems(run)) {
     const item = await readItem(candidate.itemId, cli);
-    if (item.sourceKey.namespace === namespace) return candidate;
+    if (
+      item.sourceKey.namespace === expected.namespace &&
+      (expected.keyPattern === undefined ||
+        expected.keyPattern.test(item.sourceKey.key))
+    ) {
+      return candidate;
+    }
   }
-  assert.fail(`Run ${run.runId} did not commit ${namespace}.`);
+  assert.fail(
+    `Run ${run.runId} did not commit ${expected.namespace}${expected.keyPattern ? ` (${expected.keyPattern.source})` : ""}.`,
+  );
+}
+
+function expectedStateKey(expected: ArticleExpectedState): string {
+  return `${expected.namespace}\n${expected.keyPattern?.source ?? ""}`;
 }
 
 async function readItem(itemId: string, cli: Cli): Promise<ArchiveItemRead> {
@@ -362,11 +401,32 @@ function expectedStates(
             ]);
           },
         },
+        {
+          namespace: "openai:security-advisories",
+          title: (version) =>
+            `OpenAI Security Advisory CVE-2025-59532 ${version}`,
+          sourcePublishedAt: () => ({
+            precision: "day",
+            value: "2026-10-30",
+          }),
+          sourceModifiedAt: (version) =>
+            version === 1 ? null : { precision: "day", value: "2026-11-05" },
+          verifyExtensions(extensions) {
+            assert.equal(extensions.section, "security-advisories");
+            assert.equal(extensions.cveId, "CVE-2025-59532");
+            assert.equal(extensions.cvePublishedAt, "2025-09-22");
+            assert.equal(extensions.websitePublishedAt, "2026-10-30");
+            assert.deepEqual(extensions.affectedProducts, ["Codex CLI"]);
+            assert.equal(typeof extensions.remediation, "string");
+            assert.match(extensions.remediation as string, /Update Codex CLI/u);
+          },
+        },
       ];
     case "anthropic":
       return [
         {
           namespace: "anthropic:article",
+          keyPattern: /\/anthropic\/news\/safety-release$/u,
           title: (version) => `Anthropic Safety Release ${version}`,
           sourcePublishedAt: () => ({
             precision: "instant",
@@ -384,11 +444,54 @@ function expectedStates(
             assert.deepEqual(extensions.sections, ["news"]);
           },
         },
+        {
+          namespace: "anthropic:article",
+          keyPattern: /\/anthropic\/legal\/consumer-terms$/u,
+          title: (version) => `Anthropic Consumer Terms ${version}`,
+          sourcePublishedAt: () => null,
+          sourceModifiedAt: () => null,
+          verifyExtensions(extensions, version) {
+            assert.equal(extensions.recordType, "legal");
+            assert.equal(
+              extensions.canonicalPath,
+              "/anthropic/legal/consumer-terms",
+            );
+            assert.deepEqual(extensions.sections, ["legal"]);
+            assert.equal(
+              extensions.effectiveDate,
+              version === 1 ? "2026-11-01" : "2026-11-02",
+            );
+          },
+        },
+        {
+          namespace: "anthropic:ghsa",
+          keyPattern: /^GHSA-jh7p-qr78-84p7$/iu,
+          title: (version) =>
+            `Claude Code Advisory GHSA-jh7p-qr78-84p7 ${version}`,
+          sourcePublishedAt: () => ({
+            precision: "instant",
+            value: "2026-10-15T12:00:00Z",
+          }),
+          sourceModifiedAt: (version) => ({
+            precision: "instant",
+            value: `2026-10-${version === 1 ? "15" : "16"}T14:00:00Z`,
+          }),
+          verifyExtensions(extensions) {
+            assert.equal(extensions.recordType, "security-advisory");
+            assert.equal(extensions.ghsaId, "GHSA-jh7p-qr78-84p7");
+            assert.deepEqual(extensions.packageNames, [
+              "@anthropic-ai/claude-code",
+            ]);
+            assert.deepEqual(extensions.affectedVersions, ["< v2.0.65"]);
+            assert.deepEqual(extensions.patchedVersions, ["v2.0.65"]);
+          },
+        },
       ];
     case "google":
       return [
         {
-          namespace: "google:google-ai",
+          namespace: "google:article",
+          keyPattern: /\/google\/ai\/article$/u,
           title: (version) => `Google AI Research ${version}`,
           sourcePublishedAt: () => ({
             precision: "instant",
@@ -400,8 +503,34 @@ function expectedStates(
           }),
           verifyExtensions(extensions) {
             assert.equal(extensions.sourceId, "google-ai");
+            assert.deepEqual(extensions.sourceIds, ["google-ai"]);
             assert.deepEqual(extensions.authors, ["Google AI Team"]);
             assert.deepEqual(extensions.categories, ["Research"]);
+          },
+        },
+        {
+          namespace: "google:article",
+          keyPattern: /\/google\/blog\/shared-launch$/u,
+          title: (version) => `Google Shared Gemini Launch ${version}`,
+          sourcePublishedAt: () => ({
+            precision: "instant",
+            value: "2026-11-03T16:00:00Z",
+          }),
+          sourceModifiedAt: (version) => ({
+            precision: "instant",
+            value: `2026-11-0${version === 1 ? "4" : "5"}T11:00:00Z`,
+          }),
+          verifyExtensions(extensions) {
+            assert.deepEqual(extensions.sourceIds, [
+              "google-ai",
+              "google-deepmind",
+            ]);
+            assert.ok(
+              Array.isArray(extensions.redirectedFrom) &&
+                extensions.redirectedFrom.some((url) =>
+                  String(url).includes("/google/deepmind/shared-launch"),
+                ),
+            );
           },
         },
       ];
@@ -520,6 +649,204 @@ async function listArchivedTitlesInBin(
   return page.results.map(({ title }) => title);
 }
 
+function buildSearchTimeWindow(
+  sourceTime: unknown,
+): Record<string, unknown> | undefined {
+  if (
+    typeof sourceTime !== "object" ||
+    sourceTime === null ||
+    !("precision" in sourceTime) ||
+    !("value" in sourceTime) ||
+    typeof (sourceTime as { value?: unknown }).value !== "string"
+  ) {
+    return undefined;
+  }
+  const { precision, value, timeZone } = sourceTime as {
+    readonly precision: string;
+    readonly value: string;
+    readonly timeZone?: string;
+  };
+  if (precision === "instant") {
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) return undefined;
+    return {
+      field: "sourcePublishedAt",
+      from: new Date(ms - 1000).toISOString(),
+      until: new Date(ms + 1000).toISOString(),
+      review: "certain",
+    };
+  }
+  if (precision === "day" && /^\d{4}-\d{2}-\d{2}$/u.test(value)) {
+    const [y, m, d] = value.split("-").map(Number);
+    const fromDate =
+      typeof timeZone === "string" && timeZone.length > 0
+        ? value
+        : new Date(Date.UTC(y!, m! - 1, d! - 1)).toISOString().slice(0, 10);
+    const untilDate = new Date(
+      Date.UTC(
+        y!,
+        m! - 1,
+        typeof timeZone === "string" && timeZone.length > 0 ? d! + 1 : d! + 2,
+      ),
+    )
+      .toISOString()
+      .slice(0, 10);
+    return {
+      field: "sourcePublishedAt",
+      from: fromDate,
+      until: untilDate,
+      timeZone:
+        typeof timeZone === "string" && timeZone.length > 0 ? timeZone : "UTC",
+      review: "certain",
+    };
+  }
+  return undefined;
+}
+
+async function verifyArchiveSearchAndBatchRead(
+  binId: string,
+  expectedItems: readonly {
+    readonly itemId: string;
+    readonly revisionId: string;
+    readonly title: string;
+    readonly bodyPattern?: RegExp;
+    readonly sourcePublishedAt?: unknown;
+  }[],
+  cli: Cli,
+): Promise<void> {
+  const searchPage = data<{
+    readonly results: readonly {
+      readonly itemId: string;
+      readonly title: string | null;
+      readonly matches: readonly {
+        readonly binId: string;
+        readonly revisionId: string;
+        readonly archiveSeq: string;
+      }[];
+    }[];
+  }>(
+    await cli([
+      "archive",
+      "search",
+      "--query",
+      JSON.stringify({ bins: [binId], limit: 50 }),
+    ]),
+    "found",
+  );
+
+  for (const expected of expectedItems) {
+    const timeWindow = buildSearchTimeWindow(expected.sourcePublishedAt);
+    if (timeWindow === undefined) continue;
+    const windowedPage = data<{
+      readonly results: readonly {
+        readonly itemId: string;
+        readonly matches: readonly {
+          readonly binId: string;
+          readonly revisionId: string;
+        }[];
+      }[];
+    }>(
+      await cli([
+        "archive",
+        "search",
+        "--query",
+        JSON.stringify({ bins: [binId], timeWindow, limit: 50 }),
+      ]),
+      "found",
+    );
+    const windowedHit = windowedPage.results.find(
+      (entry) => entry.itemId === expected.itemId,
+    );
+    assert.ok(
+      windowedHit?.matches.some(
+        (m) => m.binId === binId && m.revisionId === expected.revisionId,
+      ),
+      `timeWindow search for ${binId} missed ${expected.itemId} (${JSON.stringify(timeWindow)}).`,
+    );
+    break;
+  }
+
+  const references: {
+    readonly itemId: string;
+    readonly binId: string;
+    readonly revisionId: string;
+    readonly archiveSeq: string;
+  }[] = [];
+  for (const expected of expectedItems) {
+    const hit = searchPage.results.find(
+      (entry) => entry.itemId === expected.itemId,
+    );
+    assert.ok(
+      hit !== undefined,
+      `archive search for ${binId} missed item ${expected.itemId}.`,
+    );
+    assert.equal(hit.title, expected.title);
+    const match = hit.matches.find(
+      (candidate) =>
+        candidate.binId === binId &&
+        candidate.revisionId === expected.revisionId,
+    );
+    assert.ok(
+      match !== undefined,
+      `archive search for ${binId} missed revision ${expected.revisionId} on ${expected.itemId}.`,
+    );
+    references.push({
+      itemId: hit.itemId,
+      binId: match.binId,
+      revisionId: match.revisionId,
+      archiveSeq: match.archiveSeq,
+    });
+  }
+
+  const batchRead = data<{
+    readonly results: readonly {
+      readonly index: number;
+      readonly status: string;
+      readonly reference?: {
+        readonly itemId: string;
+        readonly binId: string;
+        readonly revisionId: string;
+        readonly archiveSeq: string;
+      };
+      readonly revision?: {
+        readonly revisionId: string;
+        readonly state: {
+          readonly title: string | null;
+          readonly body?: {
+            readonly markdown?: string;
+            readonly text?: string;
+          };
+        };
+      };
+    }[];
+  }>(
+    await cli([
+      "archive",
+      "batch-read",
+      "--references",
+      JSON.stringify(references),
+    ]),
+    "read",
+  );
+  assert.equal(batchRead.results.length, expectedItems.length);
+  for (const [index, expected] of expectedItems.entries()) {
+    const entry = batchRead.results[index];
+    assert.ok(entry !== undefined);
+    assert.equal(entry.index, index);
+    assert.equal(entry.status, "readable");
+    assert.equal(entry.revision?.revisionId, expected.revisionId);
+    assert.equal(entry.revision?.state.title, expected.title);
+    const bodyText =
+      entry.revision?.state.body?.markdown ??
+      entry.revision?.state.body?.text ??
+      "";
+    assert.ok(bodyText.length > 0);
+    if (expected.bodyPattern !== undefined) {
+      assert.match(bodyText, expected.bodyPattern);
+    }
+  }
+}
+
 async function discoverCollectItemUrlsSchema(
   binId: string,
   cli: Cli,
@@ -563,6 +890,8 @@ async function verifyFeedBodyGapsJourney(options: {
     {
       binId: "binny-article-google",
       scope: "google-ai",
+      expectedGapCompletedScopes: ["google-deepmind"],
+      expectedSyncCompletedScopes: ["google-ai", "google-deepmind"],
       itemKey: "urn:binny:google:gap-b",
       brokenPath: "/google/ai/broken-article",
       titleA: "Google AI Gap Article A",
@@ -573,6 +902,8 @@ async function verifyFeedBodyGapsJourney(options: {
     {
       binId: "binny-article-huggingface",
       scope: "blog",
+      expectedGapCompletedScopes: [] as readonly string[],
+      expectedSyncCompletedScopes: ["blog"],
       itemKey: "huggingface/blog/broken-note",
       brokenPath: "/huggingface/blog/broken-note",
       titleA: "Hugging Face Gap Note A",
@@ -582,34 +913,37 @@ async function verifyFeedBodyGapsJourney(options: {
     },
   ] as const;
 
-  const discoveredGaps = new Map<string, ArticleBodyGap>();
+  const discoveredBrokenUrls = new Map<string, string>();
 
   for (const target of targets) {
+    const brokenUrl = `${articleSource.baseUrl}${target.brokenPath}`;
     const beforeCount = await countSourceRequests(
       articleSource,
       target.brokenPath,
     );
-    const gapRun = await runAction(target.binId, "sync", {}, cli);
-    const output = gapRun.result?.output;
-    assert.equal(output?.collectionCompleteness, "partial");
-    assert.deepEqual(output?.completedScopes, []);
-    assert.ok(
-      output?.incompleteScopes?.some(
-        (entry) =>
-          entry.scope === target.scope &&
-          entry.reasonCode === "article_body_unavailable",
-      ),
+    const gapRun = await runAction(target.binId, "sync", {}, cli, "failed");
+    assert.equal(gapRun.result?.output ?? null, null);
+    assert.deepEqual(
+      gapRun.result?.completedScopes ?? [],
+      target.expectedGapCompletedScopes,
     );
-    assert.equal(output?.bodyGaps?.length, 1);
-    const gap = output.bodyGaps[0]!;
-    assert.equal(gap.scope, target.scope);
-    assert.equal(gap.itemKey, target.itemKey);
-    assert.equal(gap.url, `${articleSource.baseUrl}${target.brokenPath}`);
-    assert.equal(gap.stage, "fetching-article");
-    assert.equal(gap.code, "article_http_error");
-    assert.equal(gap.httpStatus, 503);
-    assert.equal(gap.reason.includes("binny"), false);
-    discoveredGaps.set(target.binId, gap);
+    assert.ok(
+      typeof gapRun.result?.error?.code === "string" &&
+        gapRun.result.error.code.length > 0,
+      `${target.binId} failed sync must expose error.code.`,
+    );
+    assert.ok(
+      typeof gapRun.result?.error?.message === "string" &&
+        gapRun.result.error.message.includes("503") &&
+        gapRun.result.error.message.includes(target.brokenPath),
+      `${target.binId} failed sync error.message must identify 503 and ${target.brokenPath}: ${JSON.stringify(gapRun.result?.error)}`,
+    );
+    assert.equal(gapRun.result?.error?.target, brokenUrl);
+    assert.equal(gapRun.result?.error?.message.includes("binny"), false);
+    discoveredBrokenUrls.set(target.binId, brokenUrl);
+
+    const committedGapItems = committedItems(gapRun);
+    assert.equal(committedGapItems.length, 2);
 
     const afterGapCount = await countSourceRequests(
       articleSource,
@@ -622,15 +956,37 @@ async function verifyFeedBodyGapsJourney(options: {
     assert.ok(titlesAfterGap.includes(target.titleC));
     assert.equal(titlesAfterGap.includes(target.titleB), false);
 
+    const healthyItemsForSearch: {
+      readonly itemId: string;
+      readonly revisionId: string;
+      readonly title: string;
+    }[] = [];
+    for (const candidate of committedGapItems) {
+      const readBack = await readItem(candidate.itemId, cli);
+      const title = currentView(readBack, target.binId).state.title;
+      assert.ok(title === target.titleA || title === target.titleC);
+      healthyItemsForSearch.push({
+        itemId: candidate.itemId,
+        revisionId: candidate.revisionId,
+        title,
+      });
+    }
+    await verifyArchiveSearchAndBatchRead(
+      target.binId,
+      healthyItemsForSearch,
+      cli,
+    );
+
     // Unchanged feed must skip B without making another request to the broken URL.
     const unchangedRun = await runAction(target.binId, "sync", {}, cli);
     assert.equal(
       unchangedRun.result?.output?.collectionCompleteness,
       "complete",
     );
-    assert.deepEqual(unchangedRun.result?.output?.completedScopes, [
-      target.scope,
-    ]);
+    assert.deepEqual(
+      unchangedRun.result?.output?.completedScopes,
+      target.expectedSyncCompletedScopes,
+    );
     assert.equal(committedItems(unchangedRun).length, 0);
     const afterUnchangedCount = await countSourceRequests(
       articleSource,
@@ -641,7 +997,7 @@ async function verifyFeedBodyGapsJourney(options: {
 
   // Branch 1 (Google): discover collect params schema, explicitly collect gap URL, then sync skips B.
   const googleTarget = targets[0];
-  const googleGap = discoveredGaps.get(googleTarget.binId)!;
+  const googleBrokenUrl = discoveredBrokenUrls.get(googleTarget.binId)!;
   await discoverCollectItemUrlsSchema(googleTarget.binId, cli);
   await articleSource.setBrokenArticleAvailable(true);
 
@@ -652,7 +1008,7 @@ async function verifyFeedBodyGapsJourney(options: {
   const googleCollect = await runAction(
     googleTarget.binId,
     "collect",
-    { itemUrls: [googleGap.url] },
+    { itemUrls: [googleBrokenUrl] },
     cli,
   );
   assert.deepEqual(googleCollect.result?.output?.completedScopes, [
@@ -687,7 +1043,7 @@ async function verifyFeedBodyGapsJourney(options: {
 
   // Branch 2 (Hugging Face): fingerprint update heals B on sync, then explicit collect + sync verifies 0 re-fetches.
   const hfTarget = targets[1];
-  const hfGap = discoveredGaps.get(hfTarget.binId)!;
+  const hfBrokenUrl = discoveredBrokenUrls.get(hfTarget.binId)!;
   await articleSource.setArticleFeedScenario("gap-fingerprint-updated");
 
   const hfBeforeHealedSync = await countSourceRequests(
@@ -712,7 +1068,7 @@ async function verifyFeedBodyGapsJourney(options: {
   assert.equal(hfAfterHealedSync, hfBeforeHealedSync + 1);
 
   await discoverCollectItemUrlsSchema(hfTarget.binId, cli);
-  await runAction(hfTarget.binId, "collect", { itemUrls: [hfGap.url] }, cli);
+  await runAction(hfTarget.binId, "collect", { itemUrls: [hfBrokenUrl] }, cli);
   const hfAfterCollect = await countSourceRequests(
     articleSource,
     hfTarget.brokenPath,
@@ -780,240 +1136,260 @@ export async function runArticleAdaptersJourney(options: {
   readonly waitForRuntime: (baseUrl: string, binId: string) => Promise<void>;
   readonly waitForRuntimeHealth: (service: string) => Promise<void>;
 }): Promise<void> {
+  const services = adapters.map(({ runtimeService }) => runtimeService);
   // Start these runtimes with their journey so earlier checks cannot idle them out.
   await options.compose([
     "up",
     "--detach",
     "--no-deps",
     "--no-build",
-    ...adapters.map(({ runtimeService }) => runtimeService),
+    ...services,
   ]);
-  for (const adapter of adapters) {
-    const registered = await waitForRegistration(
-      options.baseUrl,
-      adapter.binId,
-      options.fetchRegisteredBin,
-    );
-    assert.equal(registered.id, adapter.binId);
-    assert.equal(registered.sourceAdapterId, adapter.sourceAdapterId);
-
-    const configured = data<{ readonly id: string }>(
-      await options.cli([
-        "bin",
-        "update",
+  try {
+    for (const adapter of adapters) {
+      const registered = await waitForRegistration(
+        options.baseUrl,
         adapter.binId,
-        "--identity",
-        adapter.identityId,
-        "--config",
-        JSON.stringify(adapter.config(options.articleSource.baseUrl)),
-      ]),
-      "updated",
-    );
-    assert.equal(configured.id, adapter.binId);
-    await options.waitForRuntimeHealth(adapter.runtimeService);
-    const manifest = await runtimeManifest(
-      options.compose,
-      adapter.runtimeService,
-    );
-    assertManifest(adapter, manifest);
-    assert.equal(registered.sourceAdapterVersion, manifest.version);
-    await options.waitForRuntime(options.baseUrl, adapter.binId);
-  }
-
-  for (const adapter of adapters) {
-    const expected = expectedStates(adapter.adapterId);
-    await options.articleSource.setArticleVersion(1);
-    const initial = await runAction(
-      adapter.binId,
-      "collect",
-      adapter.params,
-      options.cli,
-    );
-    const initialItems = committedItems(initial);
-    assert.equal(initialItems.length, expected.length);
-    const itemIds = new Map<string, string>();
-    const initialRevisionIds = new Map<string, string>();
-    for (const source of expected) {
-      const committed = await committedItem(
-        initial,
-        source.namespace,
-        options.cli,
+        options.fetchRegisteredBin,
       );
-      itemIds.set(source.namespace, committed.itemId);
-      initialRevisionIds.set(source.namespace, committed.revisionId);
-      const item = await readItem(committed.itemId, options.cli);
-      assert.equal(item.sourceKey.namespace, source.namespace);
-      assertState(currentView(item, adapter.binId).state, source, 1);
-    }
+      assert.equal(registered.id, adapter.binId);
+      assert.equal(registered.sourceAdapterId, adapter.sourceAdapterId);
 
-    const unchangedSync = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(unchangedSync).length, 0);
-
-    await options.articleSource.setArticleVersion(2);
-    const updated = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
-    );
-    const updatedItems = committedItems(updated);
-    assert.equal(updatedItems.length, expected.length);
-    const updatedRevisionIds = new Map<string, string>();
-    for (const source of expected) {
-      const committed = await committedItem(
-        updated,
-        source.namespace,
-        options.cli,
-      );
-      assert.equal(committed.itemId, itemIds.get(source.namespace));
-      assert.notEqual(
-        committed.revisionId,
-        initialRevisionIds.get(source.namespace),
-      );
-      updatedRevisionIds.set(source.namespace, committed.revisionId);
-      const item = await readItem(committed.itemId, options.cli);
-      const view = currentView(item, adapter.binId);
-      assert.equal(view.revisionId, committed.revisionId);
-      assertState(view.state, source, 2);
-      assert.ok(
-        item.revisions.some(
-          ({ revisionId }) =>
-            revisionId === initialRevisionIds.get(source.namespace),
-        ),
-      );
-      assert.ok(
-        item.revisions.some(
-          ({ revisionId }) => revisionId === committed.revisionId,
-        ),
-      );
-    }
-
-    const repeatedSync = await runAction(
-      adapter.binId,
-      "sync",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(repeatedSync).length, 0);
-
-    const repeatedCollect = await runAction(
-      adapter.binId,
-      "collect",
-      adapter.params,
-      options.cli,
-    );
-    assert.equal(committedItems(repeatedCollect).length, expected.length);
-
-    for (const source of expected) {
-      const itemId = itemIds.get(source.namespace);
-      const initialRevisionId = initialRevisionIds.get(source.namespace);
-      const updatedRevisionId = updatedRevisionIds.get(source.namespace);
-      assert.ok(itemId);
-      assert.ok(initialRevisionId);
-      assert.ok(updatedRevisionId);
-      const repeated = await committedItem(
-        repeatedCollect,
-        source.namespace,
-        options.cli,
-      );
-      assert.equal(repeated.itemId, itemId);
-      assert.equal(repeated.revisionId, updatedRevisionId);
-
-      const item = await readItem(itemId, options.cli);
-      const current = currentView(item, adapter.binId);
-      assert.equal(current.revisionId, updatedRevisionId);
-      assertState(current.state, source, 2);
-
-      const initialRevision = await readRevision(
-        initialRevisionId,
-        options.cli,
-      );
-      const updatedRevision = await readRevision(
-        updatedRevisionId,
-        options.cli,
-      );
-      assert.equal(initialRevision.itemId, itemId);
-      assert.equal(updatedRevision.itemId, itemId);
-      assertState(initialRevision.state, source, 1);
-      assertState(updatedRevision.state, source, 2);
-
-      const diff = data<{
-        readonly itemId: string;
-        readonly firstRevisionId: string;
-        readonly secondRevisionId: string;
-        readonly hasChanges: boolean;
-        readonly fields: {
-          readonly title: { readonly status: string };
-          readonly body: { readonly status: string };
-        };
-      }>(
+      const configured = data<{ readonly id: string }>(
         await options.cli([
-          "archive",
-          "diff",
-          initialRevisionId,
-          updatedRevisionId,
-        ]),
-        "found",
-      );
-      assert.equal(diff.itemId, itemId);
-      assert.equal(diff.firstRevisionId, initialRevisionId);
-      assert.equal(diff.secondRevisionId, updatedRevisionId);
-      assert.equal(diff.hasChanges, true);
-      assert.equal(diff.fields.title.status, "changed");
-      assert.equal(diff.fields.body.status, "changed");
-
-      const timeline = data<{
-        readonly events: readonly { readonly runId?: string }[];
-      }>(
-        await options.cli([
-          "archive",
-          "timeline",
-          itemId,
-          "--bin",
+          "bin",
+          "update",
           adapter.binId,
-          "--limit",
-          "100",
+          "--identity",
+          adapter.identityId,
+          "--config",
+          JSON.stringify(adapter.config(options.articleSource.baseUrl)),
         ]),
-        "found",
+        "updated",
       );
-      assert.ok(timeline.events.some(({ runId }) => runId === initial.runId));
-      assert.ok(timeline.events.some(({ runId }) => runId === updated.runId));
+      assert.equal(configured.id, adapter.binId);
+      await options.waitForRuntimeHealth(adapter.runtimeService);
+      const manifest = await runtimeManifest(
+        options.compose,
+        adapter.runtimeService,
+      );
+      assertManifest(adapter, manifest);
+      assert.equal(registered.sourceAdapterVersion, manifest.version);
+      await options.waitForRuntime(options.baseUrl, adapter.binId);
     }
-  }
 
-  await verifyFeedBodyGapsJourney({
-    articleSource: options.articleSource,
-    cli: options.cli,
-  });
+    for (const adapter of adapters) {
+      const expected = expectedStates(adapter.adapterId);
+      await options.articleSource.setArticleVersion(1);
+      const initial = await runAction(
+        adapter.binId,
+        "collect",
+        adapter.params,
+        options.cli,
+      );
+      const initialItems = committedItems(initial);
+      assert.equal(initialItems.length, expected.length);
+      const itemIds = new Map<string, string>();
+      const initialRevisionIds = new Map<string, string>();
+      for (const source of expected) {
+        const key = expectedStateKey(source);
+        const committed = await committedItem(initial, source, options.cli);
+        itemIds.set(key, committed.itemId);
+        initialRevisionIds.set(key, committed.revisionId);
+        const item = await readItem(committed.itemId, options.cli);
+        assert.equal(item.sourceKey.namespace, source.namespace);
+        assertState(currentView(item, adapter.binId).state, source, 1);
+      }
 
-  const requests = (await options.articleSource.requests()).map(
-    ({ path }) => path,
-  );
-  for (const requiredPath of [
-    "/openai/news/rss.xml",
-    "/openai/news/article",
-    "/openai/blog",
-    "/blog/runtime-guide.md",
-    "/anthropic/news",
-    "/anthropic/news/safety-release",
-    "/google/ai/feed.xml",
-    "/google/ai/article",
-    "/huggingface/blog/feed.xml",
-    "/huggingface/blog/engineering-note",
-    "/mistral/news/rss",
-    "/mistral/news/ai-update",
-  ]) {
-    assert.ok(
-      requests.includes(requiredPath),
-      `No runtime request reached ${requiredPath}.`,
+      const unchangedSync = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(unchangedSync).length, 0);
+
+      await options.articleSource.setArticleVersion(2);
+      const updated = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
+        options.cli,
+      );
+      const updatedItems = committedItems(updated);
+      assert.equal(updatedItems.length, expected.length);
+      const updatedRevisionIds = new Map<string, string>();
+      for (const source of expected) {
+        const key = expectedStateKey(source);
+        const committed = await committedItem(updated, source, options.cli);
+        assert.equal(committed.itemId, itemIds.get(key));
+        assert.notEqual(committed.revisionId, initialRevisionIds.get(key));
+        updatedRevisionIds.set(key, committed.revisionId);
+        const item = await readItem(committed.itemId, options.cli);
+        const view = currentView(item, adapter.binId);
+        assert.equal(view.revisionId, committed.revisionId);
+        assertState(view.state, source, 2);
+        assert.ok(
+          item.revisions.some(
+            ({ revisionId }) => revisionId === initialRevisionIds.get(key),
+          ),
+        );
+        assert.ok(
+          item.revisions.some(
+            ({ revisionId }) => revisionId === committed.revisionId,
+          ),
+        );
+      }
+
+      const repeatedSync = await runAction(
+        adapter.binId,
+        "sync",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(repeatedSync).length, 0);
+
+      const repeatedCollect = await runAction(
+        adapter.binId,
+        "collect",
+        adapter.params,
+        options.cli,
+      );
+      assert.equal(committedItems(repeatedCollect).length, expected.length);
+
+      for (const source of expected) {
+        const key = expectedStateKey(source);
+        const itemId = itemIds.get(key);
+        const initialRevisionId = initialRevisionIds.get(key);
+        const updatedRevisionId = updatedRevisionIds.get(key);
+        assert.ok(itemId);
+        assert.ok(initialRevisionId);
+        assert.ok(updatedRevisionId);
+        const repeated = await committedItem(
+          repeatedCollect,
+          source,
+          options.cli,
+        );
+        assert.equal(repeated.itemId, itemId);
+        assert.equal(repeated.revisionId, updatedRevisionId);
+
+        const item = await readItem(itemId, options.cli);
+        const current = currentView(item, adapter.binId);
+        assert.equal(current.revisionId, updatedRevisionId);
+        assertState(current.state, source, 2);
+
+        const initialRevision = await readRevision(
+          initialRevisionId,
+          options.cli,
+        );
+        const updatedRevision = await readRevision(
+          updatedRevisionId,
+          options.cli,
+        );
+        assert.equal(initialRevision.itemId, itemId);
+        assert.equal(updatedRevision.itemId, itemId);
+        assertState(initialRevision.state, source, 1);
+        assertState(updatedRevision.state, source, 2);
+
+        const diff = data<{
+          readonly itemId: string;
+          readonly firstRevisionId: string;
+          readonly secondRevisionId: string;
+          readonly hasChanges: boolean;
+          readonly fields: {
+            readonly title: { readonly status: string };
+            readonly body: { readonly status: string };
+          };
+        }>(
+          await options.cli([
+            "archive",
+            "diff",
+            initialRevisionId,
+            updatedRevisionId,
+          ]),
+          "found",
+        );
+        assert.equal(diff.itemId, itemId);
+        assert.equal(diff.firstRevisionId, initialRevisionId);
+        assert.equal(diff.secondRevisionId, updatedRevisionId);
+        assert.equal(diff.hasChanges, true);
+        assert.equal(diff.fields.title.status, "changed");
+        assert.equal(diff.fields.body.status, "changed");
+
+        const timeline = data<{
+          readonly events: readonly { readonly runId?: string }[];
+        }>(
+          await options.cli([
+            "archive",
+            "timeline",
+            itemId,
+            "--bin",
+            adapter.binId,
+            "--limit",
+            "100",
+          ]),
+          "found",
+        );
+        assert.ok(timeline.events.some(({ runId }) => runId === initial.runId));
+        assert.ok(timeline.events.some(({ runId }) => runId === updated.runId));
+      }
+
+      await verifyArchiveSearchAndBatchRead(
+        adapter.binId,
+        expected.map((source) => {
+          const key = expectedStateKey(source);
+          return {
+            itemId: itemIds.get(key)!,
+            revisionId: updatedRevisionIds.get(key)!,
+            title: source.title(2),
+            bodyPattern: /version 2/u,
+            sourcePublishedAt: source.sourcePublishedAt(2),
+          };
+        }),
+        options.cli,
+      );
+    }
+
+    await verifyFeedBodyGapsJourney({
+      articleSource: options.articleSource,
+      cli: options.cli,
+    });
+
+    const requests = (await options.articleSource.requests()).map(
+      ({ path }) => path,
     );
+    for (const requiredPath of [
+      "/openai/news/rss.xml",
+      "/openai/news/article",
+      "/openai/blog",
+      "/blog/runtime-guide.md",
+      "/openai/security/advisories/",
+      "/openai/security/advisories/codex-cli-rce-cve-2025-59532/",
+      "/anthropic/news",
+      "/anthropic/news/safety-release",
+      "/anthropic/legal",
+      "/anthropic/legal/consumer-terms",
+      "/anthropic/advisories",
+      "/anthropic/advisories/GHSA-jh7p-qr78-84p7",
+      "/google/ai/feed.xml",
+      "/google/ai/article",
+      "/google/deepmind/feed.xml",
+      "/google/deepmind/shared-launch",
+      "/google/blog/shared-launch",
+      "/huggingface/blog/feed.xml",
+      "/huggingface/blog/engineering-note",
+      "/mistral/news/rss",
+      "/mistral/news/ai-update",
+    ]) {
+      assert.ok(
+        requests.includes(requiredPath),
+        `No runtime request reached ${requiredPath}.`,
+      );
+    }
+    process.stdout.write(
+      "Five article-source adapters passed real lightweight runtime, CLI collect/sync, public current/history/diff reads, and duplicate revision reuse.\n",
+    );
+  } finally {
+    await options.compose(["stop", ...services]);
   }
-  process.stdout.write(
-    "Five article-source adapters passed real lightweight runtime, CLI collect/sync, public current/history/diff reads, and duplicate revision reuse.\n",
-  );
 }

@@ -36,17 +36,23 @@ async function withSharedPage<T>(
 ): Promise<T> {
   const connection = context.browser;
   if (connection === undefined || connection.protocol !== "playwright") {
-    throw new Error("浏览器运行器没有提供 Playwright 连接。");
+    throw new Error(
+      "The browser runtime did not provide a Playwright connection.",
+    );
   }
   if (connection.playwrightVersion !== "1.64.2") {
-    throw new Error("信源适配器与浏览器运行器的 Playwright 版本不一致。");
+    throw new Error(
+      "The source adapter and browser runtime use different Playwright versions.",
+    );
   }
 
   const connectedBrowser = await chromium.connect(connection.endpoint);
   try {
     const persistentContext = connectedBrowser.contexts()[0];
     if (persistentContext === undefined) {
-      throw new Error("共享浏览器没有暴露持久 context。");
+      throw new Error(
+        "The shared browser did not expose a persistent context.",
+      );
     }
     const page = await persistentContext.newPage();
     try {
@@ -75,7 +81,8 @@ function isAuthenticated(page: Page): Promise<boolean> {
 export const sourceAdapter = defineSourceAdapter({
   id: "binny-browser.browser-session-fixture",
   version: "1.0.0",
-  description: "使用受控登录页验证浏览器人工会话与采集共享。",
+  description:
+    "Verify that manual browser sessions and collection share a persistent browser using a controlled login page.",
   environment: {
     browser: { required: true, profileReuseAfterRestart: true },
   },
@@ -83,7 +90,8 @@ export const sourceAdapter = defineSourceAdapter({
   extensionsSchema,
   actions: {
     check: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "检查持久浏览器是否能读取受控保护页面。",
+      description:
+        "Check whether the persistent browser can read the controlled protected page.",
       params: z.object({}),
       output: diagnosticOutputSchema,
       async execute(context) {
@@ -100,23 +108,23 @@ export const sourceAdapter = defineSourceAdapter({
         if (pageResult.authenticated) {
           return {
             availability: "available" as const,
-            scope: ["受控保护页面"],
-            basis: "持久浏览器已读取受控保护页面。",
+            scope: ["Controlled protected page"],
+            basis: "The persistent browser read the controlled protected page.",
             sessionState: "authenticated" as const,
             problems: [],
           };
         }
         return {
           availability: "unavailable" as const,
-          scope: ["受控保护页面"],
-          basis: `受控登录页返回 HTTP ${String(pageResult.status)}。`,
+          scope: ["Controlled protected page"],
+          basis: `The controlled login page returned HTTP ${String(pageResult.status)}.`,
           sessionState: "unauthenticated" as const,
           problems: [
             {
               code: "login_required",
               message:
                 "Controlled site is not logged in; persistent browser session is unauthenticated.",
-              impact: "无法读取受控保护页面。",
+              impact: "Could not read the controlled protected page.",
               requiresHuman: true,
             },
           ],
@@ -124,7 +132,8 @@ export const sourceAdapter = defineSourceAdapter({
       },
     }),
     collect: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "读取受控保护页面并通过正式 SDK 提交归档。",
+      description:
+        "Read the controlled protected page and submit it through the production SDK.",
       params: collectParamsSchema,
       output: collectOutputSchema,
       async execute(context, params) {
@@ -143,7 +152,8 @@ export const sourceAdapter = defineSourceAdapter({
                 code: "login_required",
                 message:
                   "Controlled site requires login; current persistent browser session is unauthenticated.",
-                impact: "本次采集没有读取受控资料。",
+                impact:
+                  "This collection did not read material from the controlled source.",
                 requiresHuman: true,
                 sessionState: "unauthenticated",
                 stage: "checking-session",
@@ -188,7 +198,7 @@ export const sourceAdapter = defineSourceAdapter({
             },
           ],
         });
-        return { completedScopes: ["受控保护页面"] };
+        return { completedScopes: ["Controlled protected page"] };
       },
     }),
   },

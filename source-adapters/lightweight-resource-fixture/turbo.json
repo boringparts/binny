@@ -31,8 +31,7 @@
         "$TURBO_ROOT$/docker-bake.hcl",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
-        "$TURBO_ROOT$/pnpm-workspace.yaml",
-        "$TURBO_ROOT$/patches/**"
+        "$TURBO_ROOT$/pnpm-workspace.yaml"
       ],
       "outputs": [],
       "cache": false,
@@ -51,7 +50,7 @@
       "tags": ["work:repair"]
     },
     "lint": {
-      "dependsOn": [],
+      "dependsOn": ["^lint"],
       "inputs": [],
       "outputs": [],
       "tags": ["quality:light"]

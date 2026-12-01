@@ -1,4 +1,4 @@
-// 归档、查询、删除、运行管理及资源存储实现。
+// Archive submission, querying, deletion, run management, and resource storage.
 export {
   createArchiveStore,
   type ArchiveStore,

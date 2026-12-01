@@ -127,7 +127,7 @@ const pacingDeclarations = sourceAccessConfigSchema.parse({
   },
 });
 
-void test("来源准入间隔从实际许可时刻计算，而非持久写入开始时刻", async () => {
+void test("measures the admission interval from when the permit is granted", async () => {
   const controlled = createControlledClock();
   const persistence = createDelayedStore(controlled, [250, 0, 0, 0]);
   const coordinator = await createSourceAccessCoordinator({
@@ -163,12 +163,12 @@ void test("来源准入间隔从实际许可时刻计算，而非持久写入开
   assert.ok(secondGrantedAt !== undefined);
   assert.ok(
     secondGrantedAt - firstGrantedAt >= 1_500,
-    `许可间隔过短：${secondGrantedAt - firstGrantedAt} 毫秒`,
+    `The interval between permits was too short: ${secondGrantedAt - firstGrantedAt} ms`,
   );
   await coordinator.release("owner-pacing", second.leaseId);
 });
 
-void test("立即重建协调器仍按实际许可时刻保留来源准入间隔", async () => {
+void test("preserves the admission interval from the permit grant when the coordinator is rebuilt immediately", async () => {
   const controlled = createControlledClock();
   const persistence = createDelayedStore(controlled, [250, 0, 0, 0]);
   const firstCoordinator = await createSourceAccessCoordinator({
@@ -210,7 +210,7 @@ void test("立即重建协调器仍按实际许可时刻保留来源准入间隔
   await restarted.release("next-owner-pacing", second.leaseId);
 });
 
-void test("持久准入写入跨过期限时不得发放许可", async () => {
+void test("withholds a permit when the persistent admission write finishes after the deadline", async () => {
   const controlled = createControlledClock();
   const persistence = createDelayedStore(controlled, [250, 0]);
   const coordinator = await createSourceAccessCoordinator({
@@ -247,7 +247,7 @@ void test("持久准入写入跨过期限时不得发放许可", async () => {
   await restarted.release("next-owner-pacing-deadline", next.leaseId);
 });
 
-void test("许可 ACK 的延迟不重置重建后的剩余间隔", async () => {
+void test("preserves the remaining interval after a rebuild despite a delayed permit acknowledgment", async () => {
   const controlled = createControlledClock();
   const persistence = createDelayedStore(controlled, [250, 250, 0, 0]);
   const coordinator = await createSourceAccessCoordinator({
@@ -291,7 +291,7 @@ void test("许可 ACK 的延迟不重置重建后的剩余间隔", async () => {
   await restarted.release("next-owner-pacing-ack-delay", second.leaseId);
 });
 
-void test("pending 准入只在首次重建时采恢复上界", async () => {
+void test("uses the recovery upper bound for pending admissions only on the first rebuild", async () => {
   const controlled = createControlledClock();
   let persisted: unknown = {
     version: 1,
@@ -340,7 +340,7 @@ void test("pending 准入只在首次重建时采恢复上界", async () => {
   await restarted.release("owner-recovered-pending", lease.leaseId);
 });
 
-void test("准入许可先开放操作，release 与 closeOwner 等待持久 ACK", async () => {
+void test("allows the operation after admission while release and closeOwner wait for persistence", async () => {
   const ackStarted = createDeferred();
   const finishAck = createDeferred();
   let persisted: unknown;
@@ -420,7 +420,7 @@ void test("准入许可先开放操作，release 与 closeOwner 等待持久 ACK
   assert.equal(completed, true);
 });
 
-void test("持久 ACK 失败锁存 unavailable 并拒绝后续来源访问", async () => {
+void test("marks source access unavailable after a persistence acknowledgment fails and rejects later requests", async () => {
   let saves = 0;
   const coordinator = await createSourceAccessCoordinator({
     store: {
@@ -499,7 +499,7 @@ void test("持久 ACK 失败锁存 unavailable 并拒绝后续来源访问", asy
   await coordinator.closeOwner(ownerId).catch(() => undefined);
 });
 
-void test("其他来源组持久写失败后不得放行已完成准备写的准入", async () => {
+void test("withholds admission after another source group fails to persist state", async () => {
   const config = sourceAccessConfigSchema.parse({
     groups: {
       first: {
@@ -571,7 +571,7 @@ void test("其他来源组持久写失败后不得放行已完成准备写的准
   assert.equal(coordinator.snapshot().status, "unavailable");
 });
 
-void test("取消准备或关闭 owner 会恢复旧准入状态且不留下许可", async () => {
+void test("restores prior admission state and clears permits when preparation is canceled or the owner closes", async () => {
   for (const endMode of ["cancel", "close"] as const) {
     const controlled = createControlledClock();
     const saveStarted = createDeferred();
@@ -627,7 +627,7 @@ void test("取消准备或关闭 owner 会恢复旧准入状态且不留下许�
   }
 });
 
-void test("SDK 调度器按注入时钟等待并从持久状态合并最早准入时刻", async () => {
+void test("waits according to the injected clock and incorporates the earliest admission time from persistent state", async () => {
   const controlledClock = createControlledClock();
   const clock = controlledClock.clock;
   const intervalDeclarations = sourceAccessConfigSchema.parse({
@@ -722,7 +722,7 @@ void test("SDK 调度器按注入时钟等待并从持久状态合并最早准�
   await restarted.release("owner", third.leaseId);
 });
 
-void test("SDK 对有效秒数和 HTTP 日期冷却持久化，重启后与重试时刻一次取最大值", async () => {
+void test("persists cooldowns from seconds or HTTP dates and uses the later of cooldown and retry time after restart", async () => {
   const startEpochMs = Date.parse("Tue, 03 Nov 2026 12:00:00 GMT");
   const controlledClock = createControlledClock(startEpochMs);
   const { clock } = controlledClock;
@@ -808,7 +808,7 @@ void test("SDK 对有效秒数和 HTTP 日期冷却持久化，重启后与重�
   await restarted.release("next-owner", lease.leaseId);
 });
 
-void test("无效、缺失和过去的 Retry-After 不写入跨运行冷却", async () => {
+void test("ignores invalid, missing, and expired Retry-After values for persistent cooldowns", async () => {
   const { clock } = createControlledClock();
   let persisted: SourceAccessPersistentState = {
     version: 1,
@@ -873,7 +873,7 @@ void test("无效、缺失和过去的 Retry-After 不写入跨运行冷却", as
   await coordinator.release("next-owner", lease.leaseId);
 });
 
-void test("超过本轮准入期限的持久冷却立即拒绝，不排长时间等待", async () => {
+void test("rejects immediately when a persisted cooldown exceeds the admission deadline", async () => {
   const { clock } = createControlledClock();
   const coordinator = await createSourceAccessCoordinator({
     clock,
@@ -918,7 +918,7 @@ void test("超过本轮准入期限的持久冷却立即拒绝，不排长时间
   );
 });
 
-void test("SDK 调度器遵守并发上限并移除已取消的排队请求", async () => {
+void test("enforces the concurrency limit and removes canceled queued requests", async () => {
   const { clock } = createControlledClock();
   const config = sourceAccessConfigSchema.parse({
     groups: {
@@ -981,7 +981,7 @@ void test("SDK 调度器遵守并发上限并移除已取消的排队请求", as
   await coordinator.release("owner", next.leaseId);
 });
 
-void test("来源准入在操作前取得共享许可，并在完成后释放", async () => {
+void test("acquires a shared permit before the operation and releases it on completion", async () => {
   const events: string[] = [];
   const clock = { now: () => 1_000 };
   const transport: SourceAccessTransport = {
@@ -1034,7 +1034,7 @@ void test("来源准入在操作前取得共享许可，并在完成后释放", 
   });
 });
 
-void test("准入后的失败访问仍计入主动尝试并释放许可", async () => {
+void test("counts a failed admitted request as an active attempt and releases the permit", async () => {
   let released = false;
   const access = createSourceAccessClient({
     runId: "run-2",
@@ -1052,7 +1052,7 @@ void test("准入后的失败访问仍计入主动尝试并释放许可", async 
       },
     },
   });
-  const failure = new Error("连接被重置");
+  const failure = new Error("Connection reset");
 
   await assert.rejects(
     access.withAdmission(
@@ -1076,7 +1076,7 @@ void test("准入后的失败访问仍计入主动尝试并释放许可", async 
   });
 });
 
-void test("未声明的来源组或来源类型不能取得访问许可", async () => {
+void test("rejects access for undeclared source groups or access types", async () => {
   let acquired = false;
   const access = createSourceAccessClient({
     runId: "run-3",
@@ -1099,7 +1099,7 @@ void test("未声明的来源组或来源类型不能取得访问许可", async 
       { groupId: "unlisted", source: "site", origin: "https://linux.do" },
       async () => undefined,
     ),
-    /没有声明/u,
+    /is not declared/u,
   );
   await assert.rejects(
     access.withAdmission(
@@ -1110,14 +1110,14 @@ void test("未声明的来源组或来源类型不能取得访问许可", async 
       },
       async () => undefined,
     ),
-    /没有声明/u,
+    /is not declared/u,
   );
 
   assert.equal(acquired, false);
   assert.equal(access.snapshot().admittedAttempts, 0);
 });
 
-void test("取消的等待不会记成已经准入的请求", async () => {
+void test("excludes canceled waits from admitted request counts", async () => {
   const abort = new AbortController();
   let released = false;
   const access = createSourceAccessClient({
@@ -1128,7 +1128,7 @@ void test("取消的等待不会记成已经准入的请求", async () => {
       async acquire(_input, signal) {
         assert.equal(signal, abort.signal);
         abort.abort();
-        throw new DOMException("已取消", "AbortError");
+        throw new DOMException("Canceled", "AbortError");
       },
       async release() {
         released = true;
@@ -1159,7 +1159,7 @@ void test("取消的等待不会记成已经准入的请求", async () => {
   });
 });
 
-void test("许可返回前取消时不调用传输操作，并释放已发出的许可", async () => {
+void test("releases a granted permit without calling the transport if canceled before the permit returns", async () => {
   const abort = new AbortController();
   let finishAcquire!: (lease: { leaseId: string; waitedMs: number }) => void;
   let signalAcquireStarted!: () => void;
@@ -1209,7 +1209,7 @@ void test("许可返回前取消时不调用传输操作，并释放已发出的
   });
 });
 
-void test("单次准入期限与可选取消信号会沿SDK公开client进入同一协调请求", async () => {
+void test("forwards an admission deadline and optional cancellation signal from the public client", async () => {
   const actionSignal = new AbortController();
   const budgetSignal = new AbortController();
   let receivedSignal: AbortSignal | undefined;
@@ -1236,7 +1236,7 @@ void test("单次准入期限与可选取消信号会沿SDK公开client进入同
   });
   const pending = access.withAdmission(
     { groupId: "linuxdo", source: "site", origin: "https://linux.do" },
-    async () => assert.fail("取消后不能调用实际操作"),
+    async () => assert.fail("The operation must not run after cancellation."),
     { signal: budgetSignal.signal, deadlineEpochMs: 9_876 },
   );
 
@@ -1249,7 +1249,7 @@ void test("单次准入期限与可选取消信号会沿SDK公开client进入同
   assert.equal(actionSignal.signal.aborted, false);
 });
 
-void test("单次预算在许可发出后、实际操作前取消时释放许可且不计主动尝试", async () => {
+void test("releases the permit without counting an active attempt when canceled between admission and execution", async () => {
   const budgetSignal = new AbortController();
   let finishAcquire!: (lease: SourceAccessLease) => void;
   let signalAcquireStarted!: () => void;
@@ -1299,7 +1299,7 @@ void test("单次预算在许可发出后、实际操作前取消时释放许可
   });
 });
 
-void test("原生来源声明用稳定组键并限制间隔和并发范围", () => {
+void test("requires stable group keys and enforces interval and concurrency ranges in the native source policy", () => {
   assert.equal(
     sourceAccessConfigSchema.safeParse({
       groups: {
@@ -1326,7 +1326,7 @@ void test("原生来源声明用稳定组键并限制间隔和并发范围", () 
   );
 });
 
-void test("单轮预算在同一来源准入前预留并限制主动请求数", async () => {
+void test("reserves and limits active requests before admission to the same source", async () => {
   const { clock } = createControlledClock();
   const config = sourceAccessConfigSchema.parse({
     groups: {
@@ -1449,7 +1449,7 @@ void test("单轮预算在同一来源准入前预留并限制主动请求数", 
   }
 });
 
-void test("关闭单轮预算时撤销排队请求但不伪造预算耗尽", async () => {
+void test("cancels queued requests when the run budget closes without reporting budget exhaustion", async () => {
   const config = sourceAccessConfigSchema.parse({
     groups: {
       linuxdo: {
@@ -1549,7 +1549,7 @@ void test("关闭单轮预算时撤销排队请求但不伪造预算耗尽", asy
   }
 });
 
-void test("单轮预算耗尽时取消在途操作并记录精确单调耗时", async () => {
+void test("cancels in-flight operations when the run budget runs out and records exact monotonic elapsed time", async () => {
   const controlled = createControlledClock();
   const config = sourceAccessConfigSchema.parse({
     groups: {
@@ -1652,7 +1652,7 @@ void test("单轮预算耗尽时取消在途操作并记录精确单调耗时", 
   }
 });
 
-void test("单轮耗时预算到期会撤销同一协调器中排队的准入", async () => {
+void test("cancels admissions queued in the shared coordinator when the run time budget expires", async () => {
   const controlled = createControlledClock();
   const config = sourceAccessConfigSchema.parse({
     groups: {
@@ -1762,7 +1762,7 @@ void test("单轮耗时预算到期会撤销同一协调器中排队的准入", 
   }
 });
 
-void test("最早来源准入时刻晚于预算期限时立即停止本轮等待", async () => {
+void test("stops waiting immediately if the earliest source admission is after the budget deadline", async () => {
   const controlled = createControlledClock();
   const config = sourceAccessConfigSchema.parse({
     groups: {

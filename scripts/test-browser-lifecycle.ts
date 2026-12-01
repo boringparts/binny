@@ -266,7 +266,7 @@ async function compose(
   assert.equal(
     result.code,
     0,
-    `Compose ${args.join(" ")} 失败：\n${(result.stdout + result.stderr).slice(-12_000)}`,
+    `Compose ${args.join(" ")} failed\n${(result.stdout + result.stderr).slice(-12_000)}`,
   );
   return result;
 }
@@ -388,7 +388,7 @@ async function freeBrowserSubnet(): Promise<string> {
   const requested = process.env.BINNY_CAPACITY_SUBNET ?? "10.253.21.0/24";
   assert.ok(
     existing.every((subnet) => !rangesOverlap(requested, subnet)),
-    `BINNY_CAPACITY_SUBNET ${requested} 与现有 Docker 网络重叠。`,
+    `BINNY_CAPACITY_SUBNET ${requested} overlaps an existing Docker network.`,
   );
   return requested;
 }
@@ -463,7 +463,9 @@ async function waitForHumanOpenResponseGate(): Promise<void> {
     if (state.held && state.heldForHumanOpenResponse) return;
     await delay(100);
   }
-  throw new Error("心跳代理没有拦住人工 open 响应。");
+  throw new Error(
+    "The heartbeat proxy did not intercept the human open response.",
+  );
 }
 
 async function waitForHeldHeartbeatClientClosed(): Promise<void> {
@@ -487,7 +489,9 @@ async function waitForHeldHeartbeatClientClosed(): Promise<void> {
       return;
     await delay(100);
   }
-  throw new Error("运行器没有因超时放弃已拦截的人工 open 响应。");
+  throw new Error(
+    "The runtime did not abandon the intercepted human open response after a timeout.",
+  );
 }
 
 async function releaseHeartbeatGate(): Promise<void> {
@@ -501,21 +505,23 @@ async function releaseHeartbeatGate(): Promise<void> {
 
 async function waitForApi(): Promise<void> {
   const deadline = Date.now() + 120_000;
-  let lastError = "服务尚未就绪。";
+  let lastError = "The service is not ready.";
   while (Date.now() < deadline) {
     const result = await cli(["bin", "list"]);
     if (result.code === 0) return;
     lastError = result.stderr;
     await delay(500);
   }
-  throw new Error(`等待正式 API、PostgreSQL 和 CLI 就绪超时：\n${lastError}`);
+  throw new Error(
+    `Timed out waiting for the production API, PostgreSQL, and CLI.\n${lastError}`,
+  );
 }
 
 async function runtimeManifest(
   service: string,
 ): Promise<Record<string, unknown>> {
   const deadline = Date.now() + 45_000;
-  let lastError = "运行器还没有发布清单。";
+  let lastError = "The runtime has not published its manifest.";
   while (Date.now() < deadline) {
     const result = await rawCompose([
       "exec",
@@ -536,7 +542,9 @@ async function runtimeManifest(
     lastError = result.stderr;
     await delay(250);
   }
-  throw new Error(`正式浏览器运行器没有发布清单：${lastError}`);
+  throw new Error(
+    `The production browser runtime did not publish a manifest. ${lastError}`,
+  );
 }
 
 function sourceAdapterVersion(manifest: Record<string, unknown>): string {
@@ -569,7 +577,7 @@ async function browserRuntimeContainerInfo(
 ): Promise<BrowserRuntimeContainer> {
   const containers = await compose(["ps", "--all", "--quiet", service]);
   const id = containers.stdout.trim();
-  assert.ok(id.length > 0, `没有找到 ${service} 容器。`);
+  assert.ok(id.length > 0, `No container found for ${service}.`);
   const result = await run("docker", ["inspect", id]);
   assert.equal(result.code, 0, result.stderr);
   const [container] = JSON.parse(result.stdout) as {
@@ -586,12 +594,18 @@ async function browserRuntimeContainerInfo(
       readonly Destination?: string;
     }[];
   }[];
-  assert.ok(container !== undefined, `${service} 容器没有检查结果。`);
+  assert.ok(
+    container !== undefined,
+    `Docker inspect returned no result for the ${service} container.`,
+  );
   const ownerVolume = container?.Mounts?.find(
     ({ Destination, Type }) =>
       Destination === "/var/lib/binny/browser-profile" && Type === "volume",
   )?.Name;
-  assert.ok(ownerVolume, `${service} 没有挂载持久运行目录。`);
+  assert.ok(
+    ownerVolume,
+    `${service} does not mount a persistent runtime directory.`,
+  );
   return {
     id: container.Id,
     imageId: container.Image,
@@ -616,7 +630,11 @@ async function replaceBrowserRuntimeImage(
   await compose(["stop", "browser-one"]);
   const stopped = await browserRuntimeContainerInfo("browser-one");
   assert.equal(stopped.id, previous.id);
-  assert.equal(stopped.status, "exited", "旧浏览器运行器必须先退出。");
+  assert.equal(
+    stopped.status,
+    "exited",
+    "The previous browser runtime must exit first.",
+  );
   await afterOldImageStops?.();
 
   activeBrowserImage = image;
@@ -683,7 +701,7 @@ async function buildBrowserImageUpdate(
   assert.notEqual(
     baselineImageId,
     candidateImageId,
-    "浏览器 A/B 应由不同源码构建出不同镜像制品。",
+    "The baseline and candidate browser builds must produce different images.",
   );
   return {
     baselineManifest,
@@ -753,7 +771,7 @@ async function publishedPort(
       Number.isInteger(port) &&
       port > 0 &&
       port <= 65_535,
-    `Compose 没有为 ${service}:${String(containerPort)} 返回有效宿主端口：${mapping}`,
+    `Compose returned an invalid host port for ${service}:${String(containerPort)} (${mapping}).`,
   );
   return port;
 }
@@ -792,7 +810,10 @@ function wrongVncPassword(password: string): string {
 }
 
 function sourceUrl(pathname: string): string {
-  assert.ok(sitePort !== undefined, "受控信源端口尚未发布。");
+  assert.ok(
+    sitePort !== undefined,
+    "The controlled source port has not been published.",
+  );
   return `http://${publishedHost}:${String(sitePort)}${pathname}`;
 }
 
@@ -800,7 +821,11 @@ async function sourceMetrics(): Promise<SourceMetrics> {
   const response = await fetch(sourceUrl("/__control/metrics"), {
     signal: AbortSignal.timeout(2_000),
   });
-  assert.equal(response.status, 200, "受控信源没有返回运行指标。");
+  assert.equal(
+    response.status,
+    200,
+    "The controlled source did not return metrics.",
+  );
   return (await response.json()) as SourceMetrics;
 }
 
@@ -850,7 +875,11 @@ async function sourceControl(pathname: string): Promise<void> {
     method: "POST",
     signal: AbortSignal.timeout(2_000),
   });
-  assert.equal(response.status, 204, `受控信源控制请求失败：${pathname}`);
+  assert.equal(
+    response.status,
+    204,
+    `The controlled source control request to ${pathname} failed.`,
+  );
 }
 
 async function waitForSource(): Promise<void> {
@@ -865,7 +894,9 @@ async function waitForSource(): Promise<void> {
       await delay(250);
     }
   }
-  throw new Error(`Compose 受控信源宿主入口不可达：${String(lastError)}`);
+  throw new Error(
+    `Could not reach the controlled source via the host port. ${String(lastError)}`,
+  );
 }
 
 async function waitForBinRegistration(
@@ -873,7 +904,7 @@ async function waitForBinRegistration(
   expectedManifest: Record<string, unknown>,
 ): Promise<void> {
   const deadline = Date.now() + 60_000;
-  let lastState = "尚未查询。";
+  let lastState = "No query has completed.";
   while (Date.now() < deadline) {
     const result = await cli(["bin", "get", binId]);
     if (result.code === 0) {
@@ -918,7 +949,9 @@ async function waitForBinRegistration(
     }
     await delay(250);
   }
-  throw new Error(`等待 bin ${binId} 自注册超时：${lastState}`);
+  throw new Error(
+    `Timed out waiting for bin ${binId} to register. ${lastState}`,
+  );
 }
 
 async function waitForSourceAdapterVersion(
@@ -930,7 +963,7 @@ async function waitForSourceAdapterVersion(
 }> {
   const version = sourceAdapterVersion(expectedManifest);
   const deadline = Date.now() + 60_000;
-  let lastState = "尚未查询。";
+  let lastState = "No query has completed.";
   while (Date.now() < deadline) {
     const schemaResult = await cli(["bin", "config-schema", binId]);
     if (schemaResult.code === 0) {
@@ -955,7 +988,9 @@ async function waitForSourceAdapterVersion(
     }
     await delay(250);
   }
-  throw new Error(`等待 bin ${binId} 源码版本 ${version} 超时：${lastState}`);
+  throw new Error(
+    `Timed out waiting for bin ${binId} to report source adapter version ${version}. ${lastState}`,
+  );
 }
 
 async function configureRegisteredBin(
@@ -1003,7 +1038,7 @@ async function waitForRuntime(
   expectedProfileReuse = true,
 ): Promise<Record<string, unknown>> {
   const deadline = Date.now() + 60_000;
-  let lastState = "尚未查询。";
+  let lastState = "No query has completed.";
   while (Date.now() < deadline) {
     const result = await cli(["bin", "get", binId]);
     if (result.code === 0) {
@@ -1035,7 +1070,9 @@ async function waitForRuntime(
     }
     await delay(250);
   }
-  throw new Error(`等待 ${binId} 浏览器运行器在线超时：${lastState}`);
+  throw new Error(
+    `Timed out waiting for the browser runtime for ${binId} to come online. ${lastState}`,
+  );
 }
 
 async function waitForBrowserPower(
@@ -1044,7 +1081,7 @@ async function waitForBrowserPower(
   timeoutMs = 30_000,
 ): Promise<Bin> {
   const deadline = Date.now() + timeoutMs;
-  let lastState = "尚未查询。";
+  let lastState = "No query has completed.";
   while (Date.now() < deadline) {
     const bin = await readBin(binId);
     lastState = JSON.stringify(bin.execution);
@@ -1055,7 +1092,9 @@ async function waitForBrowserPower(
       return bin;
     await delay(150);
   }
-  throw new Error(`等待 ${binId} 浏览器状态 ${expected} 超时：${lastState}`);
+  throw new Error(
+    `Timed out waiting for the browser for ${binId} to reach state ${expected}. ${lastState}`,
+  );
 }
 
 async function waitForContainerSleeping(
@@ -1123,7 +1162,7 @@ async function waitForBrowserProcessesStopped(
   const zombies = await zombieBrowserProcesses(service);
   const activeCount = await activeBrowserMainProcessCount(service);
   throw new Error(
-    `${service} 的浏览器与显示进程仍未退出：${JSON.stringify({
+    `${service} still has browser or display processes. ${JSON.stringify({
       activeCount,
       zombies,
     })}`,
@@ -1165,7 +1204,9 @@ async function waitForRun(
     if (predicate(last)) return last;
     await delay(250);
   }
-  throw new Error(`运行 ${runId} 等待超时：${JSON.stringify(last)}`);
+  throw new Error(
+    `Timed out waiting for run ${runId}. ${JSON.stringify(last)}`,
+  );
 }
 
 async function waitForHuman(
@@ -1182,12 +1223,14 @@ async function waitForHuman(
       last = cliData<HumanSessionStatus>(result, "found");
       if (last.status === expected) return last;
       if (last.status === "failed")
-        throw new Error(`浏览器人工会话失败：${JSON.stringify(last)}`);
+        throw new Error(
+          `Human browser session failed. ${JSON.stringify(last)}`,
+        );
     }
     await delay(250);
   }
   throw new Error(
-    `会话 ${sessionId} 等待 ${expected} 超时：${JSON.stringify(last)}`,
+    `Timed out waiting for session ${sessionId} to reach state ${expected}. ${JSON.stringify(last)}`,
   );
 }
 
@@ -1203,7 +1246,10 @@ async function createGate(gateId: string): Promise<Gate> {
 
 async function refreshGate(gateId: string, gate: Gate): Promise<void> {
   const state = (await sourceMetrics()).gates[gateId];
-  assert.ok(state !== undefined, `受控信源没有登记运行 ${gateId}。`);
+  assert.ok(
+    state !== undefined,
+    `The controlled source did not record run ${gateId}.`,
+  );
   gate.started = state.started;
   gate.released = state.released;
   gate.touches = state.touches;
@@ -1220,7 +1266,9 @@ async function waitForGateStarted(gateId: string, gate: Gate): Promise<void> {
     if (gate.started) return;
     await delay(100);
   }
-  throw new Error(`运行 ${gateId} 没有访问受控保护页面。`);
+  throw new Error(
+    `Run ${gateId} did not visit the protected page on the controlled source.`,
+  );
 }
 
 async function releaseGate(gateId: string, gate: Gate): Promise<void> {
@@ -1237,7 +1285,9 @@ async function waitForLoginSubmission(
     if ((await sourceMetrics()).loginSubmissions.length > index) return;
     await delay(100);
   }
-  throw new Error("外层浏览器通过 noVNC 输入后，受控站点没有收到登录表单。");
+  throw new Error(
+    "The controlled site did not receive the login form after input over VNC.",
+  );
 }
 
 async function waitForLoginFormReady(
@@ -1262,7 +1312,9 @@ async function waitForAuthenticatedVisit(
       return;
     await delay(100);
   }
-  throw new Error("受控浏览器提交登录表单后没有读取受保护页面。");
+  throw new Error(
+    "The controlled browser did not load the protected page after submitting the login form.",
+  );
 }
 
 function parseHumanOpenStream(result: ProcessResult): {
@@ -1446,7 +1498,7 @@ async function browserPortBindings(
 ): Promise<Record<string, unknown>> {
   const inspected = await compose(["ps", "--all", "--quiet", service]);
   const containerId = inspected.stdout.trim();
-  assert.ok(containerId.length > 0, `没有找到 ${service} 容器。`);
+  assert.ok(containerId.length > 0, `No container found for ${service}.`);
   const result = await run("docker", ["inspect", containerId]);
   assert.equal(result.code, 0, result.stderr);
   const [container] = JSON.parse(result.stdout) as {
@@ -1554,17 +1606,21 @@ async function browserMainProcess(
       !candidate.command.includes("--type=") &&
       !candidate.command.includes("chrome_crashpad_handler"),
   );
-  assert.equal(candidates.length, 1, `${service} 应恰有一个 Chromium 主进程。`);
+  assert.equal(
+    candidates.length,
+    1,
+    `${service} must have exactly one main Chromium process.`,
+  );
   const candidate = candidates[0]!;
   const pid = Number(candidate.pid);
   assert.ok(
     Number.isInteger(pid) && pid > 0,
-    `无效的 Chromium PID：${candidate.command}`,
+    `Invalid Chromium PID for command ${candidate.command}.`,
   );
   const startTime = await daemonProcessIdentity(pid);
   assert.ok(
     startTime !== undefined,
-    `无法在 Docker daemon 的 PID namespace 读取 Chromium 进程 ${String(pid)} 身份。`,
+    `Could not identify Chromium process ${String(pid)} in the Docker daemon's PID namespace.`,
   );
   return { pid, startTime };
 }
@@ -1576,7 +1632,7 @@ async function assertVncStopped(
   assert.equal(
     processes.some((process) => /\bx11vnc\b/u.test(process.command)),
     false,
-    `人工会话关闭后 ${service} 仍有 x11vnc 进程。`,
+    `${service} still has an x11vnc process after closing the human session.`,
   );
   const listeners = await compose([
     "exec",
@@ -1604,7 +1660,7 @@ async function waitForVncStopped(
     }
   }
   throw new Error(
-    `${service} 的 VNC 进程未随核心心跳失联退出：${String(lastError)}`,
+    `The VNC process for ${service} did not exit after losing heartbeats from core. ${String(lastError)}`,
   );
 }
 
@@ -1620,19 +1676,19 @@ async function browserHostProcesses(
     const startTime = await daemonProcessIdentity(pid);
     assert.ok(
       startTime !== undefined,
-      `无法在 Docker daemon 的 PID namespace 读取进程 ${String(pid)} 身份。`,
+      `Could not identify process ${String(pid)} in the Docker daemon's PID namespace.`,
     );
     hostProcesses.push({ pid, startTime });
   }
   assert.ok(
     hostProcesses.some(({ pid }) => pid > 0),
-    `没有枚举到 ${service} 的浏览器进程。`,
+    `No browser processes found for ${service}.`,
   );
   assert.ok(
     processes.some((process) => process.command.includes("x11vnc")) &&
       processes.some((process) => process.command.includes("Xvfb")) &&
       processes.some((process) => /chrom(?:e|ium)/iu.test(process.command)),
-    `容器进程列表没有同时包含 Chromium、Xvfb 和 x11vnc：\n${JSON.stringify(processes)}`,
+    `The container process list must include Chromium, Xvfb, and x11vnc.\n${JSON.stringify(processes)}`,
   );
   return hostProcesses;
 }
@@ -1664,7 +1720,10 @@ async function browserContainerProcessId(
   ]);
   assert.equal(result.code, 0, result.stderr);
   const pid = Number(result.stdout.trim());
-  assert.ok(Number.isInteger(pid) && pid > 0, "无法映射浏览器容器进程 PID。");
+  assert.ok(
+    Number.isInteger(pid) && pid > 0,
+    "Could not map the browser container process PID.",
+  );
   return pid;
 }
 
@@ -1683,7 +1742,7 @@ async function waitForHostProcessesGone(
     await delay(100);
   }
   throw new Error(
-    "PID1 被强制终止后，仍发现原 Chromium、Xvfb 或 x11vnc 进程。",
+    "The original Chromium, Xvfb, or x11vnc processes remained after PID 1 was killed.",
   );
 }
 
@@ -1694,7 +1753,9 @@ async function waitForGateUnload(gateId: string, gate: Gate): Promise<void> {
     if (gate.unloadedAt !== undefined) return;
     await delay(50);
   }
-  throw new Error("控制器关闭遗留页面后，受控站点没有收到页面卸载确认。");
+  throw new Error(
+    "The controlled site did not receive an unload confirmation after the controller closed the leftover page.",
+  );
 }
 
 async function waitForGateQuiet(
@@ -1720,7 +1781,7 @@ async function waitForGateQuiet(
     await delay(100);
   }
   throw new Error(
-    `运行期间遗留浏览器页面没有停止：${JSON.stringify({ run: finalRun, touches: gate.touches })}`,
+    `The leftover browser page remained active during the run. ${JSON.stringify({ run: finalRun, touches: gate.touches })}`,
   );
 }
 
@@ -1744,7 +1805,7 @@ async function diagnostics(): Promise<string> {
       'import fs from "node:fs"; const chrome = []; let chromeRenderers = 0; let xvfb; let vnc; for (const pid of fs.readdirSync("/proc")) { if (!/^\\d+$/u.test(pid) || pid === String(process.pid)) continue; try { const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\\0", " ").trim(); const display = fs.readFileSync(`/proc/${pid}/environ`, "utf8").split("\\0").find((entry) => entry.startsWith("DISPLAY=")); if (cmdline.includes("Xvfb ")) xvfb = { pid, display, cmdline }; else if (cmdline.includes("x11vnc")) vnc = { pid, display, cmdline }; else if (/(?:chrom(?:e|ium))/iu.test(cmdline) && !cmdline.includes("chrome_crashpad_handler")) { if (cmdline.includes("--type=renderer")) chromeRenderers += 1; else if (!cmdline.includes("--type=")) chrome.push({ pid, display, headless: /--headless(?:=| )/u.test(cmdline), profile: /--user-data-dir=([^ ]+)/u.exec(cmdline)?.[1], blankPage: cmdline.endsWith("about:blank") }); } } catch {} } console.log(JSON.stringify({ display: process.env.DISPLAY, displaySocket: fs.existsSync("/tmp/.X11-unix/X99"), xvfb, vnc, chrome, chromeRenderers }));',
     ]).catch((error: unknown) => ({ stdout: "", stderr: String(error) })),
   ]);
-  return `\nCompose 状态：\n${services.stdout}${services.stderr}\n浏览器显示进程：\n${browserProcesses.stdout}${browserProcesses.stderr}\nCompose 日志：\n${(logs.stdout + logs.stderr).slice(-24_000)}`;
+  return `\nCompose status\n${services.stdout}${services.stderr}\nBrowser and display processes\n${browserProcesses.stdout}${browserProcesses.stderr}\nCompose logs\n${(logs.stdout + logs.stderr).slice(-24_000)}`;
 }
 
 async function main(): Promise<void> {
@@ -2017,7 +2078,7 @@ async function main(): Promise<void> {
   assert.equal(lostOpenBrowserSamples.at(-1), 1);
   await updateBin("binny-browser-two", "disabled");
   process.stdout.write(
-    `人工 open 回包丢失实测：${JSON.stringify({
+    `Dropped human open response: ${JSON.stringify({
       closedSession: lostOpenSession.sessionId,
       browserProcessCounts: lostOpenBrowserSamples,
       independentBinCompletedDuringHeldOpen:
@@ -2399,7 +2460,7 @@ async function main(): Promise<void> {
     !(await browserFixtureRunIds("binny-browser-one")).has(
       queuedOldVersionRun.runId,
     ),
-    "版本变更拒绝的旧运行不能提交归档。",
+    "A run rejected after the version changed must not write to the archive.",
   );
 
   const imageUpdateCheck = await triggerRun("binny-browser-one", "check");
@@ -2416,19 +2477,19 @@ async function main(): Promise<void> {
   assert.equal(
     imageUpdateCheckResult.result?.output?.availability,
     "available",
-    "浏览器镜像替换后，持久 profile 应继续保持登录状态。",
+    "The persistent browser profile must retain its login after the image upgrade.",
   );
   assert.equal(imageUpdateCheckResult.result?.commits.length, 0);
   assert.deepEqual(
     await browserFixtureRunIds("binny-browser-one"),
     archivedBeforeImageUpdate,
-    "浏览器镜像替换不能丢失已归档资料。",
+    "The browser image upgrade must preserve archived content.",
   );
   await waitForContainerSleeping("binny-browser-one", "browser-one");
   await waitForBrowserProcessesStopped("browser-one");
   assert.deepEqual(await zombieBrowserProcesses("browser-one"), []);
   process.stdout.write(
-    `浏览器镜像更新实测：${JSON.stringify({
+    `Browser image upgrade: ${JSON.stringify({
       binId: updatedBrowserBin.bin.id,
       baselineVersion: sourceAdapterVersion(
         browserImageUpdate.baselineManifest,
@@ -2516,7 +2577,7 @@ async function main(): Promise<void> {
   assert.notEqual(
     scheduleWakeProcess.startTime,
     collectWakeProcess.startTime,
-    "已停止的浏览器没有被真实采集计划唤醒。",
+    "The scheduled collection did not wake the stopped browser.",
   );
   const scheduleAfterDue = cliData<{ readonly nextDueAt: string }>(
     await cli([
@@ -2553,7 +2614,10 @@ async function main(): Promise<void> {
     if (scheduledSourceRunId !== undefined) break;
     await delay(250);
   }
-  assert.ok(scheduledSourceRunId !== undefined, "计划采集没有提交受控资料。");
+  assert.ok(
+    scheduledSourceRunId !== undefined,
+    "The scheduled collection did not archive the controlled content.",
+  );
   const scheduledRun = await waitForRun(
     "binny-browser-one",
     scheduledSourceRunId,
@@ -2660,7 +2724,7 @@ async function main(): Promise<void> {
   assert.notDeepEqual(
     await browserMainProcess("browser-one"),
     stoppingProcess,
-    "关闭中的需求没有等旧 profile 退出后重新启动浏览器。",
+    "Work requested during shutdown did not restart the browser after the old profile exited.",
   );
   await updateBin("binny-browser-one", 30);
 
@@ -2813,12 +2877,15 @@ async function main(): Promise<void> {
   await refreshGate(gateId, gate);
   await delay(11_000);
   await refreshGate(gateId, gate);
-  assert.ok(gate.touches > 0, "受控页面没有保持自动阶段活动状态。");
+  assert.ok(
+    gate.touches > 0,
+    "The controlled page did not remain active during the automated phase.",
+  );
   assert.equal(
     (await readBin("binny-browser-one")).execution.environment?.browser?.power
       ?.status,
     "ready",
-    "自动运行期间空闲计时关闭了浏览器。",
+    "The idle timer closed the browser during automated work.",
   );
 
   const pendingSession = await startHumanSession("binny-browser-one");
@@ -2849,11 +2916,11 @@ async function main(): Promise<void> {
   assert.ok(gatedResult.stopConfirmedAt !== undefined);
   assert.ok(
     gate.unloadedAt !== undefined,
-    "controller 没有关闭自动阶段遗留页面。",
+    "The controller did not close the page left open by automated work.",
   );
   assert.ok(
     gate.unloadedAt <= new Date(gatedResult.finishedAt ?? "").getTime() + 1_000,
-    "运行结果写入前没有确认自动阶段页面退出。",
+    "The run recorded its result before confirming the automated page had closed.",
   );
 
   const pendingReady = await waitForHuman(
@@ -2865,7 +2932,7 @@ async function main(): Promise<void> {
     pendingReady.readyAt !== undefined &&
       new Date(pendingReady.readyAt).getTime() >=
         new Date(gatedResult.stopConfirmedAt).getTime(),
-    "人工会话在原运行停止确认前进入 ready。",
+    "The human session became ready before the original run confirmed it had stopped.",
   );
   await closeHumanSession("binny-browser-one", pendingSession.sessionId);
   await assertVncStopped("browser-one");
@@ -2955,11 +3022,11 @@ async function main(): Promise<void> {
   }
   assert.ok(
     contenderState.startsWith("exited "),
-    `同卷第二实例没有退出：${contenderState}`,
+    `The second instance on the shared volume did not exit. ${contenderState}`,
   );
   assert.ok(
     contenderState.endsWith(" 1"),
-    `同卷第二实例退出码异常：${contenderState}`,
+    `The second instance on the shared volume returned an unexpected exit code. ${contenderState}`,
   );
 
   const shortSession = (await openHumanSessionStream("binny-browser-two"))
@@ -3345,7 +3412,9 @@ async function main(): Promise<void> {
 try {
   try {
     await main();
-    process.stdout.write("浏览器生命周期正式 Compose 验收通过。\n");
+    process.stdout.write(
+      "Browser lifecycle validation passed using the production Compose stack.\n",
+    );
   } catch (error) {
     throw new Error(
       `${error instanceof Error ? (error.stack ?? error.message) : String(error)}${composeStarted ? await diagnostics() : ""}`,

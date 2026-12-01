@@ -3,7 +3,7 @@
   "compilerOptions": {
     "types": ["node"],
     "declarationMap": false,
-    // Drizzle RC 的驱动声明缺少同级 peer；只跳过依赖声明自检，保留源码严格检查。
+    // Drizzle's optional driver declarations rely on peers this package does not install.
     "skipLibCheck": true
   },
   "include": ["src/**/*.ts", "*.config.ts"]
