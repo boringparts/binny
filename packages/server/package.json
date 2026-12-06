@@ -34,7 +34,7 @@
     "@binny/api": "workspace:*",
     "@binny/core": "workspace:*",
     "@binny/db": "workspace:*",
-    "@hono/node-server": "^2.1.5"
+    "@hono/node-server": "^2.1.11"
   },
   "devDependencies": {
     "@binny/tooling-config": "workspace:*",
