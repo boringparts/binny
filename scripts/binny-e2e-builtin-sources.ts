@@ -93,9 +93,193 @@ function pdf(title: string, lines: readonly string[]): BuiltinSourceResponse {
   };
 }
 
+function png(): BuiltinSourceResponse {
+  return {
+    mediaType: "image/png",
+    body: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/gQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  };
+}
+
+function base64(value: string): string {
+  return Buffer.from(value, "utf8").toString("base64");
+}
+
+const githubOrg = "example-org";
+const githubRepository = "example-org/example-repo";
+const githubNewRepository = "example-org/new-repo";
+const releaseRepository = "vllm-project/vllm";
+const baselineCommitSha = "1111111111111111111111111111111111111111";
+const newCommitSha = "2222222222222222222222222222222222222222";
+
 /**
- * Resolves controlled fixture HTTP responses for the public example bin definitions
- * (`arxiv`, `github-releases`).
+ * Origin that resolves to the same controlled fixture container under a second
+ * hostname. Media from this origin must never receive the GitHub authorization
+ * header because it is not a configured API or raw origin.
+ */
+const externalMediaOrigin = "http://external-media.test:8081";
+
+function githubRepositoryPayload(input: {
+  readonly origin: string;
+  readonly repository: string;
+  readonly name: string;
+  readonly description: string;
+  readonly createdAt: string;
+  readonly pushedAt: string;
+  readonly topics?: readonly string[];
+}) {
+  return {
+    id: input.repository.length,
+    name: input.name,
+    full_name: input.repository,
+    owner: { login: input.repository.split("/")[0]! },
+    description: input.description,
+    fork: false,
+    archived: false,
+    disabled: false,
+    size: 128,
+    stargazers_count: 12,
+    forks_count: 2,
+    open_issues_count: 1,
+    language: "TypeScript",
+    topics: [...(input.topics ?? [])],
+    license: { spdx_id: "MIT" },
+    homepage: null,
+    default_branch: "main",
+    created_at: input.createdAt,
+    pushed_at: input.pushedAt,
+    updated_at: input.pushedAt,
+    html_url: `${input.origin}/${input.repository}`,
+  };
+}
+
+function githubReadmePayload(markdown: string) {
+  return {
+    path: "README.md",
+    content: base64(markdown),
+    encoding: "base64",
+    size: Buffer.byteLength(markdown, "utf8"),
+  };
+}
+
+function githubReleasePayload(input: {
+  readonly origin: string;
+  readonly repository: string;
+  readonly id: number;
+  readonly tagName: string;
+  readonly name: string;
+  readonly body: string;
+  readonly publishedAt: string;
+}) {
+  return {
+    id: input.id,
+    tag_name: input.tagName,
+    name: input.name,
+    body: input.body,
+    draft: false,
+    prerelease: false,
+    published_at: input.publishedAt,
+    created_at: input.publishedAt,
+    html_url: `${input.origin}/${input.repository}/releases/tag/${input.tagName}`,
+    author: { login: "release-bot" },
+    assets: [
+      {
+        id: input.id + 10,
+        name: `${input.repository.split("/")[1]}-${input.tagName}.whl`,
+        label: "Wheel",
+        content_type: "application/zip",
+        size: 1024,
+        download_count: 10,
+        browser_download_url: `${input.origin}/${input.repository}/releases/download/${input.tagName}/artifact.whl`,
+      },
+    ],
+  };
+}
+
+function githubCommitSummary(input: {
+  readonly origin: string;
+  readonly repository: string;
+  readonly sha: string;
+  readonly message: string;
+  readonly authoredAt: string;
+  readonly parents: readonly string[];
+}) {
+  return {
+    sha: input.sha,
+    html_url: `${input.origin}/${input.repository}/commit/${input.sha}`,
+    parents: input.parents.map((sha) => ({ sha })),
+    commit: {
+      message: input.message,
+      author: { name: "Fixture Author", date: input.authoredAt },
+      committer: { name: "Fixture Author", date: input.authoredAt },
+    },
+    author: { login: "fixture-author" },
+    committer: { login: "fixture-author" },
+  };
+}
+
+function githubCommitDetail(input: {
+  readonly origin: string;
+  readonly repository: string;
+  readonly sha: string;
+  readonly message: string;
+  readonly authoredAt: string;
+  readonly parents: readonly string[];
+  readonly files: readonly {
+    readonly filename: string;
+    readonly status: string;
+    readonly additions: number;
+    readonly deletions: number;
+  }[];
+}) {
+  const additions = input.files.reduce(
+    (total, file) => total + file.additions,
+    0,
+  );
+  const deletions = input.files.reduce(
+    (total, file) => total + file.deletions,
+    0,
+  );
+  return {
+    ...githubCommitSummary(input),
+    stats: { additions, deletions, total: additions + deletions },
+    files: input.files.map((file) => ({
+      ...file,
+      changes: file.additions + file.deletions,
+      // Source patches must never be archived, so the fixture supplies one that
+      // would be obvious if it leaked into the archive body.
+      patch: "@@ -1 +1 @@\n-source\n+fixture-patch-must-not-be-archived",
+    })),
+  };
+}
+
+function githubContentsPayload(input: {
+  readonly origin: string;
+  readonly repository: string;
+  readonly branch: string;
+  readonly path: string;
+  readonly sha: string;
+  readonly markdown: string;
+}) {
+  return {
+    type: "file",
+    encoding: "base64",
+    size: Buffer.byteLength(input.markdown, "utf8"),
+    content: base64(input.markdown),
+    path: input.path,
+    sha: input.sha,
+    html_url: `${input.origin}/${input.repository}/blob/${input.branch}/${input.path}`,
+    download_url: null,
+  };
+}
+
+/**
+ * Resolves controlled fixture HTTP responses for the public example bin
+ * definitions (`arxiv`, `github`). GitHub responses imitate the REST and raw
+ * endpoints so the `github` definition runs its production request, media, and
+ * archive paths against a local origin.
  */
 export function builtinSourceResponse(
   pathname: string,
@@ -196,89 +380,291 @@ export function builtinSourceResponse(
     ]);
   }
 
-  // 2. GitHub Releases
-  if (pathname === "/github-releases/vllm-project/vllm/releases.atom") {
-    const extraEntry =
-      version === 2
-        ? `<entry>
-        <id>tag:github.com,2008:Repository/1/v0.9.1</id>
-        <updated>2026-11-09T15:30:00Z</updated>
-        <link rel="alternate" type="text/html" href="${origin}/github-releases/vllm-project/vllm/releases/tag/v0.9.1"/>
-        <title>vLLM v0.9.1 Release</title>
-        <content type="html">&lt;p&gt;vLLM v0.9.1 release notes.&lt;/p&gt;</content>
-      </entry>`
-        : "";
-    return xml(
-      `<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <id>tag:github.com,2008:https://github.com/vllm-project/vllm/releases</id>
-  <title>Release notes from vllm</title>
-  <updated>2026-11-09T15:30:00Z</updated>
-  <entry>
-    <id>tag:github.com,2008:Repository/1/v0.9.0</id>
-    <updated>2026-11-08T10:00:00Z</updated>
-    <link rel="alternate" type="text/html" href="${origin}/github-releases/vllm-project/vllm/releases/tag/v0.9.0"/>
-    <title>vLLM v0.9.0 Baseline</title>
-    <content type="html">&lt;p&gt;vLLM v0.9.0 baseline notes.&lt;/p&gt;</content>
-  </entry>
-  ${extraEntry}
-</feed>`,
-      `"gh-atom-${String(version)}"`,
+  // 2. GitHub REST fixture used by the `github` bin definition.
+  if (pathname === "/github/api/rate_limit") {
+    return json({
+      resources: {
+        core: { limit: 5000, remaining: 4999, reset: 1_763_000_000 },
+      },
+    });
+  }
+  if (pathname === `/github/api/orgs/${githubOrg}`) {
+    return json({ login: githubOrg, type: "Organization" });
+  }
+  if (pathname === `/github/api/orgs/${githubOrg}/repos`) {
+    const repository = githubRepositoryPayload({
+      origin,
+      repository: githubRepository,
+      name: "example-repo",
+      description: "Controlled acceptance repository",
+      createdAt: "2026-11-20T10:00:00Z",
+      pushedAt: "2026-11-12T10:00:00Z",
+      topics: ["acceptance", "fixture"],
+    });
+    if (version === 2) {
+      return json([
+        githubRepositoryPayload({
+          origin,
+          repository: githubNewRepository,
+          name: "new-repo",
+          description: "Newly published repository",
+          createdAt: "2026-11-25T10:00:00Z",
+          pushedAt: "2026-11-26T10:00:00Z",
+        }),
+        repository,
+      ]);
+    }
+    return json([repository]);
+  }
+  if (pathname === `/github/api/repos/${githubRepository}`) {
+    return json(
+      githubRepositoryPayload({
+        origin,
+        repository: githubRepository,
+        name: "example-repo",
+        description: "Controlled acceptance repository",
+        createdAt: "2026-11-20T10:00:00Z",
+        pushedAt: "2026-11-12T10:00:00Z",
+        topics: ["acceptance", "fixture"],
+      }),
     );
   }
-  const releaseV090 = {
-    id: 9001001,
-    tag_name: "v0.9.0",
-    name: "vLLM v0.9.0 Baseline",
-    body: "## Baseline\n- Baseline release notes for v0.9.0.\n",
-    draft: false,
-    prerelease: false,
-    published_at: "2026-11-08T09:00:00Z",
-    created_at: "2026-11-08T08:45:00Z",
-    html_url: `${origin}/github-releases/vllm-project/vllm/releases/tag/v0.9.0`,
-    author: { login: "vllm-bot" },
-    assets: [],
-  };
-  const releaseV091 = {
-    id: 9001002,
-    tag_name: "v0.9.1",
-    name: "vLLM v0.9.1 Release",
-    body: "## Highlights\n- Kernel performance improvements in v0.9.1.\n",
-    draft: false,
-    prerelease: false,
-    published_at: "2026-11-09T14:00:00Z",
-    created_at: "2026-11-09T13:50:00Z",
-    html_url: `${origin}/github-releases/vllm-project/vllm/releases/tag/v0.9.1`,
-    author: { login: "vllm-bot" },
-    assets: [
-      {
-        id: 5001,
-        name: "vllm-0.9.1.whl",
-        label: "Wheel",
-        content_type: "application/zip",
-        size: 1024,
-        state: "uploaded",
-        download_count: 10,
-        browser_download_url: `${origin}/github-releases/assets/vllm-0.9.1.whl`,
-        created_at: "2026-11-09T14:05:00Z",
-        updated_at: "2026-11-09T14:05:00Z",
-      },
-    ],
-  };
-  if (pathname === "/github-releases/api/repos/vllm-project/vllm/releases") {
-    return json(version === 2 ? [releaseV091, releaseV090] : [releaseV090]);
+  if (pathname === `/github/api/repos/${githubNewRepository}`) {
+    return json(
+      githubRepositoryPayload({
+        origin,
+        repository: githubNewRepository,
+        name: "new-repo",
+        description: "Newly published repository",
+        createdAt: "2026-11-25T10:00:00Z",
+        pushedAt: "2026-11-26T10:00:00Z",
+      }),
+    );
+  }
+  if (pathname === `/github/api/repos/${githubRepository}/readme`) {
+    return json(
+      githubReadmePayload(`# Example Repo
+
+![Architecture](assets/architecture.png)
+![Banner](${origin}/${githubRepository}/blob/main/images/banner.png)
+[![CI](${origin}/${githubRepository}/actions/workflows/ci.yml/badge.svg)](${origin}/${githubRepository}/actions)
+![License](https://img.shields.io/badge/license-MIT-blue)
+![External logo](${externalMediaOrigin}/external/logo.png)
+
+The controlled acceptance repository README.
+`),
+    );
+  }
+  if (pathname === `/github/api/repos/${githubNewRepository}/readme`) {
+    return json(
+      githubReadmePayload(`# New Repo
+
+![Diagram](assets/diagram.png)
+![CI](${origin}/${githubNewRepository}/actions/workflows/ci.yml/badge.svg)
+
+The first public repository published by the fixture organization.
+`),
+    );
+  }
+  if (pathname === `/github/api/repos/${releaseRepository}`) {
+    return json(
+      githubRepositoryPayload({
+        origin,
+        repository: releaseRepository,
+        name: "vllm",
+        description: "High-throughput inference engine",
+        createdAt: "2023-02-01T10:00:00Z",
+        pushedAt: "2026-11-09T15:30:00Z",
+      }),
+    );
+  }
+  if (pathname === `/github/api/repos/${releaseRepository}/releases`) {
+    const baseline = githubReleasePayload({
+      origin,
+      repository: releaseRepository,
+      id: 9001001,
+      tagName: "v0.9.0",
+      name: "v0.9.0",
+      body: "## Baseline\n\n- Baseline release notes for v0.9.0.\n",
+      publishedAt: "2026-11-08T09:00:00Z",
+    });
+    if (version === 1) return json([baseline]);
+    return json([
+      githubReleasePayload({
+        origin,
+        repository: releaseRepository,
+        id: 9001002,
+        tagName: "v0.9.1",
+        name: "Kernel and scheduling improvements",
+        body: `## Kernel improvements
+
+- Faster attention kernels and scheduling.
+
+![Benchmark](charts/benchmark.png)
+![Release CI](${origin}/${releaseRepository}/actions/workflows/release.yml/badge.svg)
+`,
+        publishedAt: "2026-11-09T14:00:00Z",
+      }),
+      baseline,
+    ]);
+  }
+  if (
+    pathname === `/github/api/repos/${releaseRepository}/releases/tags/v0.9.0`
+  ) {
+    return json(
+      githubReleasePayload({
+        origin,
+        repository: releaseRepository,
+        id: 9001001,
+        tagName: "v0.9.0",
+        name: "v0.9.0",
+        body: "## Baseline\n\n- Baseline release notes for v0.9.0.\n",
+        publishedAt: "2026-11-08T09:00:00Z",
+      }),
+    );
+  }
+  if (
+    pathname === `/github/api/repos/${releaseRepository}/releases/tags/v0.9.1`
+  ) {
+    return json(
+      githubReleasePayload({
+        origin,
+        repository: releaseRepository,
+        id: 9001002,
+        tagName: "v0.9.1",
+        name: "Kernel and scheduling improvements",
+        body: `## Kernel improvements
+
+- Faster attention kernels and scheduling.
+
+![Benchmark](charts/benchmark.png)
+![Release CI](${origin}/${releaseRepository}/actions/workflows/release.yml/badge.svg)
+`,
+        publishedAt: "2026-11-09T14:00:00Z",
+      }),
+    );
+  }
+  if (pathname === `/github/api/repos/${githubRepository}/commits`) {
+    const baseline = githubCommitSummary({
+      origin,
+      repository: githubRepository,
+      sha: baselineCommitSha,
+      message:
+        "Initial archive pipeline\n\nAdds the baseline archive pipeline.",
+      authoredAt: "2026-11-01T10:00:00Z",
+      parents: [],
+    });
+    if (version === 1) return json([baseline]);
+    return json([
+      githubCommitSummary({
+        origin,
+        repository: githubRepository,
+        sha: newCommitSha,
+        message: "Add benchmark table to the archive guide",
+        authoredAt: "2026-11-12T10:00:00Z",
+        parents: [baselineCommitSha],
+      }),
+      baseline,
+    ]);
   }
   if (
     pathname ===
-    "/github-releases/api/repos/vllm-project/vllm/releases/tags/v0.9.0"
+    `/github/api/repos/${githubRepository}/commits/${baselineCommitSha}`
   ) {
-    return json(releaseV090);
+    return json(
+      githubCommitDetail({
+        origin,
+        repository: githubRepository,
+        sha: baselineCommitSha,
+        message:
+          "Initial archive pipeline\n\nAdds the baseline archive pipeline.",
+        authoredAt: "2026-11-01T10:00:00Z",
+        parents: [],
+        files: [
+          {
+            filename: "src/pipeline.ts",
+            status: "added",
+            additions: 42,
+            deletions: 0,
+          },
+        ],
+      }),
+    );
   }
   if (
-    pathname ===
-    "/github-releases/api/repos/vllm-project/vllm/releases/tags/v0.9.1"
+    pathname === `/github/api/repos/${githubRepository}/commits/${newCommitSha}`
   ) {
-    return json(releaseV091);
+    return json(
+      githubCommitDetail({
+        origin,
+        repository: githubRepository,
+        sha: newCommitSha,
+        message: "Add benchmark table to the archive guide",
+        authoredAt: "2026-11-12T10:00:00Z",
+        parents: [baselineCommitSha],
+        files: [
+          {
+            filename: "docs/guide.md",
+            status: "modified",
+            additions: 4,
+            deletions: 1,
+          },
+        ],
+      }),
+    );
+  }
+  if (
+    pathname === `/github/api/repos/${githubRepository}/contents/docs/guide.md`
+  ) {
+    const baseline = `# Example Guide
+
+![Architecture](images/guide.png)
+![Docs CI](${origin}/${githubRepository}/actions/workflows/docs.yml/badge.svg)
+![External logo](${externalMediaOrigin}/external/logo.png)
+
+The baseline guide explains the archive pipeline.
+`;
+    const revised = `# Example Guide
+
+![Architecture](images/guide.png)
+![Docs CI](${origin}/${githubRepository}/actions/workflows/docs.yml/badge.svg)
+![External logo](${externalMediaOrigin}/external/logo.png)
+
+The baseline guide explains the archive pipeline.
+
+The revised guide adds incremental synchronization details and a benchmark table.
+`;
+    return json(
+      githubContentsPayload({
+        origin,
+        repository: githubRepository,
+        branch: "main",
+        path: "docs/guide.md",
+        sha: version === 1 ? "doc-blob-v1" : "doc-blob-v2",
+        markdown: version === 1 ? baseline : revised,
+      }),
+    );
+  }
+  // 3. GitHub raw and fixture media responses.
+  const githubMediaPaths = new Set([
+    `/github/raw/${githubRepository}/main/assets/architecture.png`,
+    `/github/raw/${githubRepository}/main/images/banner.png`,
+    `/github/raw/${githubRepository}/main/docs/images/guide.png`,
+    `/github/raw/${githubNewRepository}/main/assets/diagram.png`,
+    `/github/raw/${releaseRepository}/v0.9.1/charts/benchmark.png`,
+    "/external/logo.png",
+  ]);
+  if (githubMediaPaths.has(pathname)) return png();
+
+  // Dynamic badge paths are served only so a stray download would be visible in
+  // the fixture request log; archive media handling must strip them beforehand.
+  if (
+    pathname === `/${githubRepository}/actions/workflows/ci.yml/badge.svg` ||
+    pathname === `/${githubRepository}/actions/workflows/docs.yml/badge.svg` ||
+    pathname === `/${githubNewRepository}/actions/workflows/ci.yml/badge.svg` ||
+    pathname === `/${releaseRepository}/actions/workflows/release.yml/badge.svg`
+  ) {
+    return png();
   }
 
   return undefined;

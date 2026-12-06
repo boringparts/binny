@@ -222,7 +222,7 @@ async function verifyInstalledSdkPackage(
   };
 
   assert.equal(sdkManifest.name, "@boringparts/binny-sdk");
-  assert.equal(sdkManifest.version, "0.5.0");
+  assert.equal(sdkManifest.version, "0.6.0");
   assert.deepEqual(sdkManifest.exports, {
     ".": {
       types: "./dist/index.d.ts",
@@ -433,8 +433,8 @@ async function verifySubpathRejection(
   tscBin: string,
 ): Promise<void> {
   for (const blockedSubpath of [
-    "@boringparts/binny-sdk/github-releases",
-    "@boringparts/binny-sdk/arxiv-paper",
+    "@boringparts/binny-sdk/dist/index.js",
+    "@boringparts/binny-sdk/dist/content-cleaner.js",
   ]) {
     const runtimeCheck = await run(
       process.execPath,
@@ -456,8 +456,8 @@ async function verifySubpathRejection(
   await writeFile(
     badTsFile,
     [
-      'import "@boringparts/binny-sdk/github-releases";',
-      'import "@boringparts/binny-sdk/arxiv-paper";',
+      'import "@boringparts/binny-sdk/dist/index.js";',
+      'import "@boringparts/binny-sdk/dist/content-cleaner.js";',
       "",
     ].join("\n"),
   );
@@ -484,7 +484,7 @@ async function verifySubpathRejection(
   assert.notEqual(
     tscFailure.code,
     0,
-    "tsc must reject removed site-specific SDK subpaths.",
+    "tsc must reject non-exported SDK subpaths.",
   );
   await rm(badTsFile, { force: true });
   await rm(badTsconfig, { force: true });
@@ -595,7 +595,7 @@ export async function runIsolatedSdkAndExternalBinAcceptance({
           );
     const localSdkTarball = path.join(
       externalProjectDir,
-      "boringparts-binny-sdk-0.5.0.tgz",
+      "boringparts-binny-sdk-0.6.0.tgz",
     );
     await copyFile(sdkTarballSource, localSdkTarball);
 
@@ -615,7 +615,7 @@ export async function runIsolatedSdkAndExternalBinAcceptance({
           private: true,
           type: "module",
           dependencies: {
-            "@boringparts/binny-sdk": "file:./boringparts-binny-sdk-0.5.0.tgz",
+            "@boringparts/binny-sdk": "file:./boringparts-binny-sdk-0.6.0.tgz",
             zod: `^${zodManifest.version}`,
           },
         },

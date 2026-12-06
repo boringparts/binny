@@ -101,23 +101,77 @@ const documentMetaSchema = z
 const extensionsSchema = z
   .object({
     recordType: searchSummaryField(
-      z.enum(["repo", "release", "commit", "document"]),
+      z
+        .enum(["repo", "release", "commit", "document"])
+        .describe("Kind of GitHub record archived by this revision."),
     ),
-    repository: searchSummaryField(z.string().min(1)),
-    owner: searchSummaryField(z.string().min(1)),
-    repo: searchSummaryField(z.string().min(1)),
-    htmlUrl: searchSummaryField(z.url()),
-    tagName: searchSummaryField(z.string().min(1)).optional(),
-    prerelease: z.boolean().optional(),
-    branch: searchSummaryField(z.string().min(1)).optional(),
-    commitSha: searchSummaryField(z.string().min(7)).optional(),
-    documentPath: searchSummaryField(z.string().min(1)).optional(),
-    language: searchSummaryField(z.string().min(1)).optional(),
-    topics: z.array(z.string()).optional(),
-    repoMeta: repositoryMetaSchema.optional(),
-    releaseMeta: releaseMetaSchema.optional(),
-    commitMeta: commitMetaSchema.optional(),
-    documentMeta: documentMetaSchema.optional(),
+    repository: searchSummaryField(
+      z
+        .string()
+        .min(1)
+        .describe("Canonical owner/repo of the archived GitHub record."),
+    ),
+    owner: searchSummaryField(
+      z.string().min(1).describe("Repository owner login for this record."),
+    ),
+    repo: searchSummaryField(
+      z.string().min(1).describe("Repository name for this record."),
+    ),
+    htmlUrl: searchSummaryField(
+      z.url().describe("GitHub web URL for the archived record."),
+    ),
+    tagName: searchSummaryField(
+      z
+        .string()
+        .min(1)
+        .describe("Release tag name associated with an archived release."),
+    ).optional(),
+    prerelease: z
+      .boolean()
+      .describe("Whether the archived release is marked as a prerelease.")
+      .optional(),
+    branch: searchSummaryField(
+      z
+        .string()
+        .min(1)
+        .describe("Resolved branch for an archived commit or document."),
+    ).optional(),
+    commitSha: searchSummaryField(
+      z
+        .string()
+        .min(7)
+        .describe("Full commit SHA archived for a commit record."),
+    ).optional(),
+    documentPath: searchSummaryField(
+      z
+        .string()
+        .min(1)
+        .describe("Repository-relative path of an archived document."),
+    ).optional(),
+    language: searchSummaryField(
+      z
+        .string()
+        .min(1)
+        .describe(
+          "Primary language GitHub reports for an archived repository.",
+        ),
+    ).optional(),
+    topics: z
+      .array(z.string())
+      .describe("Repository topics reported by GitHub for a repo record.")
+      .optional(),
+    repoMeta: repositoryMetaSchema
+      .describe("Repository facts archived for a repo record.")
+      .optional(),
+    releaseMeta: releaseMetaSchema
+      .describe("Release facts archived for a release record.")
+      .optional(),
+    commitMeta: commitMetaSchema
+      .describe("Commit facts archived for a commit record.")
+      .optional(),
+    documentMeta: documentMetaSchema
+      .describe("Blob facts archived for a document record.")
+      .optional(),
   })
   .strict();
 

@@ -30,7 +30,7 @@ async function startMockService(): Promise<{
       response.writeHead(200, { "content-type": "application/json" });
       response.end(
         JSON.stringify({
-          product: { name: "Binny", version: "0.5.0" },
+          product: { name: "Binny", version: "0.6.0" },
           protocols: { httpApi: publicApiProtocolVersion },
           capabilities: ["archives.search", "archive.query-contract"],
           contracts: {
@@ -91,17 +91,17 @@ async function startMockService(): Promise<{
 }
 
 void describe("isolated CLI consumer", () => {
-  void it("installs @boringparts/binny@0.5.0 in isolation on Node 24 and Node 26 and passes contract and URL checks", async () => {
+  void it("installs @boringparts/binny@0.6.0 in isolation on Node 24 and Node 26 and passes contract and URL checks", async () => {
     const service = await startMockService();
     const consumer = await createIsolatedCliConsumer({ artifactRoot });
     try {
       assert.match(
         path.basename(consumer.cliTarballPath),
-        /^boringparts-binny-0\.5\.0\.tgz$/u,
+        /^boringparts-binny-0\.6\.0\.tgz$/u,
       );
       const version = await consumer.run(["--version"]);
       assert.equal(version.code, 0, version.stderr);
-      assert.match(version.stdout, /binny 0\.5\.0/u);
+      assert.match(version.stdout, /binny 0\.6\.0/u);
       await consumer.verifyOfflineSchema();
       await consumer.verifyRemoteUrlSelection(service.url);
     } finally {

@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
 
   server:
-    image: ${BINNY_IMAGE:-ghcr.io/boringparts/binny-server:0.5.0}
+    image: ${BINNY_IMAGE:-ghcr.io/boringparts/binny-server:0.6.0}
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
 
   runtime-rss:
-    image: ${BINNY_RSS_IMAGE:-ghcr.io/boringparts/binny-bin-rss:0.5.0}
+    image: ${BINNY_RSS_IMAGE:-ghcr.io/boringparts/binny-bin-rss:0.6.0}
     depends_on:
       server:
         condition: service_healthy
@@ -73,24 +73,26 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
 
-  runtime-github-releases:
-    image: ${BINNY_GITHUB_RELEASES_IMAGE:-ghcr.io/boringparts/binny-bin-github-releases:0.5.0}
+  runtime-github:
+    image: ${BINNY_GITHUB_IMAGE:-ghcr.io/boringparts/binny-bin-github:0.6.0}
     depends_on:
       server:
         condition: service_healthy
     environment:
       BINNY_API_URL: http://server:3000
-      BINNY_RUNTIME_CONTROL_URL: http://runtime-github-releases:8080
-      BINNY_BIN_ID: ${BINNY_GITHUB_RELEASES_BIN_ID:-github-releases}
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-github:8080
+      BINNY_BIN_ID: ${BINNY_GITHUB_BIN_ID:-github}
       BINNY_RUNTIME_ENVIRONMENT: lightweight
       BINNY_RUNTIME_PORT: 8080
+      # Optional GitHub access token injected into this runtime only; never stored in bin config.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     labels:
       io.binny.managed-runtime: "true"
     stop_grace_period: 30s
     restart: unless-stopped
 
   runtime-arxiv:
-    image: ${BINNY_ARXIV_IMAGE:-ghcr.io/boringparts/binny-bin-arxiv:0.5.0}
+    image: ${BINNY_ARXIV_IMAGE:-ghcr.io/boringparts/binny-bin-arxiv:0.6.0}
     depends_on:
       server:
         condition: service_healthy

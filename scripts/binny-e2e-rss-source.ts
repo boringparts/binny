@@ -13,6 +13,7 @@ const requests: {
   readonly path: string;
   readonly ifNoneMatch?: string;
   readonly ifModifiedSince?: string;
+  readonly authorized?: boolean;
 }[] = [];
 let rssVersion = 1;
 let atomVersion = 1;
@@ -192,34 +193,21 @@ const articleSourceOrigin = "http://rss-e2e-source:8081";
 const server = createServer((request, response) => {
   void (async () => {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
-    if (
-      [
-        "/rss",
-        "/rss-edited",
-        "/atom",
-        "/temporary",
-        "/bad-identity",
-        "/missing-body",
-        "/summary-full",
-        "/rss-upgrade/releases.atom",
-      ].includes(pathname)
-    ) {
+    const isControlPath =
+      pathname === "/health" ||
+      pathname === "/manifest" ||
+      pathname.startsWith("/control/") ||
+      pathname.startsWith("/internal/") ||
+      pathname.startsWith("/legacy-rss-runtime/");
+    if (request.method === "GET" && !isControlPath) {
       const ifNoneMatch = request.headers["if-none-match"];
       const ifModifiedSince = request.headers["if-modified-since"];
       requests.push({
         path: pathname,
         ...(typeof ifNoneMatch === "string" ? { ifNoneMatch } : {}),
         ...(typeof ifModifiedSince === "string" ? { ifModifiedSince } : {}),
+        authorized: request.headers.authorization !== undefined,
       });
-    }
-    if (
-      pathname.startsWith("/arxiv/") ||
-      pathname.startsWith("/abs/") ||
-      pathname.startsWith("/html/") ||
-      pathname.startsWith("/pdf/") ||
-      pathname.startsWith("/github-releases/")
-    ) {
-      requests.push({ path: pathname });
     }
     if (request.method === "GET" && pathname === "/health") {
       sendJson(response, 200, { process: "ready" });
@@ -441,6 +429,43 @@ const server = createServer((request, response) => {
       return;
     }
 
+    if (
+      request.method === "GET" &&
+      pathname === "/github-atom/vllm-project/vllm/releases.atom"
+    ) {
+      const extraEntry =
+        builtinVersion === 2
+          ? `<entry>
+        <id>tag:github.com,2008:Repository/1/v0.9.1</id>
+        <updated>2026-11-09T15:30:00Z</updated>
+        <link rel="alternate" type="text/html" href="${articleSourceOrigin}/github-atom/vllm-project/vllm/releases/tag/v0.9.1"/>
+        <title>vLLM v0.9.1 Release</title>
+        <content type="html">&lt;p&gt;vLLM v0.9.1 release notes.&lt;/p&gt;</content>
+      </entry>`
+          : "";
+      sendFeed(
+        request,
+        response,
+        { etag: `"gh-atom-${String(builtinVersion)}"` },
+        "application/atom+xml; charset=utf-8",
+        `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:github.com,2008:https://github.com/vllm-project/vllm/releases</id>
+  <title>Release notes from vllm</title>
+  <updated>2026-11-09T15:30:00Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.9.0</id>
+    <updated>2026-11-08T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="${articleSourceOrigin}/github-atom/vllm-project/vllm/releases/tag/v0.9.0"/>
+    <title>vLLM v0.9.0 Baseline</title>
+    <content type="html">&lt;p&gt;vLLM v0.9.0 baseline notes.&lt;/p&gt;</content>
+  </entry>
+  ${extraEntry}
+</feed>`,
+      );
+      return;
+    }
+
     if (request.method === "GET" && pathname === "/rss-upgrade/releases.atom") {
       sendFeed(
         request,
@@ -455,7 +480,7 @@ const server = createServer((request, response) => {
   <entry>
     <id>tag:github.com,2008:Repository/1/v0.9.0</id>
     <updated>2026-11-08T10:00:00Z</updated>
-    <link rel="alternate" type="text/html" href="${articleSourceOrigin}/github-releases/vllm-project/vllm/releases/tag/v0.9.0"/>
+    <link rel="alternate" type="text/html" href="${articleSourceOrigin}/github-atom/vllm-project/vllm/releases/tag/v0.9.0"/>
     <title>vLLM v0.9.0 Baseline</title>
     <content type="html">&lt;p&gt;vLLM v0.9.0 baseline notes from pure Atom.&lt;/p&gt;</content>
   </entry>
@@ -464,14 +489,20 @@ const server = createServer((request, response) => {
       return;
     }
 
-    if (request.method === "GET" && pathname.startsWith("/media/")) {
-      const ifNoneMatch = request.headers["if-none-match"];
-      const ifModifiedSince = request.headers["if-modified-since"];
-      requests.push({
-        path: pathname,
-        ...(typeof ifNoneMatch === "string" ? { ifNoneMatch } : {}),
-        ...(typeof ifModifiedSince === "string" ? { ifModifiedSince } : {}),
+    if (
+      request.method === "GET" &&
+      pathname === "/github-atom/vllm-project/vllm/releases/tag/v0.9.0"
+    ) {
+      response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
       });
+      response.end(
+        '<!doctype html><html lang="en"><head><title>v0.9.0</title></head><body><h1>vLLM v0.9.0</h1></body></html>',
+      );
+      return;
+    }
+
+    if (request.method === "GET" && pathname.startsWith("/media/")) {
       if (pathname === "/media/photo.png" && !photoAvailable) {
         response.writeHead(503, {
           "content-type": "text/plain; charset=utf-8",

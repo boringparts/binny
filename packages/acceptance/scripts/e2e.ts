@@ -149,6 +149,13 @@ const builtinBinsOnly = internalStep === "builtin-bins";
 const archiveLockHoldMs = 10_500;
 const archiveCancellationTimeoutMs = 3_000;
 const manualRunsOnly = scheduleOnly || archiveModelJourney || builtinBinsOnly;
+
+/**
+ * Test-only GitHub token injected into the builtin `github` runtime. The
+ * controlled source records only whether an authorization header was present,
+ * never its value, so the token can be asserted absent from archived output.
+ */
+const githubFixtureToken = "ghp_binnyE2eGithubToken0000000000000000000";
 const capacityPhaseOnly =
   isFullCapacityRun &&
   (capacityPhase === "verify" || capacityPhase === "delete");
@@ -168,7 +175,7 @@ const rssCandidateRuntimeImageName = projectName + "-rss-candidate:local";
 const rssBaselineRuntimeImageName = projectName + "-rss-baseline:local";
 const builtinBinRuntimeImageNames = {
   arxiv: projectName + "-builtin-arxiv:local",
-  githubReleases: projectName + "-builtin-github-releases:local",
+  github: projectName + "-builtin-github:local",
 } as const;
 let activeServerImage = imageName;
 let activeRssRuntimeImage = rssRuntimeImageName;
@@ -357,8 +364,8 @@ function composeEnvironment(): Readonly<Record<string, string>> {
     BINNY_LIFECYCLE_STOP_GRACE_MS: "1500",
     BINNY_RSS_IMAGE: activeRssRuntimeImage,
     BINNY_BUILTIN_ARXIV_IMAGE: builtinBinRuntimeImageNames.arxiv,
-    BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:
-      builtinBinRuntimeImageNames.githubReleases,
+    BINNY_BUILTIN_GITHUB_IMAGE: builtinBinRuntimeImageNames.github,
+    GITHUB_TOKEN: githubFixtureToken,
     BINNY_RESOURCE_UNREFERENCED_AGE_MS: String(15 * 1000),
     BINNY_RESOURCE_CLEANUP_INTERVAL_MS: String(60 * 60 * 1000),
   };
@@ -4342,6 +4349,7 @@ type RssRequestRecord = {
   readonly path: string;
   readonly ifNoneMatch?: string;
   readonly ifModifiedSince?: string;
+  readonly authorized?: boolean;
 };
 
 type RssControlState = {
@@ -10434,9 +10442,8 @@ async function runRssAcceptance(
       { id: "summary-main", url: source.baseUrl + "/summary-full" },
       { id: "missing-body", url: source.baseUrl + "/missing-body" },
       {
-        id: "github-releases-atom",
-        url:
-          source.baseUrl + "/github-releases/vllm-project/vllm/releases.atom",
+        id: "github-atom",
+        url: source.baseUrl + "/github-atom/vllm-project/vllm/releases.atom",
       },
     ],
   };
@@ -11604,19 +11611,18 @@ async function runRssAcceptance(
   );
 
   const ghAtomRequestsBefore = (await source.requests()).filter(({ path }) =>
-    path.startsWith("/github-releases/api/"),
+    path.startsWith("/github/"),
   ).length;
   const ghAtomRun = await triggerRssAction(
     baseUrl,
     "binny-rss-one",
     "collect",
-    { feedIds: ["github-releases-atom"] },
+    { feedIds: ["github-atom"] },
   );
   assert.equal(ghAtomRun.status, "completed");
   assert.equal(
-    (await source.requests()).filter(({ path }) =>
-      path.startsWith("/github-releases/api/"),
-    ).length,
+    (await source.requests()).filter(({ path }) => path.startsWith("/github/"))
+      .length,
     ghAtomRequestsBefore,
     "rss@2.0.0 must process GitHub releases.atom as standard Atom without GitHub API requests.",
   );
@@ -11626,7 +11632,7 @@ async function runRssAcceptance(
     "vLLM v0.9.0 baseline notes",
   );
   assert.deepEqual(ghAtomItem.sourceKey, {
-    namespace: "rss:github-releases-atom",
+    namespace: "rss:github-atom",
     key: "id:tag:github.com,2008:Repository/1/v0.9.0",
   });
   const ghAtomState = rssArchiveView(ghAtomItem, "binny-rss-one");
@@ -11948,7 +11954,7 @@ async function verifyRssLegacyUpgradeJourney(
               precision: "instant",
               value: "2026-11-08T10:00:00Z",
             },
-            sourceRef: `${source.baseUrl}/github-releases/vllm-project/vllm/releases/tag/v0.9.0`,
+            sourceRef: `${source.baseUrl}/github-atom/vllm-project/vllm/releases/tag/v0.9.0`,
             body: {
               markdown:
                 "## Baseline\n- Legacy 1.0.2 enriched GitHub Release notes for v0.9.0.\n",
@@ -11969,7 +11975,7 @@ async function verifyRssLegacyUpgradeJourney(
               categories: [],
               item: {
                 id: "tag:github.com,2008:Repository/1/v0.9.0",
-                url: `${source.baseUrl}/github-releases/vllm-project/vllm/releases/tag/v0.9.0`,
+                url: `${source.baseUrl}/github-atom/vllm-project/vllm/releases/tag/v0.9.0`,
                 bodyType: "markdown",
                 bodySource: "github-release",
                 authors: [],
@@ -12069,7 +12075,7 @@ async function verifyRssLegacyUpgradeJourney(
         `${topBinId}-identity`,
         "--config",
         JSON.stringify({
-          githubApiBaseUrl: `${source.baseUrl}/github-releases/api`,
+          githubApiBaseUrl: `${source.baseUrl}/github/api`,
           feeds: [{ id: "upgrade-top", url: upgradeFeedUrl }],
         }),
       ]),
@@ -12092,7 +12098,7 @@ async function verifyRssLegacyUpgradeJourney(
             {
               id: "upgrade-feed",
               url: upgradeFeedUrl,
-              githubApiBaseUrl: `${source.baseUrl}/github-releases/api`,
+              githubApiBaseUrl: `${source.baseUrl}/github/api`,
             },
           ],
         }),
@@ -12212,7 +12218,7 @@ async function verifyRssLegacyUpgradeJourney(
 
     // Unchanged incremental sync on 2.0.0 commits 0 revisions.
     const apiRequestsBefore = (await source.requests()).filter(({ path }) =>
-      path.startsWith("/github-releases/api/"),
+      path.startsWith("/github/"),
     ).length;
     const syncAfterUpgrade = await triggerRssAction(
       baseUrl,
@@ -12235,7 +12241,7 @@ async function verifyRssLegacyUpgradeJourney(
     assert.equal(firstCollectAfterUpgrade.result?.commits.length, 1);
     assert.equal(
       (await source.requests()).filter(({ path }) =>
-        path.startsWith("/github-releases/api/"),
+        path.startsWith("/github/"),
       ).length,
       apiRequestsBefore,
       "Upgrade pure-Atom collect must make zero GitHub API requests.",
@@ -13366,9 +13372,11 @@ async function main(): Promise<void> {
       "  rss-e2e-source:",
       "    ports: !override",
       '      - "8081"',
-      "    networks:",
-      "      - default",
-      "      - runtime",
+      "    networks: !override",
+      "      default:",
+      "        aliases:",
+      "          - external-media.test",
+      "      runtime: {}",
       ...(rssBinOnly || (!manualRunsOnly && !capacityPhaseOnly && !rssBinOnly)
         ? [
             "  runtime-rss-upgrade-valid:",
@@ -13523,9 +13531,9 @@ async function main(): Promise<void> {
           image: builtinBinRuntimeImageNames.arxiv,
         },
         {
-          task: "@binny/bin-github-releases#image:build",
-          imageVariable: "BINNY_GITHUB_RELEASES_IMAGE",
-          image: builtinBinRuntimeImageNames.githubReleases,
+          task: "@binny/bin-github#image:build",
+          imageVariable: "BINNY_GITHUB_IMAGE",
+          image: builtinBinRuntimeImageNames.github,
         },
       );
       for (const imageName of Object.values(builtinBinRuntimeImageNames))
@@ -13728,6 +13736,7 @@ async function main(): Promise<void> {
         source: rssControlSource,
         cli: (args) => cli(baseUrl, args),
         compose,
+        githubToken: githubFixtureToken,
         fetchRegisteredBin: waitForBinRegistration,
         waitForRuntime,
         waitForRuntimeHealth,
@@ -13776,6 +13785,7 @@ async function main(): Promise<void> {
         source: rssControlSource,
         cli: (args) => cli(baseUrl, args),
         compose,
+        githubToken: githubFixtureToken,
         fetchRegisteredBin: waitForBinRegistration,
         waitForRuntime,
         waitForRuntimeHealth,

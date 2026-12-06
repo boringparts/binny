@@ -1,6 +1,6 @@
 {
   "name": "@boringparts/binny-sdk",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Authoring SDK for Binny bin definitions.",
   "homepage": "https://github.com/boringparts/binny",
   "bugs": {

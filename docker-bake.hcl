@@ -59,16 +59,12 @@ variable "BINNY_GITHUB_IMAGE" {
   default = "binny/bin-github:test"
 }
 
-variable "BINNY_GITHUB_RELEASES_IMAGE" {
-  default = "binny/bin-github-releases:test"
-}
-
 variable "BINNY_PUBLIC_REGISTRY" {
   default = "ghcr.io/boringparts"
 }
 
 variable "BINNY_PUBLIC_VERSION" {
-  default = "0.5.0"
+  default = "0.6.0"
 }
 
 variable "BINNY_PUBLIC_LATEST" {
@@ -109,7 +105,7 @@ group "default" {
     "bin-browser-session-fixture",
     "bin-rss",
     "bin-arxiv",
-    "bin-github-releases",
+    "bin-github",
   ]
 }
 
@@ -119,7 +115,7 @@ group "public" {
     "public-runtime-lightweight",
     "public-runtime-browser",
     "public-bin-rss",
-    "public-bin-github-releases",
+    "public-bin-github",
     "public-bin-arxiv",
   ]
 }
@@ -236,20 +232,6 @@ target "bin-github" {
   tags = [BINNY_GITHUB_IMAGE]
 }
 
-target "bin-github-releases" {
-  inherits   = ["_common"]
-  dockerfile = "bins/github-releases/Dockerfile"
-  args = {
-    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
-  }
-  contexts = {
-    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
-    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
-    runtime-lightweight = "target:runtime-lightweight"
-  }
-  tags = [BINNY_GITHUB_RELEASES_IMAGE]
-}
-
 target "public-server" {
   inherits  = ["server"]
   platforms = ["linux/amd64"]
@@ -282,8 +264,8 @@ target "public-bin-rss" {
   tags = public_tags("binny-bin-rss")
 }
 
-target "public-bin-github-releases" {
-  inherits  = ["bin-github-releases"]
+target "public-bin-github" {
+  inherits  = ["bin-github"]
   platforms = ["linux/amd64"]
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
@@ -293,7 +275,7 @@ target "public-bin-github-releases" {
     pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
     runtime-lightweight = "target:public-runtime-lightweight"
   }
-  tags = public_tags("binny-bin-github-releases")
+  tags = public_tags("binny-bin-github")
 }
 
 target "public-bin-arxiv" {

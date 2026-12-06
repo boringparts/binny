@@ -1,6 +1,6 @@
 {
   "name": "@boringparts/binny",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Command-line client for the Binny archive and bin management.",
   "homepage": "https://github.com/boringparts/binny",
   "bugs": {

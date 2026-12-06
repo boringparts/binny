@@ -13,7 +13,7 @@ const artifactRoot = (() => {
 })();
 
 void describe("isolated SDK consumer and external lightweight bin definition", () => {
-  void it("compiles @boringparts/binny-sdk@0.5.0 in isolation, rejects removed subpaths, and runs a brand-new external bin definition Compose lifecycle", async () => {
+  void it("compiles @boringparts/binny-sdk@0.6.0 in isolation, rejects non-exported subpaths, and runs a brand-new external bin definition Compose lifecycle", async () => {
     await runIsolatedSdkAndExternalBinAcceptance({ artifactRoot });
   });
 });

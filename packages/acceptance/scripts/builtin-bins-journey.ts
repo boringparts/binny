@@ -10,20 +10,28 @@ type Cli = (args: readonly string[]) => Promise<ProcessResult>;
 type Compose = (args: readonly string[]) => Promise<ProcessResult>;
 type BuiltinSourceControl = {
   readonly baseUrl: string;
-  readonly requests: () => Promise<readonly { readonly path: string }[]>;
+  readonly requests: () => Promise<
+    readonly {
+      readonly path: string;
+      readonly authorized?: boolean;
+    }[]
+  >;
   readonly setBuiltinVersion: (version: 1 | 2) => Promise<void>;
 };
 
-type BuiltinBinDefinitionId = "arxiv" | "github-releases";
+type BuiltinBinDefinitionId = "arxiv" | "github";
 
 type BuiltinBinDefinition = {
-  readonly batch: 1 | 2;
   readonly binId: string;
   readonly identityId: string;
   readonly runtimeService: string;
   readonly binDefinitionId: BuiltinBinDefinitionId;
   readonly config: (origin: string) => unknown;
   readonly syncParams: Readonly<Record<string, unknown>>;
+  readonly baselineCollect?: {
+    readonly params: unknown;
+    readonly expectedCount: number;
+  };
 };
 
 type RegisteredBin = {
@@ -89,6 +97,25 @@ type BuiltinRun = {
   };
 };
 
+type BinLastRun = {
+  readonly runId: string;
+  readonly action: string;
+  readonly status: string;
+  readonly triggerType: string;
+  readonly createdAt: string;
+  readonly startedAt?: string;
+  readonly finishedAt?: string;
+  readonly stopReasonCode?: string;
+};
+
+type BinDetails = {
+  readonly id: string;
+  readonly binDefinitionId: string;
+  readonly binDefinitionVersion: string;
+  readonly config: Record<string, unknown>;
+  readonly lastRun: BinLastRun | null;
+};
+
 type RuntimeManifest = {
   readonly id?: unknown;
   readonly version?: unknown;
@@ -98,13 +125,22 @@ type RuntimeManifest = {
   };
 };
 
+type CollectedItem = {
+  readonly namespace: string;
+  readonly key: string;
+  readonly itemId: string;
+  readonly revisionId: string;
+  readonly title: string | null;
+};
+
 type ExpectedSyncedItem = {
   readonly namespace: string;
   readonly key?: string;
   readonly keyPattern?: RegExp;
   readonly title: string;
   readonly bodyPattern: RegExp;
-  readonly expectPdfResource?: boolean;
+  readonly expectResource?: boolean;
+  readonly previousRevisionId?: string | null;
   readonly verifyState: (state: ArchiveState, origin: string) => void;
 };
 
@@ -114,9 +150,11 @@ const publicFactKeys = new Set([
   "sourceModifiedAt",
 ]);
 
+const baselineCommitSha = "1111111111111111111111111111111111111111";
+const newCommitSha = "2222222222222222222222222222222222222222";
+
 const builtinBinDefinitions: readonly BuiltinBinDefinition[] = [
   {
-    batch: 2,
     binId: "binny-builtin-arxiv",
     identityId: "binny-builtin-arxiv-identity",
     runtimeService: "runtime-builtin-arxiv",
@@ -130,22 +168,54 @@ const builtinBinDefinitions: readonly BuiltinBinDefinition[] = [
     syncParams: {},
   },
   {
-    batch: 2,
-    binId: "binny-builtin-github-releases",
-    identityId: "binny-builtin-github-releases-identity",
-    runtimeService: "runtime-builtin-github-releases",
-    binDefinitionId: "github-releases",
+    binId: "binny-builtin-github",
+    identityId: "binny-builtin-github-identity",
+    runtimeService: "runtime-builtin-github",
+    binDefinitionId: "github",
     config: (origin) => ({
-      repositories: [
+      apiBaseUrl: `${origin}/github/api`,
+      rawBaseUrl: `${origin}/github/raw`,
+      webBaseUrl: origin,
+      orgs: ["example-org"],
+      releases: ["vllm-project/vllm"],
+      commits: [
         {
-          repository: "vllm-project/vllm",
-          atomUrl: `${origin}/github-releases/vllm-project/vllm/releases.atom`,
-          apiBaseUrl: `${origin}/github-releases/api`,
+          repository: "example-org/example-repo",
+          branch: "main",
+          maxCommitsPerSync: 20,
         },
       ],
-      apiBaseUrl: `${origin}/github-releases/api`,
+      documents: [
+        {
+          repository: "example-org/example-repo",
+          path: "docs/guide.md",
+          branch: "main",
+        },
+      ],
     }),
     syncParams: {},
+    baselineCollect: {
+      params: {
+        releases: {
+          tags: [{ repository: "vllm-project/vllm", tag: "v0.9.0" }],
+        },
+        commits: {
+          shas: [
+            { repository: "example-org/example-repo", sha: baselineCommitSha },
+          ],
+        },
+        documents: {
+          targets: [
+            {
+              repository: "example-org/example-repo",
+              path: "docs/guide.md",
+              branch: "main",
+            },
+          ],
+        },
+      },
+      expectedCount: 3,
+    },
   },
 ];
 
@@ -237,7 +307,7 @@ function assertManifest(
 
 async function runAction(
   binId: string,
-  action: "sync" | "collect",
+  action: "check" | "sync" | "collect",
   params: unknown,
   cli: Cli,
   expectedStatus: "completed" | "failed" = "completed",
@@ -302,6 +372,7 @@ function currentView(
 
 function expectedSyncedItems(
   binDefinitionId: BuiltinBinDefinitionId,
+  baselineItems: readonly CollectedItem[],
 ): readonly ExpectedSyncedItem[] {
   switch (binDefinitionId) {
     case "arxiv":
@@ -312,7 +383,7 @@ function expectedSyncedItems(
           title: "Synthetic arXiv Paper 2611.00456",
           bodyPattern:
             /Substantial full-text LaTeXML content for 2611\.00456v1/u,
-          expectPdfResource: true,
+          expectResource: true,
           verifyState(state) {
             assert.equal(state.sourcePublishedAt?.precision, "instant");
             assert.equal(
@@ -327,13 +398,22 @@ function expectedSyncedItems(
           },
         },
       ];
-    case "github-releases":
+    case "github": {
+      const baselineDocument = baselineItems.find(
+        (item) => item.namespace === "github:document",
+      );
+      assert.ok(
+        baselineDocument !== undefined,
+        "The github baseline collect must archive the tracked document.",
+      );
       return [
         {
-          namespace: "github-releases",
+          namespace: "github:release",
           key: "vllm-project/vllm#9001002",
-          title: "vLLM v0.9.1 Release",
-          bodyPattern: /Kernel performance improvements in v0\.9\.1/u,
+          title: "vllm-project/vllm v0.9.1: Kernel and scheduling improvements",
+          bodyPattern: /Faster attention kernels and scheduling/u,
+          expectResource: true,
+          previousRevisionId: null,
           verifyState(state) {
             assert.equal(state.sourcePublishedAt?.precision, "instant");
             assert.equal(
@@ -341,16 +421,108 @@ function expectedSyncedItems(
               Date.parse("2026-11-09T14:00:00Z"),
             );
             assert.equal(state.sourceModifiedAt?.precision, "instant");
-            assert.equal(
-              Date.parse(state.sourceModifiedAt?.value ?? ""),
-              Date.parse("2026-11-09T15:30:00Z"),
-            );
+            assert.equal(state.extensions.recordType, "release");
+            assert.equal(state.extensions.repository, "vllm-project/vllm");
+            assert.equal(state.extensions.owner, "vllm-project");
+            assert.equal(state.extensions.repo, "vllm");
             assert.equal(state.extensions.tagName, "v0.9.1");
-            assert.equal(state.extensions.releaseId, 9001002);
-            assert.deepEqual(state.extensions.assetNames, ["vllm-0.9.1.whl"]);
+            const releaseMeta = state.extensions.releaseMeta as {
+              readonly releaseId?: unknown;
+              readonly assets?: readonly { readonly name?: unknown }[];
+            };
+            assert.equal(releaseMeta.releaseId, 9001002);
+            assert.deepEqual(
+              releaseMeta.assets?.map((asset) => asset.name),
+              ["vllm-v0.9.1.whl"],
+            );
+          },
+        },
+        {
+          namespace: "github:repo",
+          key: "example-org/new-repo",
+          title: "example-org/new-repo: Newly published repository",
+          bodyPattern:
+            /The first public repository published by the fixture organization/u,
+          expectResource: true,
+          previousRevisionId: null,
+          verifyState(state) {
+            assert.equal(state.sourcePublishedAt?.precision, "instant");
+            assert.equal(
+              Date.parse(state.sourcePublishedAt?.value ?? ""),
+              Date.parse("2026-11-25T10:00:00Z"),
+            );
+            assert.equal(state.extensions.recordType, "repo");
+            assert.equal(state.extensions.repository, "example-org/new-repo");
+            assert.equal(state.extensions.branch, "main");
+            const repoMeta = state.extensions.repoMeta as {
+              readonly description?: unknown;
+              readonly defaultBranch?: unknown;
+            };
+            assert.equal(repoMeta.description, "Newly published repository");
+            assert.equal(repoMeta.defaultBranch, "main");
+          },
+        },
+        {
+          namespace: "github:commit",
+          key: `example-org/example-repo@${newCommitSha}`,
+          title:
+            "example-org/example-repo@2222222: Add benchmark table to the archive guide",
+          bodyPattern: /Add benchmark table to the archive guide/u,
+          previousRevisionId: null,
+          verifyState(state) {
+            assert.equal(state.sourcePublishedAt?.precision, "instant");
+            assert.equal(
+              Date.parse(state.sourcePublishedAt?.value ?? ""),
+              Date.parse("2026-11-12T10:00:00Z"),
+            );
+            assert.equal(state.extensions.recordType, "commit");
+            assert.equal(state.extensions.branch, "main");
+            assert.equal(state.extensions.commitSha, newCommitSha);
+            const commitMeta = state.extensions.commitMeta as {
+              readonly changedFilesCount?: unknown;
+              readonly files?: readonly {
+                readonly filename?: unknown;
+                readonly status?: unknown;
+              }[];
+            };
+            assert.equal(commitMeta.changedFilesCount, 1);
+            assert.deepEqual(commitMeta.files, [
+              {
+                filename: "docs/guide.md",
+                status: "modified",
+                additions: 4,
+                deletions: 1,
+                changes: 5,
+              },
+            ]);
+            assert.doesNotMatch(
+              state.body?.markdown ?? "",
+              /fixture-patch-must-not-be-archived/u,
+            );
+          },
+        },
+        {
+          namespace: "github:document",
+          key: "example-org/example-repo:main:docs/guide.md",
+          title: "example-org/example-repo (docs/guide.md)",
+          bodyPattern:
+            /The revised guide adds incremental synchronization details/u,
+          expectResource: true,
+          previousRevisionId: baselineDocument.revisionId,
+          verifyState(state) {
+            assert.equal(state.sourcePublishedAt, null);
+            assert.equal(state.sourceModifiedAt, null);
+            assert.equal(state.extensions.recordType, "document");
+            assert.equal(state.extensions.branch, "main");
+            assert.equal(state.extensions.documentPath, "docs/guide.md");
+            const documentMeta = state.extensions.documentMeta as {
+              readonly blobSha?: unknown;
+            };
+            assert.equal(documentMeta.blobSha, "doc-blob-v2");
           },
         },
       ];
+    }
   }
 }
 
@@ -417,7 +589,8 @@ async function verifyArchiveSearchAndBatchRead(
     readonly revisionId: string;
     readonly title: string;
     readonly bodyPattern: RegExp;
-    readonly expectPdfResource?: boolean;
+    readonly expectResource?: boolean;
+    readonly previousRevisionId?: string | null;
     readonly sourcePublishedAt?: unknown;
   }[],
   cli: Cli,
@@ -430,6 +603,7 @@ async function verifyArchiveSearchAndBatchRead(
         readonly binId: string;
         readonly revisionId: string;
         readonly archiveSeq: string;
+        readonly previousRevisionId: string | null;
       }[];
     }[];
   }>(
@@ -491,6 +665,13 @@ async function verifyArchiveSearchAndBatchRead(
       match !== undefined,
       `archive search for ${binId} missed revision ${expected.revisionId} on ${expected.itemId}.`,
     );
+    if ("previousRevisionId" in expected) {
+      assert.equal(
+        match.previousRevisionId,
+        expected.previousRevisionId,
+        `archive search for ${binId} returned an unexpected previousRevisionId for ${expected.itemId}.`,
+      );
+    }
     return {
       itemId: hit.itemId,
       binId: match.binId,
@@ -536,13 +717,265 @@ async function verifyArchiveSearchAndBatchRead(
       "";
     assert.ok(bodyText.length > 0);
     assert.match(bodyText, expected.bodyPattern);
-    if (expected.expectPdfResource) {
+    if (expected.expectResource) {
       assert.ok(
         (entry.resources ?? []).some((res) => res.status === "available"),
-        `${binId} expected available uploaded PDF resource in batch-read for ${expected.title}.`,
+        `${binId} expected an available archived resource in batch-read for ${expected.title}.`,
       );
     }
   }
+}
+
+async function collectBaselineItems(
+  binDefinition: BuiltinBinDefinition,
+  cli: Cli,
+): Promise<readonly CollectedItem[]> {
+  const baselineCollect = binDefinition.baselineCollect;
+  assert.ok(
+    baselineCollect !== undefined,
+    `${binDefinition.binDefinitionId} has no baseline collect step.`,
+  );
+  const run = await runAction(
+    binDefinition.binId,
+    "collect",
+    baselineCollect.params,
+    cli,
+  );
+  const commits = committedItems(run);
+  assert.equal(
+    commits.length,
+    baselineCollect.expectedCount,
+    `${binDefinition.binId} baseline collect committed ${String(commits.length)} items, expected ${String(baselineCollect.expectedCount)}.`,
+  );
+  const items: CollectedItem[] = [];
+  for (const commit of commits) {
+    const item = await readItem(commit.itemId, cli);
+    items.push({
+      namespace: item.sourceKey.namespace,
+      key: item.sourceKey.key,
+      itemId: commit.itemId,
+      revisionId: commit.revisionId,
+      title: currentView(item, binDefinition.binId).state.title,
+    });
+  }
+  return items;
+}
+
+async function verifyGithubCheck(
+  binDefinition: BuiltinBinDefinition,
+  cli: Cli,
+  githubToken: string,
+): Promise<void> {
+  const run = await runAction(binDefinition.binId, "check", {}, cli);
+  const output = run.result?.output as
+    | {
+        readonly availability?: unknown;
+        readonly authenticated?: unknown;
+        readonly scope?: unknown;
+        readonly rateLimit?: {
+          readonly limit?: unknown;
+          readonly remaining?: unknown;
+        } | null;
+        readonly problems?: readonly unknown[];
+      }
+    | undefined;
+  assert.ok(output);
+  assert.equal(output.availability, "available");
+  assert.equal(output.authenticated, true);
+  assert.deepEqual(output.scope, [
+    "orgs:example-org",
+    "releases:vllm-project/vllm",
+    "commits:example-org/example-repo@main",
+    "documents:example-org/example-repo:docs/guide.md",
+  ]);
+  assert.equal(output.rateLimit?.limit, 5000);
+  assert.deepEqual(output.problems, []);
+  assert.equal(
+    JSON.stringify(run).includes(githubToken),
+    false,
+    "The github check run must not echo the runtime token.",
+  );
+}
+
+async function verifyGithubLastRun(
+  binDefinition: BuiltinBinDefinition,
+  lastRunId: string,
+  baseUrl: string,
+): Promise<void> {
+  const detailResponse = await fetch(
+    `${baseUrl}/bins/${encodeURIComponent(binDefinition.binId)}`,
+  );
+  assert.equal(detailResponse.status, 200);
+  const details = (await detailResponse.json()) as BinDetails;
+  assert.equal(details.id, binDefinition.binId);
+  assert.ok(details.lastRun, `${binDefinition.binId} must expose lastRun.`);
+  assert.equal(details.lastRun.runId, lastRunId);
+  assert.equal(details.lastRun.action, "sync");
+  assert.equal(details.lastRun.status, "completed");
+  assert.equal(details.lastRun.triggerType, "manual");
+  assert.ok(details.lastRun.stopReasonCode);
+  assert.ok(Number.isFinite(Date.parse(details.lastRun.createdAt)));
+  assert.ok(details.lastRun.finishedAt !== undefined);
+
+  const listResponse = await fetch(`${baseUrl}/bins`);
+  assert.equal(listResponse.status, 200);
+  const list = (await listResponse.json()) as {
+    readonly bins: readonly BinDetails[];
+  };
+  const listed = list.bins.find((bin) => bin.id === binDefinition.binId);
+  assert.ok(listed);
+  assert.deepEqual(listed.lastRun, details.lastRun);
+}
+
+async function verifyGithubPersistentConfig(
+  binDefinition: BuiltinBinDefinition,
+  cli: Cli,
+  githubToken: string,
+): Promise<void> {
+  const details = data<BinDetails>(
+    await cli(["bin", "get", binDefinition.binId]),
+    "found",
+  );
+  assert.equal(details.binDefinitionId, "github");
+  const serializedConfig = JSON.stringify(details.config);
+  assert.match(serializedConfig, /"apiBaseUrl":"[^"]*\/github\/api"/u);
+  assert.match(serializedConfig, /"rawBaseUrl":"[^"]*\/github\/raw"/u);
+  assert.match(serializedConfig, /"orgs":\["example-org"\]/u);
+  assert.match(serializedConfig, /"releases":\["vllm-project\/vllm"\]/u);
+  assert.match(serializedConfig, /"commits":\[/u);
+  assert.match(serializedConfig, /"repository":"example-org\/example-repo"/u);
+  assert.match(serializedConfig, /"branch":"main"/u);
+  assert.match(serializedConfig, /"documents":\[/u);
+  assert.match(serializedConfig, /"path":"docs\/guide\.md"/u);
+  assert.equal(
+    JSON.stringify(details).includes(githubToken),
+    false,
+    "The github bin configuration and details must not contain the runtime token.",
+  );
+}
+
+async function verifyGithubRevisionComparison(
+  binId: string,
+  baselineItems: readonly CollectedItem[],
+  matched: ReadonlyMap<
+    ExpectedSyncedItem,
+    {
+      readonly itemId: string;
+      readonly revisionId: string;
+    }
+  >,
+  cli: Cli,
+): Promise<void> {
+  const documentExpectation = [...matched.keys()].find(
+    (item) => item.namespace === "github:document",
+  );
+  assert.ok(documentExpectation);
+  const documentMatch = matched.get(documentExpectation)!;
+  const baselineDocument = baselineItems.find(
+    (item) => item.namespace === "github:document",
+  );
+  assert.ok(baselineDocument);
+
+  const page = data<{
+    readonly results: readonly {
+      readonly itemId: string;
+      readonly matches: readonly {
+        readonly binId: string;
+        readonly revisionId: string;
+        readonly previousRevisionId: string | null;
+      }[];
+    }[];
+  }>(
+    await cli([
+      "archive",
+      "search",
+      "--query",
+      JSON.stringify({ bins: [binId], limit: 500 }),
+    ]),
+    "found",
+  );
+  assert.ok(
+    page.results.length > 0 && page.results.length <= 500,
+    "A limit: 500 search page must return between 1 and 500 results.",
+  );
+  const documentHit = page.results.find(
+    (result) => result.itemId === documentMatch.itemId,
+  );
+  assert.ok(documentHit);
+  const documentMatchView = documentHit.matches.find(
+    (match) =>
+      match.binId === binId && match.revisionId === documentMatch.revisionId,
+  );
+  assert.ok(documentMatchView);
+  assert.equal(
+    documentMatchView.previousRevisionId,
+    baselineDocument.revisionId,
+    "The revised document must point at its baseline revision.",
+  );
+
+  const item = await readItem(documentMatch.itemId, cli);
+  assert.equal(item.revisions.length, 2);
+  const baselineRevision = await readRevision(baselineDocument.revisionId, cli);
+  assert.match(
+    baselineRevision.state.body?.markdown ??
+      baselineRevision.state.body?.text ??
+      "",
+    /The baseline guide explains the archive pipeline/u,
+  );
+}
+
+async function verifyGithubBaselineItems(
+  binDefinition: BuiltinBinDefinition,
+  baselineItems: readonly CollectedItem[],
+  cli: Cli,
+): Promise<void> {
+  const expectedTitles = new Map<string, string>([
+    ["github:release", "vllm-project/vllm v0.9.0"],
+    [
+      "github:commit",
+      "example-org/example-repo@1111111: Initial archive pipeline",
+    ],
+    ["github:document", "example-org/example-repo (docs/guide.md)"],
+  ]);
+  assert.deepEqual(
+    baselineItems.map((item) => item.namespace).sort(),
+    [...expectedTitles.keys()].sort(),
+  );
+  for (const baseline of baselineItems) {
+    const item = await readItem(baseline.itemId, cli);
+    assert.equal(item.sourceKey.namespace, baseline.namespace);
+    assert.equal(item.sourceKey.key, baseline.key);
+    assert.equal(
+      currentView(item, binDefinition.binId).state.title,
+      expectedTitles.get(baseline.namespace),
+    );
+  }
+
+  const release = baselineItems.find(
+    (item) => item.namespace === "github:release",
+  )!;
+  const releaseItem = await readItem(release.itemId, cli);
+  const releaseState = currentView(releaseItem, binDefinition.binId).state;
+  assert.equal(releaseState.extensions.recordType, "release");
+  assert.equal(releaseState.extensions.tagName, "v0.9.0");
+  assert.equal(
+    (releaseState.extensions.releaseMeta as { releaseId?: unknown }).releaseId,
+    9001001,
+  );
+
+  const commit = baselineItems.find(
+    (item) => item.namespace === "github:commit",
+  )!;
+  const commitState = currentView(
+    await readItem(commit.itemId, cli),
+    binDefinition.binId,
+  ).state;
+  assert.equal(commitState.extensions.recordType, "commit");
+  assert.equal(commitState.extensions.commitSha, baselineCommitSha);
+  assert.doesNotMatch(
+    commitState.body?.markdown ?? "",
+    /fixture-patch-must-not-be-archived/u,
+  );
 }
 
 async function runBinDefinitionPostSyncChecks(options: {
@@ -555,9 +988,13 @@ async function runBinDefinitionPostSyncChecks(options: {
       readonly item: ArchiveItemRead;
     }
   >;
+  readonly baselineItems: readonly CollectedItem[];
+  readonly repeatedSyncRunId: string;
+  readonly baseUrl: string;
+  readonly githubToken: string;
   readonly cli: Cli;
 }): Promise<void> {
-  const { binDefinition, matchedItems, cli } = options;
+  const { binDefinition, matchedItems, baselineItems, cli } = options;
 
   if (binDefinition.binDefinitionId === "arxiv") {
     const entry = [...matchedItems.values()][0]!;
@@ -582,23 +1019,41 @@ async function runBinDefinitionPostSyncChecks(options: {
     return;
   }
 
-  if (binDefinition.binDefinitionId === "github-releases") {
-    const collectBaseline = await runAction(
-      binDefinition.binId,
-      "collect",
-      { tags: ["v0.9.0"] },
-      cli,
+  await verifyGithubLastRun(
+    binDefinition,
+    options.repeatedSyncRunId,
+    options.baseUrl,
+  );
+  await verifyGithubPersistentConfig(binDefinition, cli, options.githubToken);
+  await verifyGithubBaselineItems(binDefinition, baselineItems, cli);
+  await verifyGithubRevisionComparison(
+    binDefinition.binId,
+    baselineItems,
+    matchedItems,
+    cli,
+  );
+  for (const baseline of baselineItems) {
+    const archived = await readItem(baseline.itemId, cli);
+    assert.equal(
+      JSON.stringify(archived).includes(options.githubToken),
+      false,
+      "Archived GitHub items must not contain the runtime token.",
     );
-    const items = committedItems(collectBaseline);
-    assert.equal(items.length, 1);
-    const collected = await readItem(items[0]!.itemId, cli);
-    const state = currentView(collected, binDefinition.binId).state;
-    assert.equal(collected.sourceKey.namespace, "github-releases");
-    assert.equal(collected.sourceKey.key, "vllm-project/vllm#9001001");
-    assert.equal(state.title, "vLLM v0.9.0 Baseline");
-    assert.equal(state.extensions.tagName, "v0.9.0");
-    assert.equal(state.extensions.releaseId, 9001001);
   }
+  for (const entry of matchedItems.values()) {
+    assert.equal(
+      JSON.stringify(entry.item).includes(options.githubToken),
+      false,
+      "Archived GitHub views must not contain the runtime token.",
+    );
+    const revision = await readRevision(entry.revisionId, cli);
+    assert.equal(
+      JSON.stringify(revision).includes(options.githubToken),
+      false,
+      "Archived GitHub revisions must not contain the runtime token.",
+    );
+  }
+  await verifyGithubCheck(binDefinition, cli, options.githubToken);
 }
 
 async function runBuiltinBatch(
@@ -608,6 +1063,7 @@ async function runBuiltinBatch(
     readonly source: BuiltinSourceControl;
     readonly cli: Cli;
     readonly compose: Compose;
+    readonly githubToken: string;
     readonly fetchRegisteredBin: (
       baseUrl: string,
       binId: string,
@@ -659,7 +1115,7 @@ async function runBuiltinBatch(
       await options.waitForRuntime(options.baseUrl, binDefinition.binId);
     }
 
-    // Establish initial incremental baselines at v1 (0 archive commits expected).
+    // Establish initial incremental baselines at v1.
     await options.source.setBuiltinVersion(1);
     for (const binDefinition of batchBinDefinitions) {
       const baseline = await runAction(
@@ -668,10 +1124,26 @@ async function runBuiltinBatch(
         binDefinition.syncParams,
         options.cli,
       );
+      const expectedBaselineCommits =
+        binDefinition.binDefinitionId === "github" ? 1 : 0;
       assert.equal(
         committedItems(baseline).length,
-        0,
-        `${binDefinition.binId} baseline sync should commit 0 items.`,
+        expectedBaselineCommits,
+        `${binDefinition.binId} baseline sync should commit ${String(expectedBaselineCommits)} items.`,
+      );
+    }
+
+    // Explicitly archive the baseline material that the revision comparison
+    // needs before the fixture advances to v2.
+    const baselineItemsByDefinition = new Map<
+      BuiltinBinDefinitionId,
+      readonly CollectedItem[]
+    >();
+    for (const binDefinition of batchBinDefinitions) {
+      if (binDefinition.baselineCollect === undefined) continue;
+      baselineItemsByDefinition.set(
+        binDefinition.binDefinitionId,
+        await collectBaselineItems(binDefinition, options.cli),
       );
     }
 
@@ -679,7 +1151,12 @@ async function runBuiltinBatch(
     // relations, resources, unchanged re-sync, and archive search + batch-read.
     await options.source.setBuiltinVersion(2);
     for (const binDefinition of batchBinDefinitions) {
-      const expected = expectedSyncedItems(binDefinition.binDefinitionId);
+      const baselineItems =
+        baselineItemsByDefinition.get(binDefinition.binDefinitionId) ?? [];
+      const expected = expectedSyncedItems(
+        binDefinition.binDefinitionId,
+        baselineItems,
+      );
       const synced = await runAction(
         binDefinition.binId,
         "sync",
@@ -727,7 +1204,7 @@ async function runBuiltinBatch(
         assert.equal(view.revisionId, hit.commit.revisionId);
         assert.equal(view.state.title, spec.title);
         spec.verifyState(view.state, options.source.baseUrl);
-        if (spec.expectPdfResource) {
+        if (spec.expectResource) {
           assert.ok(
             (hit.revision.state.resources?.length ?? 0) > 0,
             `${binDefinition.binId} missing uploaded resource on revision ${hit.commit.revisionId}.`,
@@ -763,7 +1240,10 @@ async function runBuiltinBatch(
             bodyPattern: spec.bodyPattern,
             sourcePublishedAt: currentView(entry.item, binDefinition.binId)
               .state.sourcePublishedAt,
-            ...(spec.expectPdfResource ? { expectPdfResource: true } : {}),
+            ...(spec.expectResource ? { expectResource: true } : {}),
+            ...("previousRevisionId" in spec
+              ? { previousRevisionId: spec.previousRevisionId }
+              : {}),
           };
         }),
         options.cli,
@@ -772,6 +1252,10 @@ async function runBuiltinBatch(
       await runBinDefinitionPostSyncChecks({
         binDefinition,
         matchedItems: matched,
+        baselineItems,
+        repeatedSyncRunId: repeatedSync.runId,
+        baseUrl: options.baseUrl,
+        githubToken: options.githubToken,
         cli: options.cli,
       });
     }
@@ -780,12 +1264,16 @@ async function runBuiltinBatch(
   }
 }
 
-/** Runs the formal CLI/runtime/archive journey for the public example binDefinitions (`arxiv`, `github-releases`). */
+/**
+ * Runs the formal CLI/runtime/archive journey for the public example bin
+ * definitions (`arxiv`, `github`).
+ */
 export async function runBuiltinBinsJourney(options: {
   readonly baseUrl: string;
   readonly source: BuiltinSourceControl;
   readonly cli: Cli;
   readonly compose: Compose;
+  readonly githubToken: string;
   readonly fetchRegisteredBin: (
     baseUrl: string,
     binId: string,
@@ -796,17 +1284,30 @@ export async function runBuiltinBinsJourney(options: {
   try {
     await runBuiltinBatch(builtinBinDefinitions, options);
 
-    const requestPaths = new Set(
-      (await options.source.requests()).map(({ path }) => path),
-    );
+    const requests = await options.source.requests();
+    const requestPaths = new Set(requests.map(({ path }) => path));
     for (const requiredPath of [
       "/arxiv/rss/cs.AI",
       "/abs/2611.00456",
       "/html/2611.00456v1",
       "/pdf/2611.00456v1",
-      "/github-releases/vllm-project/vllm/releases.atom",
-      "/github-releases/api/repos/vllm-project/vllm/releases/tags/v0.9.1",
-      "/github-releases/api/repos/vllm-project/vllm/releases/tags/v0.9.0",
+      "/github/api/rate_limit",
+      "/github/api/orgs/example-org",
+      "/github/api/orgs/example-org/repos",
+      "/github/api/repos/example-org/example-repo/readme",
+      "/github/api/repos/example-org/new-repo/readme",
+      "/github/api/repos/vllm-project/vllm/releases",
+      "/github/api/repos/vllm-project/vllm/releases/tags/v0.9.0",
+      "/github/api/repos/example-org/example-repo/commits",
+      `/github/api/repos/example-org/example-repo/commits/${baselineCommitSha}`,
+      `/github/api/repos/example-org/example-repo/commits/${newCommitSha}`,
+      "/github/api/repos/example-org/example-repo/contents/docs/guide.md",
+      "/github/raw/example-org/example-repo/main/assets/architecture.png",
+      "/github/raw/example-org/example-repo/main/images/banner.png",
+      "/github/raw/example-org/example-repo/main/docs/images/guide.png",
+      "/github/raw/example-org/new-repo/main/assets/diagram.png",
+      "/github/raw/vllm-project/vllm/v0.9.1/charts/benchmark.png",
+      "/external/logo.png",
     ]) {
       assert.ok(
         requestPaths.has(requiredPath),
@@ -814,8 +1315,43 @@ export async function runBuiltinBinsJourney(options: {
       );
     }
 
+    const badgeRequests = requests.filter(({ path }) =>
+      path.endsWith("/badge.svg"),
+    );
+    assert.deepEqual(
+      badgeRequests,
+      [],
+      "Dynamic badge images must be stripped before any download request.",
+    );
+
+    for (const request of requests) {
+      if (request.path.startsWith("/github/")) {
+        assert.equal(
+          request.authorized,
+          true,
+          `GitHub API or raw request ${request.path} must carry authorization.`,
+        );
+      }
+      assert.equal(
+        request.path.includes(options.githubToken),
+        false,
+        `The runtime token leaked into the request path ${request.path}.`,
+      );
+    }
+    const externalMediaRequests = requests.filter(
+      ({ path }) => path === "/external/logo.png",
+    );
+    assert.ok(externalMediaRequests.length > 0);
+    for (const request of externalMediaRequests) {
+      assert.equal(
+        request.authorized,
+        false,
+        "Media from a non-GitHub origin must not receive the authorization header.",
+      );
+    }
+
     process.stdout.write(
-      "Public example bin definitions (arxiv, github-releases) passed real runtime, CLI sync/collect, PDF/metadata verification, and archive search/batch-read.\n",
+      "Public example bin definitions (arxiv, github) passed real runtime, CLI sync/collect/check, media, revision comparison, last-run facts, and archive search/batch-read.\n",
     );
   } finally {
     await options.source.setBuiltinVersion(1);

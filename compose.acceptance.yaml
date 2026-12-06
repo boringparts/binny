@@ -116,6 +116,12 @@ services:
       - scripts/binny-e2e-rss-source.ts
     environment:
       BINNY_RSS_SOURCE_PORT: 8081
+    networks:
+      default:
+        # Second origin for the same fixture container. Media fetched from this
+        # origin must not receive the GitHub authorization header.
+        aliases:
+          - external-media.test
     restart: unless-stopped
 
   runtime-one:
@@ -285,18 +291,20 @@ services:
       io.binny.managed-runtime: "true"
     restart: unless-stopped
 
-  runtime-builtin-github-releases:
-    image: ${BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:-binny/bin-github-releases:test}
+  runtime-builtin-github:
+    image: ${BINNY_BUILTIN_GITHUB_IMAGE:-binny/bin-github:test}
     profiles: [binny-builtins]
     depends_on:
       server:
         condition: service_started
     environment:
       BINNY_API_URL: http://server:3000
-      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-github-releases:8080
-      BINNY_BIN_ID: binny-builtin-github-releases
+      BINNY_RUNTIME_CONTROL_URL: http://runtime-builtin-github:8080
+      BINNY_BIN_ID: binny-builtin-github
       BINNY_RUNTIME_PORT: 8080
       BINNY_RUNTIME_ENVIRONMENT: lightweight
+      # Test-only token passed through to the github runtime for the acceptance journey.
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     labels:
       io.binny.managed-runtime: "true"
     restart: unless-stopped

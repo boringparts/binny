@@ -26,7 +26,7 @@ const expectedDefaultTargets = [
   "bin-browser-session-fixture",
   "bin-rss",
   "bin-arxiv",
-  "bin-github-releases",
+  "bin-github",
 ] as const;
 
 const expectedPublicTargets = [
@@ -34,7 +34,7 @@ const expectedPublicTargets = [
   "public-runtime-lightweight",
   "public-runtime-browser",
   "public-bin-rss",
-  "public-bin-github-releases",
+  "public-bin-github",
   "public-bin-arxiv",
 ] as const;
 
@@ -147,11 +147,11 @@ void describe("Buildx Bake base image contexts", () => {
         const extraContexts: Record<string, string> =
           targetName === "bin-rss" ||
           targetName === "bin-arxiv" ||
-          targetName === "bin-github-releases"
+          targetName === "bin-github"
             ? { "runtime-lightweight": "target:runtime-lightweight" }
             : targetName === "public-bin-rss" ||
                 targetName === "public-bin-arxiv" ||
-                targetName === "public-bin-github-releases"
+                targetName === "public-bin-github"
               ? { "runtime-lightweight": "target:public-runtime-lightweight" }
               : {};
         assert.deepEqual(
@@ -190,7 +190,7 @@ void describe("Buildx Bake base image contexts", () => {
           cwd: tempDirectory,
           env: {
             ...process.env,
-            BINNY_PUBLIC_VERSION: "0.5.0",
+            BINNY_PUBLIC_VERSION: "0.6.0",
             BINNY_PUBLIC_LATEST: "true",
           },
           encoding: "utf8",
@@ -209,7 +209,7 @@ void describe("Buildx Bake base image contexts", () => {
         "public-runtime-lightweight": "binny-runtime-lightweight",
         "public-runtime-browser": "binny-runtime-browser",
         "public-bin-rss": "binny-bin-rss",
-        "public-bin-github-releases": "binny-bin-github-releases",
+        "public-bin-github": "binny-bin-github",
         "public-bin-arxiv": "binny-bin-arxiv",
       } as const;
       for (const [targetName, imageName] of Object.entries(
@@ -218,7 +218,7 @@ void describe("Buildx Bake base image contexts", () => {
         const target: unknown = publicPrinted.target[targetName];
         assert.ok(isRecord(target));
         assert.deepEqual(target.tags, [
-          `ghcr.io/boringparts/${imageName}:0.5.0`,
+          `ghcr.io/boringparts/${imageName}:0.6.0`,
           `ghcr.io/boringparts/${imageName}:latest`,
         ]);
       }
