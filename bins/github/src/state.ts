@@ -21,6 +21,9 @@ const pendingEmptyRepoRecordSchema = z
   })
   .strict();
 
+// `archivedRepos` also carries repositories recorded by the baseline scan. The
+// baseline only marks existing repositories as already seen; it never archives
+// them (ADR-0013). Explicit collect handles intentional backfill.
 const orgScopeStateSchema = z
   .object({
     initializedAt: z.string().min(1),

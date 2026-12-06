@@ -17,6 +17,7 @@ import {
 type CommitFixture = {
   readonly sha: string;
   readonly message: string;
+  readonly omitHtmlUrl?: boolean;
   readonly parents?: readonly string[];
   readonly authorDate?: string;
   readonly committerDate?: string;
@@ -72,7 +73,9 @@ function commitPayload(
   const authorDate = fixture.authorDate ?? "2026-11-01T10:00:00Z";
   const base = {
     sha: fixture.sha,
-    html_url: commitHtmlUrl(repository, fixture.sha),
+    ...(fixture.omitHtmlUrl === true
+      ? {}
+      : { html_url: commitHtmlUrl(repository, fixture.sha) }),
     parents: (fixture.parents ?? []).map((sha) => ({ sha })),
     commit: {
       message: fixture.message,
@@ -572,6 +575,191 @@ void describe("github commits scope", () => {
         ),
         false,
       );
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("keeps the commit head at the latest contiguous success when a bounded catch-up fails", async () => {
+    const repository = "acme/fail-gap";
+    const baselineSha = "c100000000000000000000000000000000000000";
+    const olderNewSha = "c200000000000000000000000000000000000000";
+    const failedSha = "c300000000000000000000000000000000000000";
+    const fixtures = new Map<string, CommitFixture>([
+      [
+        baselineSha,
+        {
+          sha: baselineSha,
+          message: "chore: baseline",
+          authorDate: "2026-11-01T10:00:00Z",
+        },
+      ],
+      [
+        olderNewSha,
+        {
+          sha: olderNewSha,
+          message: "feat: older new commit",
+          parents: [baselineSha],
+          authorDate: "2026-11-02T10:00:00Z",
+        },
+      ],
+      [
+        failedSha,
+        {
+          sha: failedSha,
+          message: "feat: newer failing commit",
+          parents: [olderNewSha],
+          authorDate: "2026-11-03T10:00:00Z",
+        },
+      ],
+    ]);
+    let phase: 1 | 2 = 1;
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === `/api/repos/${repository}`) {
+        jsonResponse(response, 200, {
+          full_name: repository,
+          default_branch: "main",
+        });
+        return;
+      }
+      if (url.pathname === `/api/repos/${repository}/commits`) {
+        const items =
+          phase === 1 ? [baselineSha] : [failedSha, olderNewSha, baselineSha];
+        jsonResponse(
+          response,
+          200,
+          items.map((sha) =>
+            commitPayload(repository, fixtures.get(sha)!, false),
+          ),
+        );
+        return;
+      }
+      if (url.pathname === `/api/repos/${repository}/commits/${failedSha}`) {
+        textResponse(response, 502, "upstream failure");
+        return;
+      }
+      const sha = url.pathname.split("/").at(-1) ?? "";
+      const fixture = fixtures.get(sha);
+      if (
+        fixture !== undefined &&
+        url.pathname.startsWith(`/api/repos/${repository}/commits/`)
+      ) {
+        jsonResponse(response, 200, commitPayload(repository, fixture, true));
+        return;
+      }
+      textResponse(response, 404, "");
+    });
+
+    try {
+      const rawConfig = config(server, {
+        commits: [{ repository, maxCommitsPerSync: 2 }],
+      });
+      const baseline = createHarness({ rawConfig });
+      await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+
+      phase = 2;
+      const incremental = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      await assert.rejects(
+        () =>
+          withToken("ghp_token", () =>
+            binDefinition.actions.sync.execute(incremental.context, {}),
+          ),
+        (error: unknown) => {
+          assert.ok(isBinActionError(error));
+          assert.equal(error.failure.code, "github_collection_incomplete");
+          assert.deepEqual(error.completedScopes, []);
+          return true;
+        },
+      );
+      assert.deepEqual(
+        incremental.submissions
+          .flatMap((submission) => submission.items)
+          .map((item) => item.sourceKey.key),
+        [`${repository}@${olderNewSha}`],
+      );
+      const state = incremental.getState() as {
+        commits: Record<string, { headSha: string | null }>;
+      };
+      assert.equal(state.commits[`${repository}@*`]?.headSha, olderNewSha);
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("does not report a gap when an empty-branch baseline later scans to genesis", async () => {
+    const repository = "acme/empty-base";
+    const firstCommit = "b100000000000000000000000000000000000000";
+    const fixture: CommitFixture = {
+      sha: firstCommit,
+      message: "feat: first commit",
+      omitHtmlUrl: true,
+      authorDate: "2026-11-05T10:00:00Z",
+    };
+    let phase: 1 | 2 = 1;
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === `/api/repos/${repository}`) {
+        jsonResponse(response, 200, {
+          full_name: repository,
+          default_branch: "main",
+        });
+        return;
+      }
+      if (url.pathname === `/api/repos/${repository}/commits`) {
+        if (phase === 1) {
+          jsonResponse(response, 409, { message: "Git Repository is empty." });
+          return;
+        }
+        jsonResponse(response, 200, [
+          commitPayload(repository, fixture, false),
+        ]);
+        return;
+      }
+      if (url.pathname === `/api/repos/${repository}/commits/${firstCommit}`) {
+        jsonResponse(response, 200, commitPayload(repository, fixture, true));
+        return;
+      }
+      textResponse(response, 404, "");
+    });
+
+    try {
+      const rawConfig = config(server, { commits: [repository] });
+      const baseline = createHarness({ rawConfig });
+      const baselineResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      assert.equal(baselineResult.archivedCount, 0);
+      assert.equal(baselineResult.unconfirmedGaps, undefined);
+      const baselineState = baseline.getState() as {
+        commits: Record<string, { headSha: string | null }>;
+      };
+      assert.equal(baselineState.commits[`${repository}@*`]?.headSha, null);
+
+      phase = 2;
+      const incremental = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      const result = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(incremental.context, {}),
+      );
+      assert.equal(result.archivedCount, 1);
+      assert.equal(result.unconfirmedGaps, undefined);
+      assert.deepEqual(result.completedScopes, [`commits:${repository}`]);
+      assert.equal(
+        incremental.submissions[0]?.items[0]?.extensions.htmlUrl,
+        `${server.base}/${repository}/commit/${firstCommit}`,
+      );
+      const state = incremental.getState() as {
+        commits: Record<string, { headSha: string | null }>;
+      };
+      assert.equal(state.commits[`${repository}@*`]?.headSha, firstCommit);
     } finally {
       await server.close();
     }
@@ -1180,9 +1368,14 @@ void describe("github collection closure", () => {
         (error: unknown) => {
           assert.ok(isBinActionError(error));
           assert.equal(error.failure.code, "github_collection_incomplete");
-          assert.deepEqual(error.completedScopes, [
-            `documents:${partialRepository}:${partialPath}`,
-          ]);
+          assert.deepEqual(error.completedScopes, []);
+          assert.match(
+            error.failure.impact,
+            new RegExp(
+              `Affected targets: documents:${partialRepository}:${partialPath}`,
+              "u",
+            ),
+          );
           assert.match(error.failure.message, /missing\.png/u);
           return true;
         },
@@ -1201,31 +1394,56 @@ void describe("github collection closure", () => {
       );
 
       mediaAvailable = true;
-      const retried = createHarness({
+      const unchangedPartial = createHarness({
         rawConfig: partialConfig,
         storedState: partial.getState(),
       });
-      const retriedResult = await withToken("ghp_token", () =>
-        binDefinition.actions.sync.execute(retried.context, {}),
+      const unchangedPartialResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(unchangedPartial.context, {}),
       );
-      assert.equal(retriedResult.archivedCount, 1);
-      assert.equal(retried.submissions.length, 1);
-      assert.equal(
-        retried.submissions[0]?.items[0]?.capture.completeness,
-        "complete",
-      );
-      const retriedState = retried.getState() as {
+      assert.equal(unchangedPartialResult.archivedCount, 0);
+      assert.deepEqual(unchangedPartialResult.completedScopes, [
+        `documents:${partialRepository}:${partialPath}`,
+      ]);
+      assert.equal(unchangedPartial.submissions.length, 0);
+      const unchangedState = unchangedPartial.getState() as {
         documents: Record<string, { completeness: string }>;
       };
       assert.equal(
-        retriedState.documents[`${partialRepository}:*:${partialPath}`]
+        unchangedState.documents[`${partialRepository}:*:${partialPath}`]
+          ?.completeness,
+        "partial",
+      );
+
+      const collected = createHarness({
+        rawConfig: partialConfig,
+        storedState: unchangedPartial.getState(),
+      });
+      const collectedResult = await withToken("ghp_token", () =>
+        binDefinition.actions.collect.execute(collected.context, {
+          documents: {
+            targets: [{ repository: partialRepository, path: partialPath }],
+          },
+        }),
+      );
+      assert.equal(collectedResult.archivedCount, 1);
+      assert.equal(collected.submissions.length, 1);
+      assert.equal(
+        collected.submissions[0]?.items[0]?.capture.completeness,
+        "complete",
+      );
+      const collectedState = collected.getState() as {
+        documents: Record<string, { completeness: string }>;
+      };
+      assert.equal(
+        collectedState.documents[`${partialRepository}:*:${partialPath}`]
           ?.completeness,
         "complete",
       );
 
       const finalSync = createHarness({
         rawConfig: partialConfig,
-        storedState: retried.getState(),
+        storedState: collected.getState(),
       });
       const finalResult = await withToken("ghp_token", () =>
         binDefinition.actions.sync.execute(finalSync.context, {}),

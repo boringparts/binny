@@ -256,18 +256,20 @@ export function createGitHubClient(input: {
     accept: string,
     stage: string,
   ): Promise<Response> => {
-    const admission = admissionFor(url, source);
-    const shouldAuthorize = (() => {
-      const origin = new URL(url).origin;
-      return origin === apiOrigin || origin === rawOrigin;
-    })();
+    const origin = new URL(url).origin;
+    // Third-party image hosts share the request path but not GitHub's
+    // credentials, cooldown group, or API version header.
+    const isGitHubOrigin = origin === apiOrigin || origin === rawOrigin;
+    const admission = isGitHubOrigin ? admissionFor(url, source) : undefined;
     const headers: Record<string, string> = {
       accept,
       "user-agent": "binny-github/0.1.0",
-      "x-github-api-version": "2022-11-28",
     };
-    if (shouldAuthorize && auth.mode === "token") {
-      headers.authorization = auth.authorizationHeader;
+    if (isGitHubOrigin) {
+      headers["x-github-api-version"] = "2022-11-28";
+      if (auth.mode === "token") {
+        headers.authorization = auth.authorizationHeader;
+      }
     }
 
     for (let attempt = 0; ; attempt += 1) {

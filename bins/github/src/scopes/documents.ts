@@ -10,7 +10,7 @@ import {
   uploadGitHubMedia,
 } from "../markdown-media.ts";
 import type { CollectionProblem } from "../problems.ts";
-import { problemFromError } from "../problems.ts";
+import { hasScopeFailure, problemFromError } from "../problems.ts";
 import {
   encodeRepositoryPath,
   repositoryFromHtmlUrl,
@@ -284,9 +284,10 @@ async function archiveCurrentDocument(input: {
   readonly branch: string;
   readonly scope: string;
   readonly stateKey: string;
-}): Promise<boolean> {
+}): Promise<{ readonly archived: boolean; readonly completed: boolean }> {
   const { collection } = input;
   const { context, client, state, problems } = collection;
+  const problemStart = problems.length;
   try {
     const snapshot = await fetchDocument({
       client,
@@ -303,7 +304,7 @@ async function archiveCurrentDocument(input: {
         ),
         message: `Document ${input.path} was not found in ${input.repository} on ${input.branch}.`,
       });
-      return false;
+      return { archived: false, completed: false };
     }
     const canonicalRepository = repositoryFromHtmlUrl(
       snapshot.htmlUrl,
@@ -335,7 +336,10 @@ async function archiveCurrentDocument(input: {
       completeness,
     };
     await saveGitHubState(context, state);
-    return true;
+    return {
+      archived: true,
+      completed: !hasScopeFailure(problems, problemStart, input.scope),
+    };
   } catch (error) {
     if (context.signal.aborted) throw context.signal.reason ?? error;
     problems.push(
@@ -349,7 +353,7 @@ async function archiveCurrentDocument(input: {
         sanitize: (message) => client.sanitize(message),
       }),
     );
-    return false;
+    return { archived: false, completed: false };
   }
 }
 
@@ -359,6 +363,7 @@ async function syncRepositoryDocument(
 ): Promise<number> {
   const { context, client, state, problems } = input;
   const scope = documentScope(target.repository, target.path);
+  const problemStart = problems.length;
   const stateKey = documentStateKey(
     target.repository,
     target.branch,
@@ -490,10 +495,9 @@ async function syncRepositoryDocument(
     return 0;
   }
 
-  if (
-    snapshot.blobSha === existing.blobSha &&
-    existing.completeness === "complete"
-  ) {
+  if (snapshot.blobSha === existing.blobSha) {
+    // ADR-0013: an unchanged document is not re-fetched even when its previous
+    // capture was partial. Explicit collect can fill the missing media.
     input.completedScopes.push(scope);
     return 0;
   }
@@ -512,11 +516,11 @@ async function syncRepositoryDocument(
 
   if (
     snapshot.blobSha !== existing.blobSha &&
-    prepared.substantiveHash === existing.substantiveHash &&
-    existing.completeness === "complete"
+    prepared.substantiveHash === existing.substantiveHash
   ) {
     // Display-only image parameters or whitespace changed the Git blob but not
     // the archived substance, so no media download or new version is needed.
+    // This also covers a previously partial capture that did not change.
     existing.blobSha = snapshot.blobSha;
     await saveGitHubState(context, state);
     input.completedScopes.push(scope);
@@ -541,7 +545,9 @@ async function syncRepositoryDocument(
       scopeState.completeness = completeness;
     }
     await saveGitHubState(context, state);
-    input.completedScopes.push(scope);
+    if (!hasScopeFailure(problems, problemStart, scope)) {
+      input.completedScopes.push(scope);
+    }
     return 1;
   } catch (error) {
     if (context.signal.aborted) throw context.signal.reason ?? error;
@@ -636,8 +642,10 @@ export async function collectDocuments(
       scope,
       stateKey,
     });
-    if (archived) {
+    if (archived.archived) {
       archivedCount += 1;
+    }
+    if (archived.completed) {
       input.completedScopes.push(scope);
     }
   }

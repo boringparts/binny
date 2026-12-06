@@ -8,7 +8,7 @@ import type { GitHubBinConfig } from "../config.ts";
 import { parseGitHubReleaseUrl, parseRepositoryText } from "../config.ts";
 import { prepareGitHubMarkdown, uploadGitHubMedia } from "../markdown-media.ts";
 import type { CollectionProblem, UnconfirmedGap } from "../problems.ts";
-import { problemFromError } from "../problems.ts";
+import { hasScopeFailure, problemFromError } from "../problems.ts";
 import type { GitHubPersistentState } from "../state.ts";
 import { saveGitHubState } from "../state.ts";
 import { instantSourceTime } from "../time.ts";
@@ -308,7 +308,7 @@ async function submitCandidate(input: {
   readonly repository: string;
   readonly problems: CollectionProblem[];
   readonly scopeState: GitHubPersistentState["releases"][string];
-}): Promise<boolean> {
+}): Promise<{ readonly archived: boolean; readonly completed: boolean }> {
   try {
     const completeness = await submitRelease({
       context: input.context,
@@ -323,7 +323,7 @@ async function submitCandidate(input: {
       completeness,
     };
     await saveGitHubState(input.context, input.state);
-    return true;
+    return { archived: true, completed: completeness === "complete" };
   } catch (error) {
     if (input.context.signal.aborted)
       throw input.context.signal.reason ?? error;
@@ -336,7 +336,7 @@ async function submitCandidate(input: {
         sanitize: (message) => input.client.sanitize(message),
       }),
     );
-    return false;
+    return { archived: false, completed: false };
   }
 }
 
@@ -395,11 +395,13 @@ async function syncRepositoryReleases(
   }
 
   const scopeState = existing;
+  const problemStart = problems.length;
   const candidates: GitHubRelease[] = [];
   const unconfirmedGaps: UnconfirmedGap[] = [];
   let anchorReached = false;
   let pageFailure = false;
   let oldestSeen: number | undefined;
+  let newestSeen: number | undefined;
   let hasMore = false;
   let scannedPages = 0;
 
@@ -434,6 +436,7 @@ async function syncRepositoryReleases(
     }
     scannedPages = pageNumber;
     oldestSeen = page.at(-1)?.id ?? oldestSeen;
+    if (pageNumber === 1) newestSeen = page[0]?.id ?? newestSeen;
     for (const release of page) {
       const known = scopeState.knownReleases[String(release.id)];
       if (release.id === scopeState.anchorReleaseId) {
@@ -488,8 +491,9 @@ async function syncRepositoryReleases(
   });
 
   let archivedCount = 0;
+  let candidateFailures = 0;
   for (const release of candidates) {
-    const archived = await submitCandidate({
+    const result = await submitCandidate({
       context,
       config: input.config,
       client,
@@ -499,17 +503,28 @@ async function syncRepositoryReleases(
       problems,
       scopeState,
     });
-    if (archived) archivedCount += 1;
+    if (result.archived) archivedCount += 1;
+    if (!result.completed) candidateFailures += 1;
   }
 
-  if (!pageFailure) {
+  if (!pageFailure && candidateFailures === 0) {
     if (anchorReached) {
-      // Keep the configured anchor so future runs stop at the same boundary.
+      // Bound the next scan at the newest release only after every release above
+      // the previous anchor was archived without media or archive failures.
+      if (
+        newestSeen !== undefined &&
+        (scopeState.anchorReleaseId === null ||
+          newestSeen > scopeState.anchorReleaseId)
+      ) {
+        scopeState.anchorReleaseId = newestSeen;
+      }
     } else if (oldestSeen !== undefined) {
       scopeState.anchorReleaseId = oldestSeen;
     }
     await saveGitHubState(context, state);
-    input.completedScopes.push(scope);
+    if (!hasScopeFailure(problems, problemStart, scope)) {
+      input.completedScopes.push(scope);
+    }
   } else {
     await saveGitHubState(context, state);
   }
@@ -611,6 +626,7 @@ export async function collectReleases(
   let archivedCount = 0;
   for (const target of targets.values()) {
     const scope = `releases:${target.repository}`;
+    const problemStart = problems.length;
     const includePrereleases = includeFor(target.repository);
     const releases: GitHubRelease[] = [];
     let failed = false;
@@ -717,9 +733,12 @@ export async function collectReleases(
         problems,
         scopeState,
       });
-      if (archived) archivedCount += 1;
+      if (archived.archived) archivedCount += 1;
+      if (!archived.completed) failed = true;
     }
-    if (!failed) input.completedScopes.push(scope);
+    if (!failed && !hasScopeFailure(problems, problemStart, scope)) {
+      input.completedScopes.push(scope);
+    }
   }
 
   return { archivedCount };

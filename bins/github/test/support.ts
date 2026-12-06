@@ -29,6 +29,7 @@ export type RequestRecord = {
   readonly method: string;
   readonly path: string;
   readonly authorization: string | undefined;
+  readonly apiVersion: string | undefined;
 };
 
 export type TestServer = {
@@ -43,10 +44,14 @@ export async function startServer(
 ): Promise<TestServer> {
   const requests: RequestRecord[] = [];
   const server = createServer((request, response) => {
+    const apiVersion = request.headers["x-github-api-version"];
     requests.push({
       method: request.method ?? "GET",
       path: request.url ?? "/",
       authorization: request.headers.authorization,
+      apiVersion: Array.isArray(apiVersion)
+        ? apiVersion.join(", ")
+        : apiVersion,
     });
     handler(request, response);
   });

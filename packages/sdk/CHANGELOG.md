@@ -17,4 +17,4 @@
 
 ## 0.5.0
 
-The first published authoring SDK release provides `defineBin`, `defineBinAction`, `createBinContext`, `parseBinInput`, `binManifest`, and `binActionError` for building bin definitions. It also includes helpers for archive bodies, resources, media, source times, and browser access.
+The first published authoring SDK release provides `defineSourceAdapter`, `defineSourceAdapterAction`, `createSourceAdapterContext`, `parseSourceAdapterInput`, `sourceAdapterManifest`, and `sourceAdapterActionError` for building source adapters. It also includes helpers for archive bodies, resources, media, source times, and browser access. The `0.6.0` release renamed these authoring interfaces to the bin-definition vocabulary without compatibility aliases.

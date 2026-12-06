@@ -1124,12 +1124,10 @@ async function runBuiltinBatch(
         binDefinition.syncParams,
         options.cli,
       );
-      const expectedBaselineCommits =
-        binDefinition.binDefinitionId === "github" ? 1 : 0;
       assert.equal(
         committedItems(baseline).length,
-        expectedBaselineCommits,
-        `${binDefinition.binId} baseline sync should commit ${String(expectedBaselineCommits)} items.`,
+        0,
+        `${binDefinition.binId} baseline sync must not archive existing items.`,
       );
     }
 
@@ -1294,7 +1292,6 @@ export async function runBuiltinBinsJourney(options: {
       "/github/api/rate_limit",
       "/github/api/orgs/example-org",
       "/github/api/orgs/example-org/repos",
-      "/github/api/repos/example-org/example-repo/readme",
       "/github/api/repos/example-org/new-repo/readme",
       "/github/api/repos/vllm-project/vllm/releases",
       "/github/api/repos/vllm-project/vllm/releases/tags/v0.9.0",
@@ -1302,8 +1299,6 @@ export async function runBuiltinBinsJourney(options: {
       `/github/api/repos/example-org/example-repo/commits/${baselineCommitSha}`,
       `/github/api/repos/example-org/example-repo/commits/${newCommitSha}`,
       "/github/api/repos/example-org/example-repo/contents/docs/guide.md",
-      "/github/raw/example-org/example-repo/main/assets/architecture.png",
-      "/github/raw/example-org/example-repo/main/images/banner.png",
       "/github/raw/example-org/example-repo/main/docs/images/guide.png",
       "/github/raw/example-org/new-repo/main/assets/diagram.png",
       "/github/raw/vllm-project/vllm/v0.9.1/charts/benchmark.png",

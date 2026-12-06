@@ -49,6 +49,63 @@ function parseUrl(value: string): URL | undefined {
   }
 }
 
+type MarkdownPart = {
+  readonly fenced: boolean;
+  readonly text: string;
+};
+
+/**
+ * Splits Markdown into prose and fenced-code parts. Transformations that target
+ * badges or media links must leave fenced code byte-for-byte unchanged.
+ */
+function splitFencedCodeParts(markdown: string): MarkdownPart[] {
+  const parts: MarkdownPart[] = [];
+  const lines = markdown.split("\n");
+  let buffer: string[] = [];
+  let fence: { readonly marker: string; readonly length: number } | undefined;
+
+  const flush = (fenced: boolean): void => {
+    if (buffer.length === 0) return;
+    parts.push({ fenced, text: buffer.join("") });
+    buffer = [];
+  };
+
+  for (const [index, line] of lines.entries()) {
+    const lineText = index === lines.length - 1 ? line : `${line}\n`;
+    if (fence === undefined) {
+      const opening = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+      if (opening !== null) {
+        flush(false);
+        fence = { marker: opening[1]![0]!, length: opening[1]!.length };
+      }
+      buffer.push(lineText);
+      continue;
+    }
+
+    buffer.push(lineText);
+    const closing = /^ {0,3}(`{3,}|~{3,})\s*$/u.exec(line);
+    if (
+      closing !== null &&
+      closing[1]![0] === fence.marker &&
+      closing[1]!.length >= fence.length
+    ) {
+      fence = undefined;
+      flush(true);
+    }
+  }
+  if (buffer.length > 0) flush(fence !== undefined);
+  return parts;
+}
+
+function transformMarkdownProse(
+  markdown: string,
+  transform: (prose: string) => string,
+): string {
+  return splitFencedCodeParts(markdown)
+    .map((part) => (part.fenced ? part.text : transform(part.text)))
+    .join("");
+}
+
 function parseBadgeUrl(value: string): URL | undefined {
   const direct = parseUrl(value);
   if (direct !== undefined) return direct;
@@ -103,6 +160,10 @@ function htmlAttribute(attributes: string, name: string): string | undefined {
  * meaningful text link while standalone badge images disappear entirely.
  */
 export function stripDynamicBadgeMarkup(markdown: string): string {
+  return transformMarkdownProse(markdown, stripDynamicBadgeProse);
+}
+
+function stripDynamicBadgeProse(markdown: string): string {
   let result = markdown.replace(
     /<a\b([^>]*)>([\s\S]*?)<\/a>/giu,
     (match, attributes: string, content: string) => {
@@ -258,11 +319,40 @@ export function rewriteGitHubMarkdownMediaUrls(
     input.repo,
     input.ref,
   );
-  const directory =
+  const directorySegments =
     input.path === undefined
-      ? ""
-      : input.path.split("/").slice(0, -1).join("/");
-  const documentDirectoryUrl = `${rawRoot}${directory.length === 0 ? "" : `${directory}/`}`;
+      ? []
+      : input.path.split("/").slice(0, -1).filter(Boolean);
+
+  /**
+   * Resolves a repository-relative path and clamps excess `..` segments at the
+   * repository ref root, so a document cannot escape `/<owner>/<repo>/<ref>/`.
+   */
+  const resolveRelative = (value: string, fromRoot: boolean): string => {
+    const suffixIndex = value.search(/[?#]/u);
+    const pathPart = suffixIndex === -1 ? value : value.slice(0, suffixIndex);
+    const suffix = suffixIndex === -1 ? "" : value.slice(suffixIndex);
+    const resolved: string[] = [];
+    const segments = [
+      ...(fromRoot ? [] : directorySegments),
+      ...pathPart.split("/"),
+    ];
+    for (const segment of segments) {
+      let decoded = segment;
+      try {
+        decoded = decodeURIComponent(segment);
+      } catch {
+        // Keep malformed escapes as literal path segments.
+      }
+      if (decoded.length === 0 || decoded === ".") continue;
+      if (decoded === "..") {
+        resolved.pop();
+        continue;
+      }
+      resolved.push(segment);
+    }
+    return `${rawRoot}${resolved.join("/")}${suffix}`;
+  };
 
   const resolve = (rawValue: string): string => {
     const trimmed = rawValue.trim().replace(/^<|>$/gu, "");
@@ -287,34 +377,33 @@ export function rewriteGitHubMarkdownMediaUrls(
         trimmed
       );
     }
-    try {
-      if (trimmed.startsWith("/")) {
-        return new URL(trimmed.slice(1), rawRoot).href;
-      }
-      return new URL(trimmed, documentDirectoryUrl).href;
-    } catch {
-      return trimmed;
+    if (trimmed.startsWith("//")) {
+      return parseUrl(`https:${trimmed}`)?.href ?? trimmed;
     }
+    return trimmed.startsWith("/")
+      ? resolveRelative(trimmed.slice(1), true)
+      : resolveRelative(trimmed, false);
   };
 
-  let result = markdown.replace(
-    /(!\[[^\]]*\]\()\s*(<[^>]+>|[^)\s]+)((?:\s+["'][^"']*["'])?\s*\))/giu,
-    (_match, start: string, url: string, end: string) =>
-      `${start}${resolve(url)}${end}`,
-  );
+  const rewrite = (value: string): string =>
+    value
+      .replace(
+        /(!\[[^\]]*\]\()\s*(<[^>]+>|[^)\s]+)((?:\s+["'][^"']*["'])?\s*\))/giu,
+        (_match, start: string, url: string, end: string) =>
+          `${start}${resolve(url)}${end}`,
+      )
+      .replace(
+        /(<img\b[^>]*?\bsrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu,
+        (
+          _match,
+          start: string,
+          doubleQuoted?: string,
+          singleQuoted?: string,
+          bare?: string,
+        ) => `${start}"${resolve(doubleQuoted ?? singleQuoted ?? bare ?? "")}"`,
+      );
 
-  result = result.replace(
-    /(<img\b[^>]*?\bsrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu,
-    (
-      _match,
-      start: string,
-      doubleQuoted?: string,
-      singleQuoted?: string,
-      bare?: string,
-    ) => `${start}"${resolve(doubleQuoted ?? singleQuoted ?? bare ?? "")}"`,
-  );
-
-  return result;
+  return transformMarkdownProse(markdown, rewrite);
 }
 
 /** Removes display-only image query parameters and GitHub theme fragments. */

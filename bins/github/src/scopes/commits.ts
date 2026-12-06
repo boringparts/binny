@@ -223,6 +223,7 @@ function changedFilesSection(detail: CommitDetail): string {
 }
 
 function commitExtensions(input: {
+  readonly client: GitHubClient;
   readonly detail: CommitDetail;
   readonly repository: string;
   readonly branch: string;
@@ -237,7 +238,7 @@ function commitExtensions(input: {
     repo,
     htmlUrl:
       input.detail.html_url ??
-      `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commit/${encodeURIComponent(input.detail.sha)}`,
+      `${input.client.webRepositoryUrl(owner, repo)}/commit/${encodeURIComponent(input.detail.sha)}`,
     branch: input.branch,
     commitSha: input.detail.sha,
     commitMeta: {
@@ -310,6 +311,7 @@ async function submitCommit(input: {
           input.detail.commit.committer?.date ?? authorDate,
         ),
         extensions: commitExtensions({
+          client: input.client,
           detail: input.detail,
           repository: canonicalRepository,
           branch: input.branch,
@@ -417,7 +419,8 @@ async function scanNewCommits(input: {
   const gap =
     !reachedAnchor &&
     !listingFailure &&
-    (beyondLimit || (exhausted && commits.length > 0));
+    (beyondLimit ||
+      (exhausted && commits.length > 0 && input.anchorSha !== null));
   return {
     headSha,
     commits,
@@ -643,11 +646,11 @@ async function syncRepositoryCommits(
   const newestHead = scan.headSha ?? nextAnchor;
   scopeState.headSha = scan.listingFailure
     ? scopeState.headSha
-    : scan.gap
-      ? (scan.headSha ?? nextAnchor)
-      : anchorContiguous
-        ? newestHead
-        : nextAnchor;
+    : !anchorContiguous
+      ? nextAnchor
+      : scan.gap
+        ? (scan.headSha ?? nextAnchor)
+        : newestHead;
   scopeState.resolvedBranch = branch;
   await saveGitHubState(context, state);
 

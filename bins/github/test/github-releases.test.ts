@@ -250,6 +250,13 @@ void describe("github releases scope", () => {
       assert.ok(newRelease);
       assert.equal(newRelease.title, "acme/repo v1.2.0");
       assert.equal(newRelease.extensions.prerelease, false);
+      const stateAfterIncremental = incremental.getState() as {
+        releases: Record<string, { anchorReleaseId: number | null }>;
+      };
+      assert.equal(
+        stateAfterIncremental.releases["acme/repo"]?.anchorReleaseId,
+        5,
+      );
 
       assert.equal(
         server.requests.some((request) =>
@@ -618,7 +625,11 @@ void describe("github releases scope", () => {
         (error: unknown) => {
           assert.ok(isBinActionError(error));
           assert.equal(error.failure.code, "github_collection_incomplete");
-          assert.deepEqual(error.completedScopes, ["releases:acme/repo"]);
+          assert.deepEqual(error.completedScopes, []);
+          assert.match(
+            error.failure.impact,
+            /Affected targets: releases:acme\/repo/u,
+          );
           assert.match(error.failure.message, /missing\.png/u);
           return true;
         },
@@ -628,6 +639,74 @@ void describe("github releases scope", () => {
       assert.equal(item?.sourceKey.key, "acme/repo#2");
       assert.equal(item?.capture.completeness, "partial");
       assert.equal(item?.capture.missing[0]?.path, "media.0");
+      const state = incremental.getState() as {
+        releases: Record<string, { anchorReleaseId: number | null }>;
+      };
+      assert.equal(state.releases["acme/repo"]?.anchorReleaseId, 1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("does not advance a null release anchor when an initial catch-up fails", async () => {
+    let phase: 1 | 2 = 1;
+    const failed = releasePayload({
+      id: 2,
+      tag: "v1.1.0",
+      body: "![missing](assets/missing.png)",
+      publishedAt: "2026-11-10T10:00:00Z",
+    });
+    const first = releasePayload({
+      id: 1,
+      tag: "v1.0.0",
+      publishedAt: "2026-11-01T10:00:00Z",
+    });
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/repos/acme/repo/releases") {
+        jsonResponse(response, 200, phase === 1 ? [] : [failed, first]);
+        return;
+      }
+      if (url.pathname === "/raw/acme/repo/v1.1.0/assets/missing.png") {
+        textResponse(response, 404, "missing");
+        return;
+      }
+      textResponse(response, 404, "");
+    });
+    try {
+      const rawConfig = config(server);
+      const baseline = createHarness({ rawConfig });
+      const baselineResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      assert.equal(baselineResult.archivedCount, 0);
+      const baselineState = baseline.getState() as {
+        releases: Record<string, { anchorReleaseId: number | null }>;
+      };
+      assert.equal(baselineState.releases["acme/repo"]?.anchorReleaseId, null);
+
+      phase = 2;
+      const incremental = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      await assert.rejects(
+        () =>
+          withToken("ghp_token", () =>
+            binDefinition.actions.sync.execute(incremental.context, {}),
+          ),
+        (error: unknown) => {
+          assert.ok(isBinActionError(error));
+          assert.equal(error.failure.code, "github_collection_incomplete");
+          assert.deepEqual(error.completedScopes, []);
+          assert.match(error.failure.message, /missing\.png/u);
+          return true;
+        },
+      );
+      const state = incremental.getState() as {
+        releases: Record<string, { anchorReleaseId: number | null }>;
+      };
+      assert.equal(state.releases["acme/repo"]?.anchorReleaseId, null);
     } finally {
       await server.close();
     }

@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { binManifest, type SourceAccessClient } from "@boringparts/binny-sdk";
+import {
+  binManifest,
+  isBinActionError,
+  type SourceAccessClient,
+} from "@boringparts/binny-sdk";
 
 import { binDefinition } from "../src/index.ts";
 import {
+  base64,
   createHarness,
   jsonResponse,
   startServer,
@@ -142,6 +147,16 @@ void describe("github bin definition configuration and authentication", () => {
     );
   });
 
+  void it("rejects empty release selectors in collect parameters", () => {
+    const schema = binDefinition.actions.collect.params;
+    assert.throws(() => schema.parse({ releases: {} }));
+    assert.throws(() => schema.parse({ releases: { repositories: [] } }));
+    assert.throws(() => schema.parse({ releases: { tags: [] } }));
+    assert.throws(() => schema.parse({ releases: { urls: [] } }));
+    assert.ok(schema.parse({ releases: { repositories: ["acme/repo"] } }));
+    assert.ok(schema.parse({}));
+  });
+
   void it("rejects explicit empty scopes, duplicate targets, invalid patterns, and secret fields", () => {
     assert.throws(() => binDefinition.configSchema.parse({ releases: [] }));
     assert.throws(() =>
@@ -254,6 +269,168 @@ void describe("github bin definition configuration and authentication", () => {
       }
     } finally {
       await server.close();
+    }
+  });
+
+  void it("reports authenticated false when GITHUB_TOKEN cannot be used", async () => {
+    const invalidToken = "Bearer not a usable token";
+    const harness = createHarness({
+      rawConfig: { apiBaseUrl: "https://api.github.com" },
+    });
+    const result = await withToken(invalidToken, () =>
+      binDefinition.actions.check.execute(harness.context, {}),
+    );
+    assert.equal(result.availability, "unavailable");
+    assert.equal(result.authenticated, false);
+    assert.equal(result.rateLimit, null);
+    assert.equal(result.problems[0]?.code, "github_auth_configuration_invalid");
+    assert.equal(JSON.stringify(result).includes(invalidToken), false);
+  });
+
+  void it("does not send GitHub headers or shared cooldowns to third-party media hosts", async () => {
+    const external = await startServer((_request, response) => {
+      textResponse(response, 503, "temporarily unavailable", {
+        "retry-after": "3600",
+      });
+    });
+    const repositoryWithMedia = "acme/media";
+    const plainRepository = "acme/plain";
+    const path = "README.md";
+    const contents = (
+      repository: string,
+      markdown: string,
+    ): Record<string, unknown> => ({
+      type: "file",
+      encoding: "base64",
+      size: Buffer.byteLength(markdown, "utf8"),
+      content: base64(markdown),
+      path,
+      sha: `blob-${repository.split("/")[1]}`,
+      html_url: `https://github.com/${repository}/blob/main/${path}`,
+      download_url: null,
+    });
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === `/api/repos/${repositoryWithMedia}`) {
+        jsonResponse(response, 200, {
+          full_name: repositoryWithMedia,
+          default_branch: "main",
+        });
+        return;
+      }
+      if (url.pathname === `/api/repos/${plainRepository}`) {
+        jsonResponse(response, 200, {
+          full_name: plainRepository,
+          default_branch: "main",
+        });
+        return;
+      }
+      if (
+        url.pathname === `/api/repos/${repositoryWithMedia}/contents/${path}`
+      ) {
+        jsonResponse(
+          response,
+          200,
+          contents(
+            repositoryWithMedia,
+            `# Media\n\n![logo](${external.base}/logo.png)\n`,
+          ),
+        );
+        return;
+      }
+      if (url.pathname === `/api/repos/${plainRepository}/contents/${path}`) {
+        jsonResponse(response, 200, contents(plainRepository, "# Plain\n"));
+        return;
+      }
+      textResponse(response, 404, "");
+    });
+
+    try {
+      const admissions: string[] = [];
+      const observations: {
+        readonly status: number;
+        readonly source: string;
+      }[] = [];
+      const sourceAccess: SourceAccessClient = {
+        async withAdmission(request, operation) {
+          admissions.push(request.source);
+          return await operation();
+        },
+        async observeResponse(request, response) {
+          observations.push({
+            status: response.status,
+            source: request.source,
+          });
+          return {
+            status: response.status as 429 | 503,
+            observedAtEpochMs: Date.now(),
+            outcome: "cooled",
+          };
+        },
+        snapshot() {
+          return {
+            admittedAttempts: admissions.length,
+            waitedMs: 0,
+            bySource: {
+              site: admissions.filter((source) => source === "site").length,
+              media: admissions.filter((source) => source === "media").length,
+            },
+          };
+        },
+      };
+      const harness = createHarness({
+        rawConfig: {
+          apiBaseUrl: `${server.base}/api`,
+          rawBaseUrl: `${server.base}/raw`,
+          webBaseUrl: server.base,
+          documents: [
+            { repository: repositoryWithMedia, path },
+            { repository: plainRepository, path },
+          ],
+        },
+        sourceAccess,
+      });
+      await assert.rejects(
+        () =>
+          withToken("ghp_token", () =>
+            binDefinition.actions.collect.execute(harness.context, {
+              documents: {
+                targets: [
+                  { repository: repositoryWithMedia, path },
+                  { repository: plainRepository, path },
+                ],
+              },
+            }),
+          ),
+        (error: unknown) => {
+          assert.ok(isBinActionError(error));
+          assert.match(error.failure.message, /503/u);
+          assert.deepEqual(error.completedScopes, [
+            `documents:${plainRepository}:${path}`,
+          ]);
+          return true;
+        },
+      );
+
+      assert.equal(external.requests.length, 1);
+      assert.equal(external.requests[0]?.authorization, undefined);
+      assert.equal(external.requests[0]?.apiVersion, undefined);
+      assert.deepEqual(observations, []);
+      assert.ok(
+        server.requests.some((request) =>
+          request.path.startsWith(
+            `/api/repos/${plainRepository}/contents/${path}`,
+          ),
+        ),
+      );
+      const completeness = harness.submissions
+        .flatMap((submission) => submission.items)
+        .map((item) => item.capture.completeness)
+        .sort();
+      assert.deepEqual(completeness, ["complete", "partial"]);
+    } finally {
+      await server.close();
+      await external.close();
     }
   });
 

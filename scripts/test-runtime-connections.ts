@@ -538,8 +538,8 @@ try {
       waitForManifest(runtimeResourcePort),
     ]);
   assert.deepEqual(runtimeOneManifest, runtimeTwoManifest);
-  assert.equal(resourceManifest.protocolVersion, 10);
-  assert.equal(runtimeOneManifest.protocolVersion, 10);
+  assert.equal(resourceManifest.protocolVersion, 11);
+  assert.equal(runtimeOneManifest.protocolVersion, 11);
   const binDefinition = runtimeOneManifest.binDefinition;
   assert.ok(typeof binDefinition === "object" && binDefinition !== null);
   const binDefinitionRecord = binDefinition as Record<string, unknown>;

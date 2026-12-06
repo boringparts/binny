@@ -528,7 +528,7 @@ function resolveSummaryFieldInSchema(
   };
 }
 
-/** Validate declared summary field paths against an bin definition's JSON Schema. */
+/** Validate declared summary field paths against a bin definition's JSON Schema. */
 export function validateBinSummaryFields(
   extensionsSchema: Readonly<Record<string, unknown>>,
   searchSummaryFields: readonly string[],
@@ -626,7 +626,7 @@ export function extractArchiveSummaryExtensions(
 }
 
 /**
- * Project an bin definition's authoritative JSON Schema into a concise field catalog.
+ * Project a bin definition's authoritative JSON Schema into a concise field catalog.
  * Nested object members stay discoverable as an object field but have no query
  * operations.
  */

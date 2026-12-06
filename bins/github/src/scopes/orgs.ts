@@ -7,7 +7,7 @@ import type { GitHubBinConfig } from "../config.ts";
 import { parseRepositoryText } from "../config.ts";
 import { prepareGitHubMarkdown, uploadGitHubMedia } from "../markdown-media.ts";
 import type { CollectionProblem } from "../problems.ts";
-import { problemFromError } from "../problems.ts";
+import { hasScopeFailure, problemFromError } from "../problems.ts";
 import type { GitHubPersistentState } from "../state.ts";
 import { saveGitHubState } from "../state.ts";
 import { instantSourceTime } from "../time.ts";
@@ -206,6 +206,32 @@ type RepoDecision =
     }
   | { readonly kind: "pending" };
 
+/**
+ * Confirms whether a repository without a README has any commit on its default
+ * branch. GitHub reports an empty repository with HTTP 409 or an empty list, so
+ * `size` alone cannot distinguish an empty repository from a tiny code-only one.
+ */
+async function repositoryHasCommits(
+  client: GitHubClient,
+  repo: GitHubRepo,
+  repository: string,
+): Promise<boolean> {
+  const branch = repo.default_branch;
+  if (branch === null || branch === undefined || branch.length === 0) {
+    return false;
+  }
+  const { owner, repo: name } = splitRepository(repository);
+  const response = await client.requestJson(
+    `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/commits?sha=${encodeURIComponent(branch)}&per_page=1`,
+    { stage: "reading-repository-commits", allowStatuses: [404, 409] },
+  );
+  if (response.status === 404 || response.status === 409) return false;
+  if (!Array.isArray(response.data)) {
+    throw new Error("GitHub returned an unexpected commit list.");
+  }
+  return response.data.length > 0;
+}
+
 async function decideRepo(
   client: GitHubClient,
   repo: GitHubRepo,
@@ -213,14 +239,7 @@ async function decideRepo(
 ): Promise<RepoDecision> {
   const readme = await fetchReadme(client, repository);
   if (readme !== undefined) return { kind: "archive", readme };
-  if (
-    repo.size === 0 ||
-    repo.default_branch === null ||
-    repo.default_branch === undefined ||
-    repo.default_branch.length === 0 ||
-    repo.pushed_at === null ||
-    repo.pushed_at === undefined
-  ) {
+  if (!(await repositoryHasCommits(client, repo, repository))) {
     return { kind: "pending" };
   }
   return { kind: "archive", readme: undefined };
@@ -433,6 +452,7 @@ async function recheckPendingRepos(input: {
   readonly collection: OrgCollectionInput;
   readonly scopeState: GitHubPersistentState["orgs"][string];
   readonly scope: string;
+  readonly excludeRepoPattern: string | null;
 }): Promise<{
   readonly indexFailure: boolean;
   readonly archivedCount: number;
@@ -446,6 +466,11 @@ async function recheckPendingRepos(input: {
     try {
       const repo = await fetchRepoDetails(input.collection.client, repository);
       if (repo === undefined) {
+        delete input.scopeState.pendingEmptyRepos[repository];
+        await saveGitHubState(input.collection.context, input.collection.state);
+        continue;
+      }
+      if (shouldSkipRepo(repo, input.excludeRepoPattern)) {
         delete input.scopeState.pendingEmptyRepos[repository];
         await saveGitHubState(input.collection.context, input.collection.state);
         continue;
@@ -471,8 +496,23 @@ async function recheckPendingRepos(input: {
         readme: decision.readme,
         scope: input.scope,
       });
-      if (archived) archivedCount += 1;
-      else indexFailure = true;
+      if (archived) {
+        // The repository may have been renamed since it was first observed, so
+        // clear the old key after the canonical key was recorded.
+        delete input.scopeState.pendingEmptyRepos[repository];
+        archivedCount += 1;
+      } else {
+        indexFailure = true;
+        const canonicalKey = repositoryKey(repo.full_name);
+        if (canonicalKey !== repository) {
+          const record = input.scopeState.pendingEmptyRepos[repository];
+          if (record !== undefined) {
+            delete input.scopeState.pendingEmptyRepos[repository];
+            input.scopeState.pendingEmptyRepos[canonicalKey] = record;
+          }
+        }
+      }
+      await saveGitHubState(input.collection.context, input.collection.state);
     } catch (error) {
       if (input.collection.context.signal.aborted) {
         throw input.collection.context.signal.reason ?? error;
@@ -512,12 +552,19 @@ async function syncOrg(
     state.orgs[stateKey] = scopeState;
   }
   const baseline = !scopeState.baselineEstablished;
+  const problemStart = problems.length;
 
-  const pending = await recheckPendingRepos({
-    collection: input,
-    scopeState,
-    scope,
-  });
+  // ADR-0013: the first successful sync only records the current starting point.
+  // It must not archive existing repositories or recheck work from an earlier
+  // incomplete baseline attempt.
+  const pending = baseline
+    ? { indexFailure: false, archivedCount: 0 }
+    : await recheckPendingRepos({
+        collection: input,
+        scopeState,
+        scope,
+        excludeRepoPattern,
+      });
   let archivedCount = pending.archivedCount;
   let endpoint: "orgs" | "users" | undefined;
   let listingFailure = false;
@@ -589,7 +636,7 @@ async function syncOrg(
         !baseline &&
         boundary !== undefined &&
         Number.isFinite(boundary) &&
-        created <= boundary
+        created < boundary
       ) {
         stop = true;
         break;
@@ -600,6 +647,27 @@ async function syncOrg(
       const key = repositoryKey(repo.full_name);
       if (scopeState.archivedRepos[key] !== undefined) continue;
       if (scopeState.pendingEmptyRepos[key] !== undefined) continue;
+      if (baseline) {
+        if (shouldSkipRepo(repo, excludeRepoPattern)) continue;
+        if (
+          repo.size === 0 ||
+          repo.pushed_at === null ||
+          repo.pushed_at === undefined
+        ) {
+          scopeState.pendingEmptyRepos[key] = {
+            firstSeenAt: context.referenceTime,
+            lastCheckedAt: context.referenceTime,
+          };
+        } else {
+          // The baseline records every existing eligible repository as already
+          // seen without reading its README or downloading its media.
+          scopeState.archivedRepos[key] = {
+            archivedAt: context.referenceTime,
+            completeness: "complete",
+          };
+        }
+        continue;
+      }
       if (shouldSkipRepo(repo, excludeRepoPattern)) continue;
 
       try {
@@ -653,7 +721,9 @@ async function syncOrg(
     if (maxCreatedAt !== null) scopeState.newestCreatedAt = maxCreatedAt;
   }
   await saveGitHubState(context, state);
-  if (!listingFailure) input.completedScopes.push(scope);
+  if (!hasScopeFailure(problems, problemStart, scope)) {
+    input.completedScopes.push(scope);
+  }
   if (baseline && !listingFailure && !indexFailure) {
     input.initializedScopes.push(scope);
   }
@@ -716,6 +786,7 @@ async function collectLatestOrgRepository(
     input.config.orgs.find(
       (target) => target.org.toLowerCase() === org.toLowerCase(),
     )?.excludeRepoPattern ?? null;
+  const problemStart = problems.length;
 
   try {
     for (let page = 1; page <= 100; page += 1) {
@@ -736,7 +807,11 @@ async function collectLatestOrgRepository(
           readme: decision.readme,
           scope,
         });
-        return { completed: archived, archived };
+        return {
+          completed:
+            archived && !hasScopeFailure(problems, problemStart, scope),
+          archived,
+        };
       }
       if (repos.length < input.config.perPage) break;
     }
@@ -795,6 +870,7 @@ export async function collectOrgs(
   for (const repository of repositories) {
     const org = repositoryOrg(repository);
     const scope = `orgs:${org}`;
+    const problemStart = problems.length;
     const stateKey = org.toLowerCase();
     let scopeState = state.orgs[stateKey];
     if (scopeState === undefined) {
@@ -851,7 +927,9 @@ export async function collectOrgs(
         }),
       );
     }
-    if (!failed) input.completedScopes.push(scope);
+    if (!failed && !hasScopeFailure(problems, problemStart, scope)) {
+      input.completedScopes.push(scope);
+    }
   }
 
   const organizations = [

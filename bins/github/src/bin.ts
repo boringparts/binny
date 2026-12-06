@@ -203,7 +203,7 @@ const collectParamsSchema = z
       .optional(),
     releases: z
       .object({
-        repositories: z.array(z.string().min(1)).max(100).optional(),
+        repositories: z.array(z.string().min(1)).min(1).max(100).optional(),
         perRepositoryLimit: z.number().int().min(1).max(100).optional(),
         tags: z
           .array(
@@ -214,11 +214,22 @@ const collectParamsSchema = z
               })
               .strict(),
           )
+          .min(1)
           .max(100)
           .optional(),
-        urls: z.array(z.string().min(1)).max(100).optional(),
+        urls: z.array(z.string().min(1)).min(1).max(100).optional(),
       })
       .strict()
+      .refine(
+        (value) =>
+          value.repositories !== undefined ||
+          value.tags !== undefined ||
+          value.urls !== undefined,
+        {
+          message:
+            "Specify release repositories, release tags, release URLs, or a combination.",
+        },
+      )
       .optional(),
     commits: z
       .object({
@@ -457,7 +468,7 @@ async function checkGitHub(context: GitHubBinContext) {
   } catch (error) {
     return {
       availability: "unavailable" as const,
-      authenticated: true,
+      authenticated: false,
       scope: [],
       basis: "GitHub authentication configuration could not be used.",
       rateLimit: null,

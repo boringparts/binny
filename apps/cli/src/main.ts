@@ -2308,8 +2308,7 @@ function buildCliContract(identity: CliCommandIdentity) {
         kind: "command",
         parent: "bin",
         name: "extension-fields",
-        description:
-          "Discover one bin bin definition's declared extension fields.",
+        description: "Discover a bin definition's declared extension fields.",
         helpSupplement: text.lines([
           "This reads the saved bin definition declaration and does not contact the source.",
           "Use the returned top-level field names and operations in archive search with an explicit bin scope.",

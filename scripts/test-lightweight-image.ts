@@ -119,7 +119,7 @@ try {
     throw new Error(`${String(error)}\n${logs}`, { cause: error });
   }
   assert.deepStrictEqual(manifest, {
-    protocolVersion: 10,
+    protocolVersion: 11,
     binDefinition: {
       id: "binny-runtime.configuration-validation-fixture",
       version: "1.0.0",

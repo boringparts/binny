@@ -17,6 +17,21 @@ export type UnconfirmedGap = {
   readonly message: string;
 };
 
+/**
+ * Reports whether a scope recorded a failure since its work began. A scope that
+ * contributed problems must never also appear as a completed scope.
+ */
+export function hasScopeFailure(
+  problems: readonly CollectionProblem[],
+  startIndex: number,
+  scope: string,
+): boolean {
+  const normalized = scope.toLowerCase();
+  return problems
+    .slice(startIndex)
+    .some((problem) => problem.scope.toLowerCase() === normalized);
+}
+
 export function problemFromError(input: {
   readonly scope: string;
   readonly stage: string;

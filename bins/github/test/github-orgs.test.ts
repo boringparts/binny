@@ -50,7 +50,8 @@ function repoPayload(fixture: RepoFixture) {
     topics: [...(fixture.topics ?? [])],
     license: { spdx_id: "MIT" },
     homepage: `https://${repository}.example.test/${fixture.name}`,
-    default_branch: fixture.defaultBranch ?? "main",
+    default_branch:
+      fixture.defaultBranch === undefined ? "main" : fixture.defaultBranch,
     created_at: fixture.createdAt ?? "2026-11-20T10:00:00Z",
     pushed_at:
       fixture.pushedAt === undefined
@@ -92,6 +93,7 @@ void describe("github organization repositories scope", () => {
       response.writeHead(200, { "content-type": "image/png" });
       response.end(pngBytes());
     });
+    let serverBase = "";
 
     const readyRepo = repoPayload({
       name: "ready",
@@ -116,21 +118,20 @@ void describe("github organization repositories scope", () => {
       createdAt: "2026-11-25T10:00:00Z",
       pushedAt: "2026-11-26T10:00:00Z",
     });
-    const readyReadme = [
-      "# Ready",
+    const newReadme = [
+      "# New Repo",
       "",
-      "[![CI]({server}/acme/ready/actions/workflows/ci.yml/badge.svg)](https://ci.example.test)",
-      "![coverage](https://codecov.io/gh/acme/ready/branch/main/graph/badge.svg)",
+      "[![CI]({server}/acme/newrepo/actions/workflows/ci.yml/badge.svg)](https://ci.example.test)",
+      "![coverage](https://codecov.io/gh/acme/newrepo/branch/main/graph/badge.svg)",
       "![license](https://img.shields.io/badge/license-MIT-blue)",
-      "![architecture](docs/arch.png)",
+      "![architecture](docs/new.png)",
       `![external](${external.base}/logo.png)`,
       "",
       "## Usage",
       "",
-      "Run the thing.",
+      "Run the new thing.",
     ].join("\n");
 
-    let serverBase = "";
     const server = await startServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/api/orgs/acme/repos") {
@@ -170,14 +171,7 @@ void describe("github organization repositories scope", () => {
         return;
       }
       if (url.pathname === "/api/repos/acme/ready/readme") {
-        jsonResponse(
-          response,
-          200,
-          readmePayload(
-            "README.md",
-            readyReadme.replace("{server}", serverBase),
-          ),
-        );
+        jsonResponse(response, 200, readmePayload("README.md", "# Ready"));
         return;
       }
       if (url.pathname === "/api/repos/acme/plain/readme") {
@@ -200,13 +194,8 @@ void describe("github organization repositories scope", () => {
         jsonResponse(
           response,
           200,
-          readmePayload("README.md", "![logo](docs/new.png)"),
+          readmePayload("README.md", newReadme.replace("{server}", serverBase)),
         );
-        return;
-      }
-      if (url.pathname === "/raw/acme/ready/main/docs/arch.png") {
-        response.writeHead(200, { "content-type": "image/png" });
-        response.end(pngBytes());
         return;
       }
       if (url.pathname === "/raw/acme/empty/main/docs/arch.png") {
@@ -265,42 +254,32 @@ void describe("github organization repositories scope", () => {
         binDefinition.actions.sync.execute(baseline.context, {}),
       );
       assert.deepEqual(baselineResult.initializedScopes, ["orgs:acme"]);
-      assert.equal(baselineResult.archivedCount, 2);
-      const baselineItems = baseline.submissions
-        .flatMap((submission) => submission.items)
-        .toSorted((left, right) =>
-          left.sourceKey.key.localeCompare(right.sourceKey.key),
-        );
-      assert.deepEqual(
-        baselineItems.map((item) => item.sourceKey.key),
-        ["acme/plain", "acme/ready"],
+      assert.equal(baselineResult.archivedCount, 0);
+      assert.equal(baseline.submissions.length, 0);
+      assert.equal(
+        server.requests.filter((request) =>
+          request.path.startsWith("/raw/acme/"),
+        ).length,
+        0,
       );
-      const ready = baselineItems.find(
-        (item) => item.sourceKey.key === "acme/ready",
+      assert.equal(
+        server.requests.some((request) =>
+          request.path.includes("/api/repos/acme/ready/readme"),
+        ),
+        false,
       );
-      assert.ok(ready);
-      assert.equal(ready.title, "acme/ready: Ready repo");
-      assert.equal(ready.extensions.recordType, "repo");
-      assert.equal(ready.extensions.repository, "acme/ready");
-      assert.equal(ready.extensions.branch, "main");
-      assert.equal(ready.extensions.language, "TypeScript");
-      assert.deepEqual(ready.extensions.topics, ["llm", "runtime"]);
-      assert.equal(ready.extensions.repoMeta?.stars, 42);
-      assert.equal(ready.extensions.repoMeta?.licenseSpdxId, "MIT");
-      assert.equal(ready.capture.completeness, "complete");
-      assert.equal(ready.resources?.length, 2);
-      assert.ok(ready.body?.markdown?.includes("| Field | Value |"));
-      assert.ok(ready.body?.markdown?.includes("binny://resource/"));
-      assert.equal(ready.body?.markdown?.includes("badge.svg"), false);
-      assert.equal(ready.body?.markdown?.includes("codecov.io"), false);
-
-      const plain = baselineItems.find(
-        (item) => item.sourceKey.key === "acme/plain",
+      assert.equal(
+        server.requests.some((request) =>
+          request.path.includes("/api/repos/acme/plain/readme"),
+        ),
+        false,
       );
-      assert.ok(plain);
-      assert.equal(plain.title, "acme/plain");
-      assert.equal(plain.resources, undefined);
-      assert.ok(plain.body?.markdown?.includes("| Repository | acme/plain |"));
+      assert.equal(
+        server.requests.some((request) =>
+          request.path.includes("/api/repos/acme/empty/readme"),
+        ),
+        false,
+      );
 
       const stateAfterBaseline = baseline.getState() as {
         orgs: Record<
@@ -332,29 +311,9 @@ void describe("github organization repositories scope", () => {
           name,
         );
       }
-      assert.equal(
-        server.requests.filter((request) =>
-          request.path.includes(
-            "/acme/ready/actions/workflows/ci.yml/badge.svg",
-          ),
-        ).length,
-        0,
-      );
-      const rawRequest = server.requests.find(
-        (request) => request.path === "/raw/acme/ready/main/docs/arch.png",
-      );
-      assert.ok(rawRequest);
-      assert.equal(rawRequest.authorization, "Bearer ghp_token");
-      assert.equal(external.requests.length, 1);
-      assert.equal(external.requests[0]?.authorization, undefined);
       assert.ok(
         admissions.some(
           (entry) => entry.source === "site" && entry.groupId === "github",
-        ),
-      );
-      assert.ok(
-        admissions.some(
-          (entry) => entry.source === "media" && entry.groupId === "github",
         ),
       );
 
@@ -388,6 +347,34 @@ void describe("github organization repositories scope", () => {
       );
       assert.ok(newRepository);
       assert.equal(newRepository.title, "acme/newrepo: New public repository");
+      assert.equal(newRepository.extensions.recordType, "repo");
+      assert.equal(newRepository.extensions.repository, "acme/newrepo");
+      assert.equal(newRepository.extensions.branch, "main");
+      assert.equal(newRepository.capture.completeness, "complete");
+      assert.equal(newRepository.resources?.length, 2);
+      assert.ok(newRepository.body?.markdown?.includes("| Field | Value |"));
+      assert.ok(newRepository.body?.markdown?.includes("binny://resource/"));
+      assert.equal(newRepository.body?.markdown?.includes("badge.svg"), false);
+      assert.equal(newRepository.body?.markdown?.includes("codecov.io"), false);
+      assert.equal(
+        server.requests.filter((request) =>
+          request.path.includes("/acme/newrepo/actions/workflows/ci.yml"),
+        ).length,
+        0,
+      );
+      const rawRequest = server.requests.find(
+        (request) => request.path === "/raw/acme/newrepo/main/docs/new.png",
+      );
+      assert.ok(rawRequest);
+      assert.equal(rawRequest.authorization, "Bearer ghp_token");
+      assert.equal(external.requests.length, 1);
+      assert.equal(external.requests[0]?.authorization, undefined);
+      assert.equal(external.requests[0]?.apiVersion, undefined);
+      assert.ok(
+        admissions.some(
+          (entry) => entry.source === "media" && entry.groupId === "github",
+        ),
+      );
       const stateAfterIncremental = incremental.getState() as {
         orgs: Record<
           string,
@@ -466,20 +453,20 @@ void describe("github organization repositories scope", () => {
         binDefinition.actions.sync.execute(harness.context, {}),
       );
       assert.deepEqual(result.initializedScopes, ["orgs:userlab"]);
-      assert.equal(result.archivedCount, 1);
+      assert.equal(result.archivedCount, 0);
+      assert.equal(harness.submissions.length, 0);
       const usersRequest = server.requests.find(
         (request) =>
           request.path.startsWith("/api/users/userlab/repos") &&
           request.path.includes("type=owner"),
       );
       assert.ok(usersRequest);
-      assert.equal(
-        harness.submissions[0]?.items[0]?.sourceKey.key,
-        "userlab/project",
-      );
-      assert.equal(
-        harness.submissions[0]?.items[0]?.title,
-        "userlab/project: Personal project",
+      const state = harness.getState() as {
+        orgs: Record<string, { archivedRepos: Record<string, unknown> }>;
+      };
+      assert.deepEqual(
+        Object.keys(state.orgs["userlab"]?.archivedRepos ?? {}),
+        ["userlab/project"],
       );
     } finally {
       await server.close();
@@ -529,7 +516,8 @@ void describe("github organization repositories scope", () => {
     }
   });
 
-  void it("retains partial README media and reports github_collection_incomplete", async () => {
+  void it("retains partial README media, reports only the affected target, and rejects the scope as completed", async () => {
+    let phase: 1 | 2 = 1;
     const project = repoPayload({
       name: "project",
       description: "Media project",
@@ -537,7 +525,7 @@ void describe("github organization repositories scope", () => {
     const server = await startServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/api/orgs/acme/repos") {
-        jsonResponse(response, 200, [project]);
+        jsonResponse(response, 200, phase === 1 ? [] : [project]);
         return;
       }
       if (url.pathname === "/api/repos/acme/project/readme") {
@@ -555,13 +543,23 @@ void describe("github organization repositories scope", () => {
       textResponse(response, 404, "");
     });
     try {
+      const rawConfig = {
+        apiBaseUrl: `${server.base}/api`,
+        rawBaseUrl: `${server.base}/raw`,
+        webBaseUrl: server.base,
+        orgs: ["acme"],
+      };
+      const baseline = createHarness({ rawConfig });
+      const baselineResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      assert.deepEqual(baselineResult.initializedScopes, ["orgs:acme"]);
+      assert.equal(baselineResult.archivedCount, 0);
+
+      phase = 2;
       const harness = createHarness({
-        rawConfig: {
-          apiBaseUrl: `${server.base}/api`,
-          rawBaseUrl: `${server.base}/raw`,
-          webBaseUrl: server.base,
-          orgs: ["acme"],
-        },
+        rawConfig,
+        storedState: baseline.getState(),
       });
       await assert.rejects(
         () =>
@@ -571,7 +569,8 @@ void describe("github organization repositories scope", () => {
         (error: unknown) => {
           assert.ok(isBinActionError(error));
           assert.equal(error.failure.code, "github_collection_incomplete");
-          assert.deepEqual(error.completedScopes, ["orgs:acme"]);
+          assert.deepEqual(error.completedScopes, []);
+          assert.match(error.failure.impact, /Affected targets: orgs:acme/u);
           assert.match(error.failure.message, /missing\.png/u);
           return true;
         },
@@ -581,6 +580,299 @@ void describe("github organization repositories scope", () => {
       assert.equal(item?.sourceKey.key, "acme/project");
       assert.equal(item?.capture.completeness, "partial");
       assert.equal(item?.capture.missing[0]?.path, "media.0");
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("uses default-branch commits to classify repositories and filters ineligible pending rechecks", async () => {
+    let phase: 1 | 2 = 1;
+    const baselineRepos = [
+      repoPayload({
+        name: "code-only",
+        description: "Tiny code repository",
+        size: 0,
+        pushedAt: "2026-11-10T10:00:00Z",
+      }),
+      repoPayload({ name: "forks-later", size: 0, pushedAt: null }),
+      repoPayload({ name: "archived-later", size: 0, pushedAt: null }),
+      repoPayload({ name: "disabled-later", size: 0, pushedAt: null }),
+      repoPayload({ name: "old-name", size: 0, pushedAt: null }),
+      repoPayload({ name: "seen", description: "Existing repository" }),
+    ];
+    const newEmpty = repoPayload({
+      name: "new-empty",
+      description: "Large but empty",
+      createdAt: "2026-11-22T10:00:00Z",
+      pushedAt: "2026-11-22T10:00:00Z",
+    });
+    const noBranch = repoPayload({
+      name: "no-branch",
+      description: "No default branch yet",
+      defaultBranch: null,
+      createdAt: "2026-11-21T10:00:00Z",
+      pushedAt: "2026-11-21T10:00:00Z",
+    });
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/orgs/acme/repos") {
+        const page = Number(url.searchParams.get("page") ?? "1");
+        if (page !== 1) {
+          jsonResponse(response, 200, []);
+          return;
+        }
+        jsonResponse(
+          response,
+          200,
+          phase === 1 ? baselineRepos : [newEmpty, noBranch],
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/code-only") {
+        jsonResponse(
+          response,
+          200,
+          repoPayload({
+            name: "code-only",
+            description: "Tiny code repository",
+            size: 0,
+            pushedAt: "2026-11-10T10:00:00Z",
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/code-only/readme") {
+        textResponse(response, 404, "missing");
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/code-only/commits") {
+        jsonResponse(response, 200, [
+          { sha: "a000000000000000000000000000000000000001" },
+        ]);
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/forks-later") {
+        jsonResponse(
+          response,
+          200,
+          repoPayload({
+            name: "forks-later",
+            size: 0,
+            pushedAt: null,
+            fork: true,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/archived-later") {
+        jsonResponse(
+          response,
+          200,
+          repoPayload({
+            name: "archived-later",
+            size: 0,
+            pushedAt: null,
+            archived: true,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/disabled-later") {
+        jsonResponse(
+          response,
+          200,
+          repoPayload({
+            name: "disabled-later",
+            size: 0,
+            pushedAt: null,
+            disabled: true,
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/old-name") {
+        jsonResponse(
+          response,
+          200,
+          repoPayload({ name: "internal-tools", description: "Renamed" }),
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/new-empty/readme") {
+        textResponse(response, 404, "missing");
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/new-empty/commits") {
+        jsonResponse(response, 409, { message: "Git Repository is empty." });
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/no-branch/readme") {
+        textResponse(response, 404, "missing");
+        return;
+      }
+      textResponse(response, 404, "");
+    });
+
+    try {
+      const rawConfig = {
+        apiBaseUrl: `${server.base}/api`,
+        rawBaseUrl: `${server.base}/raw`,
+        webBaseUrl: server.base,
+        orgs: [{ org: "acme", excludeRepoPattern: "^internal-" }],
+      };
+      const baseline = createHarness({ rawConfig });
+      const baselineResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      assert.deepEqual(baselineResult.initializedScopes, ["orgs:acme"]);
+      assert.equal(baselineResult.archivedCount, 0);
+
+      phase = 2;
+      const incremental = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      const result = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(incremental.context, {}),
+      );
+      assert.deepEqual(result.completedScopes, ["orgs:acme"]);
+      assert.equal(result.archivedCount, 1);
+      assert.deepEqual(
+        incremental.submissions
+          .flatMap((submission) => submission.items)
+          .map((item) => item.sourceKey.key),
+        ["acme/code-only"],
+      );
+      const codeOnly = incremental.submissions[0]?.items[0];
+      assert.equal(codeOnly?.title, "acme/code-only: Tiny code repository");
+      assert.ok(
+        codeOnly?.body?.markdown?.includes("| Repository | acme/code-only |"),
+      );
+
+      const state = incremental.getState() as {
+        orgs: Record<
+          string,
+          {
+            archivedRepos: Record<string, unknown>;
+            pendingEmptyRepos: Record<string, unknown>;
+            newestCreatedAt: string | null;
+          }
+        >;
+      };
+      const orgState = state.orgs["acme"];
+      assert.deepEqual(Object.keys(orgState?.pendingEmptyRepos ?? {}).sort(), [
+        "acme/new-empty",
+        "acme/no-branch",
+      ]);
+      assert.deepEqual(Object.keys(orgState?.archivedRepos ?? {}).sort(), [
+        "acme/code-only",
+        "acme/seen",
+      ]);
+      assert.equal(orgState?.newestCreatedAt, "2026-11-22T10:00:00Z");
+
+      for (const name of [
+        "forks-later",
+        "archived-later",
+        "disabled-later",
+        "old-name",
+        "internal-tools",
+      ]) {
+        assert.equal(
+          server.requests.some((request) =>
+            request.path.includes(`/api/repos/acme/${name}/readme`),
+          ),
+          false,
+          name,
+        );
+      }
+      assert.equal(
+        server.requests.some((request) =>
+          request.path.includes("/api/repos/acme/no-branch/commits"),
+        ),
+        false,
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("keeps repositories created in the same second as the baseline boundary", async () => {
+    let phase: 1 | 2 = 1;
+    const createdAt = "2026-11-20T10:00:00Z";
+    const anchor = repoPayload({
+      name: "anchor",
+      description: "Baseline repository",
+      createdAt,
+    });
+    const sameSecondA = repoPayload({
+      name: "same-second-a",
+      description: "Same second A",
+      createdAt,
+    });
+    const sameSecondB = repoPayload({
+      name: "same-second-b",
+      description: "Same second B",
+      createdAt,
+    });
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/orgs/acme/repos") {
+        const page = Number(url.searchParams.get("page") ?? "1");
+        if (page !== 1) {
+          jsonResponse(response, 200, []);
+          return;
+        }
+        jsonResponse(
+          response,
+          200,
+          phase === 1 ? [anchor] : [sameSecondA, sameSecondB, anchor],
+        );
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/same-second-a/readme") {
+        jsonResponse(response, 200, readmePayload("README.md", "# A"));
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/same-second-b/readme") {
+        jsonResponse(response, 200, readmePayload("README.md", "# B"));
+        return;
+      }
+      textResponse(response, 404, "");
+    });
+
+    try {
+      const rawConfig = {
+        apiBaseUrl: `${server.base}/api`,
+        rawBaseUrl: `${server.base}/raw`,
+        webBaseUrl: server.base,
+        orgs: ["acme"],
+      };
+      const baseline = createHarness({ rawConfig });
+      await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      phase = 2;
+      const incremental = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      const result = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(incremental.context, {}),
+      );
+      assert.equal(result.archivedCount, 2);
+      assert.deepEqual(
+        incremental.submissions
+          .flatMap((submission) => submission.items)
+          .map((item) => item.sourceKey.key)
+          .sort(),
+        ["acme/same-second-a", "acme/same-second-b"],
+      );
+      assert.equal(
+        server.requests.some((request) =>
+          request.path.includes("/api/repos/acme/anchor/readme"),
+        ),
+        false,
+      );
     } finally {
       await server.close();
     }

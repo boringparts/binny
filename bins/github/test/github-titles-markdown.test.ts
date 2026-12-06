@@ -228,6 +228,92 @@ void describe("GitHub Markdown media preparation", () => {
     ]);
   });
 
+  void it("clamps traversal outside the repository ref root", () => {
+    const rewritten = rewriteGitHubMarkdownMediaUrls(
+      [
+        "![escape](../../../../logo.png)",
+        "![root-escape](/../../../../etc/passwd)",
+        "![inside](images/arch.png)",
+      ].join("\n"),
+      {
+        config,
+        owner: "acme",
+        repo: "repo",
+        ref: "main",
+        path: "docs/guide.md",
+      },
+    );
+    const urls = [...rewritten.matchAll(/!\[[^\]]*\]\(([^)]+)\)/gu)].map(
+      (match) => match[1],
+    );
+    assert.deepEqual(urls, [
+      "https://raw.example.test/acme/repo/main/logo.png",
+      "https://raw.example.test/acme/repo/main/etc/passwd",
+      "https://raw.example.test/acme/repo/main/docs/images/arch.png",
+    ]);
+  });
+
+  void it("leaves fenced code blocks untouched by badge and media rewrites", () => {
+    const markdown = [
+      "```md",
+      "![badge](https://img.shields.io/badge/license-MIT-blue)",
+      "![inside](images/inside.png)",
+      "```",
+      "~~~",
+      '<img src="https://img.shields.io/badge/build-passing-green">',
+      "![also-inside](../docs/inside.png)",
+      "~~~",
+      "![outside](https://img.shields.io/badge/build-passing-green)",
+      "![image](images/outside.png)",
+    ].join("\n");
+
+    const stripped = stripDynamicBadgeMarkup(markdown);
+    assert.ok(
+      stripped.includes(
+        "![badge](https://img.shields.io/badge/license-MIT-blue)",
+      ),
+    );
+    assert.ok(
+      stripped.includes(
+        '<img src="https://img.shields.io/badge/build-passing-green">',
+      ),
+    );
+    assert.equal(
+      stripped.includes(
+        "![outside](https://img.shields.io/badge/build-passing-green)",
+      ),
+      false,
+    );
+
+    const rewritten = rewriteGitHubMarkdownMediaUrls(markdown, {
+      config,
+      owner: "acme",
+      repo: "repo",
+      ref: "main",
+      path: "docs/guide.md",
+    });
+    assert.ok(rewritten.includes("![inside](images/inside.png)"));
+    assert.ok(rewritten.includes("![also-inside](../docs/inside.png)"));
+    assert.ok(
+      rewritten.includes(
+        "![image](https://raw.example.test/acme/repo/main/docs/images/outside.png)",
+      ),
+    );
+
+    const prepared = prepareGitHubMarkdown({
+      markdown,
+      config,
+      owner: "acme",
+      repo: "repo",
+      ref: "main",
+      path: "README.md",
+    });
+    assert.deepEqual(
+      prepared.media.map((candidate) => candidate.url),
+      ["https://raw.example.test/acme/repo/main/images/outside.png"],
+    );
+  });
+
   void it("normalizes display-only media parameters and computes stable substantive hashes", () => {
     assert.equal(
       normalizeMediaUrlForSubstantiveHash(

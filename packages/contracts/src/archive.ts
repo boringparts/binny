@@ -2096,7 +2096,7 @@ type AtLeastOne<T, Keys extends keyof T = keyof T> = Keys extends keyof T
   : never;
 
 /**
- * A type-only search request for an bin definition's declared extension properties.
+ * A type-only search request for a bin definition's declared extension properties.
  * Callers must supply at least one bin; runtime validation confirms that every
  * selected bin still uses the bin definition and schema described by the request.
  * Scalar fields use `eq` or `in`; scalar arrays use `has` or `hasAny`. Missing
