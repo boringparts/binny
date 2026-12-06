@@ -41,7 +41,7 @@
     "@binny/contracts": "workspace:*",
     "@binny/tooling-config": "workspace:*",
     "@types/node": "catalog:node-24",
-    "ajv": "8.17.1",
+    "ajv": "8.20.0",
     "esbuild": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
