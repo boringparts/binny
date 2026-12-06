@@ -253,9 +253,11 @@ void describe("github releases scope", () => {
       const stateAfterIncremental = incremental.getState() as {
         releases: Record<string, { anchorReleaseId: number | null }>;
       };
+      // The anchor stays on the oldest eligible release of page one so later
+      // syncs can re-read every recent release for revisions.
       assert.equal(
         stateAfterIncremental.releases["acme/repo"]?.anchorReleaseId,
-        5,
+        1,
       );
 
       assert.equal(
@@ -707,6 +709,212 @@ void describe("github releases scope", () => {
         releases: Record<string, { anchorReleaseId: number | null }>;
       };
       assert.equal(state.releases["acme/repo"]?.anchorReleaseId, null);
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("keeps the release anchor on eligible page-one entries so a prerelease that turns formal is still archived", async () => {
+    let phase: 1 | 2 | 3 = 1;
+    const older = releasePayload({
+      id: 5,
+      tag: "v1.5.0",
+      publishedAt: "2026-11-05T10:00:00Z",
+    });
+    const pendingPrerelease = releasePayload({
+      id: 6,
+      tag: "v1.6.0-rc.1",
+      prerelease: true,
+      publishedAt: "2026-11-10T10:00:00Z",
+    });
+    const formalRelease = releasePayload({
+      id: 6,
+      tag: "v1.6.0",
+      publishedAt: "2026-11-10T10:00:00Z",
+    });
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname !== "/api/repos/acme/repo/releases") {
+        textResponse(response, 404, "");
+        return;
+      }
+      if (phase === 1) {
+        jsonResponse(response, 200, [older]);
+        return;
+      }
+      jsonResponse(
+        response,
+        200,
+        phase === 2 ? [pendingPrerelease, older] : [formalRelease, older],
+      );
+    });
+    try {
+      const rawConfig = config(server);
+      const baseline = createHarness({ rawConfig });
+      const baselineResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      assert.deepEqual(baselineResult.initializedScopes, [
+        "releases:acme/repo",
+      ]);
+      assert.equal(baselineResult.archivedCount, 0);
+      const baselineState = baseline.getState() as {
+        releases: Record<
+          string,
+          {
+            anchorReleaseId: number | null;
+            knownReleases: Record<string, unknown>;
+          }
+        >;
+      };
+      assert.equal(baselineState.releases["acme/repo"]?.anchorReleaseId, 5);
+
+      phase = 2;
+      const prereleaseSync = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      const prereleaseResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(prereleaseSync.context, {}),
+      );
+      assert.equal(prereleaseResult.archivedCount, 0);
+      assert.deepEqual(prereleaseResult.completedScopes, [
+        "releases:acme/repo",
+      ]);
+      assert.equal(prereleaseSync.submissions.length, 0);
+      const prereleaseState = prereleaseSync.getState() as {
+        releases: Record<
+          string,
+          {
+            anchorReleaseId: number | null;
+            knownReleases: Record<string, unknown>;
+          }
+        >;
+      };
+      // The filtered prerelease id must never become the anchor, otherwise the
+      // release would be skipped forever once GitHub marks it as formal.
+      assert.equal(prereleaseState.releases["acme/repo"]?.anchorReleaseId, 5);
+      assert.deepEqual(
+        Object.keys(prereleaseState.releases["acme/repo"]?.knownReleases ?? {}),
+        ["5"],
+      );
+
+      phase = 3;
+      const formalSync = createHarness({
+        rawConfig,
+        storedState: prereleaseSync.getState(),
+      });
+      const formalResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(formalSync.context, {}),
+      );
+      assert.equal(formalResult.archivedCount, 1);
+      assert.deepEqual(
+        formalSync.submissions
+          .flatMap((submission) => submission.items)
+          .map((item) => item.sourceKey.key),
+        ["acme/repo#6"],
+      );
+      const formalState = formalSync.getState() as {
+        releases: Record<
+          string,
+          {
+            anchorReleaseId: number | null;
+            knownReleases: Record<string, unknown>;
+          }
+        >;
+      };
+      assert.equal(formalState.releases["acme/repo"]?.anchorReleaseId, 5);
+      assert.deepEqual(
+        Object.keys(
+          formalState.releases["acme/repo"]?.knownReleases ?? {},
+        ).sort((left, right) => Number(left) - Number(right)),
+        ["5", "6"],
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  void it("re-reads every page-one release after a quiet sync so a later body revision is archived", async () => {
+    let phase: 1 | 2 | 3 = 1;
+    const newest = releasePayload({
+      id: 10,
+      tag: "v1.10.0",
+      publishedAt: "2026-11-10T10:00:00Z",
+    });
+    const older = (body: string) =>
+      releasePayload({
+        id: 9,
+        tag: "v1.9.0",
+        body,
+        publishedAt: "2026-11-09T10:00:00Z",
+      });
+    const server = await startServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname !== "/api/repos/acme/repo/releases") {
+        textResponse(response, 404, "");
+        return;
+      }
+      jsonResponse(response, 200, [
+        newest,
+        older(phase === 3 ? "Revised notes" : "Original notes"),
+      ]);
+    });
+    try {
+      const rawConfig = config(server);
+      const baseline = createHarness({ rawConfig });
+      await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(baseline.context, {}),
+      );
+      const baselineState = baseline.getState() as {
+        releases: Record<
+          string,
+          {
+            anchorReleaseId: number | null;
+            knownReleases: Record<string, unknown>;
+          }
+        >;
+      };
+      assert.equal(baselineState.releases["acme/repo"]?.anchorReleaseId, 9);
+
+      phase = 2;
+      const quiet = createHarness({
+        rawConfig,
+        storedState: baseline.getState(),
+      });
+      const quietResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(quiet.context, {}),
+      );
+      assert.equal(quietResult.archivedCount, 0);
+      assert.equal(quiet.submissions.length, 0);
+      const quietState = quiet.getState() as {
+        releases: Record<string, { anchorReleaseId: number | null }>;
+      };
+      // An unchanged sync must keep the boundary at the older page-one release
+      // rather than jumping to the newest id and hiding later entries.
+      assert.equal(quietState.releases["acme/repo"]?.anchorReleaseId, 9);
+
+      phase = 3;
+      const revised = createHarness({
+        rawConfig,
+        storedState: quiet.getState(),
+      });
+      const revisedResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(revised.context, {}),
+      );
+      assert.equal(revisedResult.archivedCount, 1);
+      const revisedItems = revised.submissions.flatMap(
+        (submission) => submission.items,
+      );
+      assert.deepEqual(
+        revisedItems.map((item) => item.sourceKey.key),
+        ["acme/repo#9"],
+      );
+      assert.ok(revisedItems[0]?.body?.markdown?.includes("Revised notes"));
+      const revisedState = revised.getState() as {
+        releases: Record<string, { anchorReleaseId: number | null }>;
+      };
+      assert.equal(revisedState.releases["acme/repo"]?.anchorReleaseId, 9);
     } finally {
       await server.close();
     }

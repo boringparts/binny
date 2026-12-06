@@ -650,21 +650,49 @@ async function syncOrg(
       if (baseline) {
         if (shouldSkipRepo(repo, excludeRepoPattern)) continue;
         if (
-          repo.size === 0 ||
-          repo.pushed_at === null ||
-          repo.pushed_at === undefined
+          repo.size > 0 &&
+          repo.pushed_at !== null &&
+          repo.pushed_at !== undefined
         ) {
-          scopeState.pendingEmptyRepos[key] = {
-            firstSeenAt: context.referenceTime,
-            lastCheckedAt: context.referenceTime,
-          };
-        } else {
           // The baseline records every existing eligible repository as already
           // seen without reading its README or downloading its media.
           scopeState.archivedRepos[key] = {
             archivedAt: context.referenceTime,
             completeness: "complete",
           };
+          continue;
+        }
+        // GitHub reports an empty repository with HTTP 409 or an empty commit
+        // list, and a code-only repository can still report a zero size. Resolve
+        // these few candidates before classifying them so the baseline never
+        // queues an existing repository for a later archive.
+        try {
+          const decision = await decideRepo(client, repo, repo.full_name);
+          if (decision.kind === "pending") {
+            scopeState.pendingEmptyRepos[key] = {
+              firstSeenAt: context.referenceTime,
+              lastCheckedAt: context.referenceTime,
+            };
+          } else {
+            // Existing content belongs to the recorded baseline. Record it as
+            // already seen without archiving it (ADR-0013).
+            scopeState.archivedRepos[key] = {
+              archivedAt: context.referenceTime,
+              completeness: "complete",
+            };
+          }
+        } catch (error) {
+          if (context.signal.aborted) throw context.signal.reason ?? error;
+          indexFailure = true;
+          problems.push(
+            problemFromError({
+              scope,
+              stage: "reading-repository",
+              target: repo.html_url,
+              error,
+              sanitize: (message) => client.sanitize(message),
+            }),
+          );
         }
         continue;
       }

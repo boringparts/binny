@@ -274,11 +274,13 @@ void describe("github organization repositories scope", () => {
         ),
         false,
       );
+      // A zero-size repository is probed once during the baseline only to tell
+      // an empty repository apart from a tiny code-only one.
       assert.equal(
-        server.requests.some((request) =>
+        server.requests.filter((request) =>
           request.path.includes("/api/repos/acme/empty/readme"),
-        ),
-        false,
+        ).length,
+        1,
       );
 
       const stateAfterBaseline = baseline.getState() as {
@@ -585,21 +587,28 @@ void describe("github organization repositories scope", () => {
     }
   });
 
-  void it("uses default-branch commits to classify repositories and filters ineligible pending rechecks", async () => {
-    let phase: 1 | 2 = 1;
+  void it("records baseline zero-size repositories with commits without archiving them and still archives newly discovered ones", async () => {
+    let phase: 1 | 2 | 3 = 1;
+    const tinyExisting = repoPayload({
+      name: "tiny-existing",
+      description: "Existing tiny repository",
+      size: 0,
+      pushedAt: "2026-11-10T10:00:00Z",
+    });
     const baselineRepos = [
-      repoPayload({
-        name: "code-only",
-        description: "Tiny code repository",
-        size: 0,
-        pushedAt: "2026-11-10T10:00:00Z",
-      }),
+      tinyExisting,
       repoPayload({ name: "forks-later", size: 0, pushedAt: null }),
       repoPayload({ name: "archived-later", size: 0, pushedAt: null }),
       repoPayload({ name: "disabled-later", size: 0, pushedAt: null }),
       repoPayload({ name: "old-name", size: 0, pushedAt: null }),
       repoPayload({ name: "seen", description: "Existing repository" }),
     ];
+    const codeOnly = repoPayload({
+      name: "code-only",
+      description: "Tiny code repository",
+      size: 0,
+      pushedAt: "2026-11-10T10:00:00Z",
+    });
     const newEmpty = repoPayload({
       name: "new-empty",
       description: "Large but empty",
@@ -621,24 +630,29 @@ void describe("github organization repositories scope", () => {
           jsonResponse(response, 200, []);
           return;
         }
-        jsonResponse(
-          response,
-          200,
-          phase === 1 ? baselineRepos : [newEmpty, noBranch],
-        );
+        if (phase === 1) {
+          jsonResponse(response, 200, baselineRepos);
+          return;
+        }
+        if (phase === 2) {
+          jsonResponse(response, 200, [codeOnly, newEmpty, noBranch]);
+          return;
+        }
+        jsonResponse(response, 200, []);
         return;
       }
-      if (url.pathname === "/api/repos/acme/code-only") {
-        jsonResponse(
-          response,
-          200,
-          repoPayload({
-            name: "code-only",
-            description: "Tiny code repository",
-            size: 0,
-            pushedAt: "2026-11-10T10:00:00Z",
-          }),
-        );
+      if (url.pathname === "/api/repos/acme/tiny-existing") {
+        jsonResponse(response, 200, tinyExisting);
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/tiny-existing/readme") {
+        textResponse(response, 404, "missing");
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/tiny-existing/commits") {
+        jsonResponse(response, 200, [
+          { sha: "b000000000000000000000000000000000000001" },
+        ]);
         return;
       }
       if (url.pathname === "/api/repos/acme/code-only/readme") {
@@ -698,12 +712,38 @@ void describe("github organization repositories scope", () => {
         );
         return;
       }
+      if (url.pathname === "/api/repos/acme/new-empty") {
+        jsonResponse(
+          response,
+          200,
+          repoPayload({
+            name: "new-empty",
+            description: "Now has code",
+            size: 3,
+            createdAt: "2026-11-22T10:00:00Z",
+            pushedAt: "2026-11-26T10:00:00Z",
+          }),
+        );
+        return;
+      }
       if (url.pathname === "/api/repos/acme/new-empty/readme") {
+        if (phase === 3) {
+          jsonResponse(
+            response,
+            200,
+            readmePayload("README.md", "# Now ready"),
+          );
+          return;
+        }
         textResponse(response, 404, "missing");
         return;
       }
       if (url.pathname === "/api/repos/acme/new-empty/commits") {
         jsonResponse(response, 409, { message: "Git Repository is empty." });
+        return;
+      }
+      if (url.pathname === "/api/repos/acme/no-branch") {
+        jsonResponse(response, 200, noBranch);
         return;
       }
       if (url.pathname === "/api/repos/acme/no-branch/readme") {
@@ -726,11 +766,69 @@ void describe("github organization repositories scope", () => {
       );
       assert.deepEqual(baselineResult.initializedScopes, ["orgs:acme"]);
       assert.equal(baselineResult.archivedCount, 0);
+      assert.equal(baseline.submissions.length, 0);
+      // Only zero-size or unpushed repositories need a README/commit probe to
+      // separate existing code from a genuinely empty repository.
+      for (const name of [
+        "tiny-existing",
+        "forks-later",
+        "archived-later",
+        "disabled-later",
+        "old-name",
+      ]) {
+        assert.equal(
+          server.requests.filter((request) =>
+            request.path.includes(`/api/repos/acme/${name}/readme`),
+          ).length,
+          1,
+          name,
+        );
+      }
+      assert.equal(
+        server.requests.some((request) =>
+          request.path.includes("/api/repos/acme/seen/readme"),
+        ),
+        false,
+      );
+      const baselineState = baseline.getState() as {
+        orgs: Record<
+          string,
+          {
+            archivedRepos: Record<string, unknown>;
+            pendingEmptyRepos: Record<string, unknown>;
+          }
+        >;
+      };
+      assert.deepEqual(
+        Object.keys(baselineState.orgs["acme"]?.archivedRepos ?? {}).sort(),
+        ["acme/seen", "acme/tiny-existing"],
+      );
+      assert.deepEqual(
+        Object.keys(baselineState.orgs["acme"]?.pendingEmptyRepos ?? {}).sort(),
+        [
+          "acme/archived-later",
+          "acme/disabled-later",
+          "acme/forks-later",
+          "acme/old-name",
+        ],
+      );
+
+      // An unchanged sync must not archive a repository that was already part
+      // of the baseline just because its size is below one kilobyte.
+      const unchanged = createHarness({
+        rawConfig,
+        storedState: structuredClone(baseline.getState()),
+      });
+      const unchangedResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(unchanged.context, {}),
+      );
+      assert.equal(unchangedResult.archivedCount, 0);
+      assert.equal(unchanged.submissions.length, 0);
 
       phase = 2;
       const incremental = createHarness({
         rawConfig,
-        storedState: baseline.getState(),
+        storedState: structuredClone(unchanged.getState()),
       });
       const result = await withToken("ghp_token", () =>
         binDefinition.actions.sync.execute(incremental.context, {}),
@@ -743,10 +841,12 @@ void describe("github organization repositories scope", () => {
           .map((item) => item.sourceKey.key),
         ["acme/code-only"],
       );
-      const codeOnly = incremental.submissions[0]?.items[0];
-      assert.equal(codeOnly?.title, "acme/code-only: Tiny code repository");
+      const codeOnlyItem = incremental.submissions[0]?.items[0];
+      assert.equal(codeOnlyItem?.title, "acme/code-only: Tiny code repository");
       assert.ok(
-        codeOnly?.body?.markdown?.includes("| Repository | acme/code-only |"),
+        codeOnlyItem?.body?.markdown?.includes(
+          "| Repository | acme/code-only |",
+        ),
       );
 
       const state = incremental.getState() as {
@@ -767,29 +867,49 @@ void describe("github organization repositories scope", () => {
       assert.deepEqual(Object.keys(orgState?.archivedRepos ?? {}).sort(), [
         "acme/code-only",
         "acme/seen",
+        "acme/tiny-existing",
       ]);
       assert.equal(orgState?.newestCreatedAt, "2026-11-22T10:00:00Z");
-
-      for (const name of [
-        "forks-later",
-        "archived-later",
-        "disabled-later",
-        "old-name",
-        "internal-tools",
-      ]) {
-        assert.equal(
-          server.requests.some((request) =>
-            request.path.includes(`/api/repos/acme/${name}/readme`),
-          ),
-          false,
-          name,
-        );
-      }
       assert.equal(
         server.requests.some((request) =>
           request.path.includes("/api/repos/acme/no-branch/commits"),
         ),
         false,
+      );
+
+      phase = 3;
+      const recovered = createHarness({
+        rawConfig,
+        storedState: structuredClone(incremental.getState()),
+      });
+      const recoveredResult = await withToken("ghp_token", () =>
+        binDefinition.actions.sync.execute(recovered.context, {}),
+      );
+      assert.equal(recoveredResult.archivedCount, 1);
+      assert.deepEqual(
+        recovered.submissions
+          .flatMap((submission) => submission.items)
+          .map((item) => item.sourceKey.key),
+        ["acme/new-empty"],
+      );
+      const recoveredState = recovered.getState() as {
+        orgs: Record<
+          string,
+          {
+            archivedRepos: Record<string, unknown>;
+            pendingEmptyRepos: Record<string, unknown>;
+          }
+        >;
+      };
+      assert.deepEqual(
+        Object.keys(
+          recoveredState.orgs["acme"]?.pendingEmptyRepos ?? {},
+        ).sort(),
+        ["acme/no-branch"],
+      );
+      assert.ok(
+        recoveredState.orgs["acme"]?.archivedRepos["acme/new-empty"] !==
+          undefined,
       );
     } finally {
       await server.close();

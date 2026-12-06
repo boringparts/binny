@@ -631,7 +631,7 @@ try {
   assert.deepEqual(resourceRun.result?.output, {
     feedTitle: "Packaged Test Feed",
     itemTitle: "Bin-Owned Resource",
-    bodyText: "Parsed from the bin-definition-owned resource file.",
+    bodyText: "Parsed from the bin-owned resource file.",
   });
   const resourceCommit = resourceRun.result?.commits[0];
   assert.ok(resourceCommit !== undefined);
@@ -662,7 +662,7 @@ try {
   assert.equal(resourceView.state.title, "Bin-Owned Resource");
   assert.equal(
     resourceView.state.body?.text,
-    "Parsed from the bin-definition-owned resource file.",
+    "Parsed from the bin-owned resource file.",
   );
   const currentBin = cliData<{
     readonly execution: RuntimeStatus;

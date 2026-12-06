@@ -400,8 +400,8 @@ async function syncRepositoryReleases(
   const unconfirmedGaps: UnconfirmedGap[] = [];
   let anchorReached = false;
   let pageFailure = false;
-  let oldestSeen: number | undefined;
-  let newestSeen: number | undefined;
+  let pageOneOldestEligibleId: number | null = null;
+  let scannedOldestEligibleId: number | null = null;
   let hasMore = false;
   let scannedPages = 0;
 
@@ -435,8 +435,14 @@ async function syncRepositoryReleases(
       break;
     }
     scannedPages = pageNumber;
-    oldestSeen = page.at(-1)?.id ?? oldestSeen;
-    if (pageNumber === 1) newestSeen = page[0]?.id ?? newestSeen;
+    // Only filtered releases may become anchors. Draft and excluded prerelease
+    // ids never enter `knownReleases`, so using them here would make the next
+    // scan stop at an entry that can never be archived.
+    const oldestEligible = selectReleases(page, includePrereleases).at(-1);
+    if (oldestEligible !== undefined) {
+      if (pageNumber === 1) pageOneOldestEligibleId = oldestEligible.id;
+      scannedOldestEligibleId = oldestEligible.id;
+    }
     for (const release of page) {
       const known = scopeState.knownReleases[String(release.id)];
       if (release.id === scopeState.anchorReleaseId) {
@@ -508,18 +514,18 @@ async function syncRepositoryReleases(
   }
 
   if (!pageFailure && candidateFailures === 0) {
-    if (anchorReached) {
-      // Bound the next scan at the newest release only after every release above
-      // the previous anchor was archived without media or archive failures.
-      if (
-        newestSeen !== undefined &&
-        (scopeState.anchorReleaseId === null ||
-          newestSeen > scopeState.anchorReleaseId)
-      ) {
-        scopeState.anchorReleaseId = newestSeen;
-      }
-    } else if (oldestSeen !== undefined) {
-      scopeState.anchorReleaseId = oldestSeen;
+    if (pageOneOldestEligibleId !== null) {
+      // Page one holds the most recent releases, so anchoring at its oldest
+      // eligible entry keeps steady-state syncs on one page while still
+      // re-reading every release there for new additions and body revisions.
+      // A clean scan has recorded every candidate above the boundary, and the
+      // baseline already recorded each eligible page-one entry it saw.
+      scopeState.anchorReleaseId = pageOneOldestEligibleId;
+    } else if (!anchorReached && scannedOldestEligibleId !== null) {
+      // Page one only held draft or filtered prerelease entries. Resume from
+      // the oldest eligible release found on later pages instead of leaving an
+      // ineligible id or an unchanged boundary in place.
+      scopeState.anchorReleaseId = scannedOldestEligibleId;
     }
     await saveGitHubState(context, state);
     if (!hasScopeFailure(problems, problemStart, scope)) {
