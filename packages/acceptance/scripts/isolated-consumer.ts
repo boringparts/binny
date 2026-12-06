@@ -339,6 +339,15 @@ export async function createIsolatedCliConsumer({
           !packageFiles.some((file) => /^readme(?:\.|$)/iu.test(file)),
           "The published Binny package must omit a README.",
         );
+        const changelog = await readFile(
+          path.join(path.dirname(installedManifestPath), "CHANGELOG.md"),
+          "utf8",
+        );
+        assert.match(
+          changelog,
+          /^## 0\.6\.0$/mu,
+          "The published Binny package must include the 0.6.0 changelog.",
+        );
       }
     };
 

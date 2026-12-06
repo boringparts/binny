@@ -1,15 +1,17 @@
 import {
+  binLastRunSummarySchema,
   manualRunListCursorSchema,
   manualRunListPageSchema,
   manualRunListQuerySchema,
   manualRunListSummarySchema,
+  type BinLastRunSummary,
   type ManualRunListCursor,
   type ManualRunListFilter,
   type ManualRunListOperation,
   type ManualRunListOperations,
 } from "@binny/contracts";
 import { manualRuns, type Database } from "@binny/db";
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 
 import {
   deriveManualRunStopReasonCode,
@@ -236,6 +238,58 @@ export function createManualRunListStore(
           ...(nextCursor === undefined ? {} : { nextCursor }),
         }),
       };
+    },
+    async listLatestRunsByBin(binIds) {
+      const uniqueBinIds = [...new Set(binIds)];
+      if (uniqueBinIds.length === 0) return new Map();
+
+      const rows = await database
+        .selectDistinctOn([manualRuns.binId], {
+          binId: manualRuns.binId,
+          runId: manualRuns.runId,
+          action: manualRuns.action,
+          status: manualRuns.status,
+          triggerType: manualRuns.triggerType,
+          // Preserve microsecond precision to match run-list timestamps.
+          createdAt: sql<string>`to_char(${manualRuns.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+          startedAt: sql<
+            string | null
+          >`to_char(${manualRuns.startedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+          finishedAt: sql<
+            string | null
+          >`to_char(${manualRuns.finishedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+          failure: manualRuns.failure,
+        })
+        .from(manualRuns)
+        .where(inArray(manualRuns.binId, uniqueBinIds))
+        .orderBy(
+          desc(manualRuns.binId),
+          desc(manualRuns.createdAt),
+          desc(manualRuns.runId),
+        );
+
+      const summaries = new Map<string, BinLastRunSummary>();
+      for (const row of rows) {
+        const stopReasonCode = deriveManualRunStopReasonCode({
+          status: row.status,
+          startedAt: row.startedAt === null ? null : new Date(row.startedAt),
+          failure: row.failure,
+        });
+        summaries.set(
+          row.binId,
+          binLastRunSummarySchema.parse({
+            runId: row.runId,
+            action: row.action,
+            status: row.status,
+            triggerType: row.triggerType,
+            createdAt: row.createdAt,
+            ...(row.startedAt === null ? {} : { startedAt: row.startedAt }),
+            ...(row.finishedAt === null ? {} : { finishedAt: row.finishedAt }),
+            ...(stopReasonCode === undefined ? {} : { stopReasonCode }),
+          }),
+        );
+      }
+      return summaries;
     },
   };
 }

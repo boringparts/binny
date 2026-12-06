@@ -25,6 +25,7 @@ import {
 } from "@binny/contracts";
 import {
   archiveCommits,
+  archiveItemObservationGaps,
   archiveItems,
   archiveObservations,
   archiveRevisions,
@@ -39,15 +40,19 @@ import {
   desc,
   eq,
   exists,
+  gte,
   inArray,
+  lt,
   lte,
+  ne,
   not,
+  notExists,
   sql,
   type SQL,
   type SQLWrapper,
   type WithSubquery,
 } from "drizzle-orm";
-import { unionAll } from "drizzle-orm/pg-core";
+import { alias, unionAll } from "drizzle-orm/pg-core";
 
 import { canonicalJson } from "./archive-common.ts";
 import {
@@ -1508,6 +1513,67 @@ function pageQuery(
           'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
         )
       )`;
+  // Resolve one earlier content revision per matched view in the same database
+  // round trip. Excluding the current revision also skips repeated observations
+  // of unchanged content; the gap guard stops a walk before a delete/re-add
+  // boundary.
+  const previousObservation = alias(
+    archiveObservations,
+    "previous_observation",
+  );
+  const previousCommit = alias(archiveCommits, "previous_commit");
+  const previousGapObservation = alias(
+    archiveItemObservationGaps,
+    "previous_gap_observation",
+  );
+  const previousGapCommit = alias(archiveCommits, "previous_gap_commit");
+  const previousRevision = database
+    .select({
+      revision_id: previousObservation.revisionId,
+    })
+    .from(previousObservation)
+    .innerJoin(
+      previousCommit,
+      eq(previousCommit.commitId, previousObservation.commitId),
+    )
+    .where(
+      and(
+        eq(previousObservation.itemId, sql`${selectedViews.item_id}`),
+        ne(previousObservation.revisionId, sql`${selectedViews.revision_id}`),
+        eq(previousCommit.binId, sql`${selectedViews.bin_id}`),
+        lt(previousCommit.archiveSequence, sql`${selectedViews.archive_seq}`),
+        notExists(
+          database
+            .select({ one: sql`1` })
+            .from(previousGapObservation)
+            .innerJoin(
+              previousGapCommit,
+              eq(previousGapCommit.commitId, previousGapObservation.commitId),
+            )
+            .where(
+              and(
+                eq(previousGapObservation.itemId, previousObservation.itemId),
+                eq(previousGapCommit.binId, previousCommit.binId),
+                gte(
+                  previousGapCommit.archiveSequence,
+                  previousCommit.archiveSequence,
+                ),
+                lt(
+                  previousGapCommit.archiveSequence,
+                  sql`${selectedViews.archive_seq}`,
+                ),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(
+      desc(previousCommit.archiveSequence),
+      desc(previousObservation.ordinal),
+      desc(previousCommit.commitId),
+    )
+    .limit(1)
+    .as("previous_revision");
   const selectedMatches = database.$with("selected_matches").as(
     database
       .select({
@@ -1516,6 +1582,7 @@ function pageQuery(
           jsonb_build_object(
             'binId', ${selectedViews.bin_id},
             'revisionId', ${selectedViews.revision_id},
+            'previousRevisionId', ${previousRevision.revision_id},
             'archiveSeq', ${selectedViews.archive_seq}::text,
             'observedAt', ${selectedViews.observed_at},
             'recordedAt', ${selectedViews.recorded_at},
@@ -1531,8 +1598,9 @@ function pageQuery(
           ORDER BY ${selectedViews.observed_at} DESC, ${selectedViews.bin_id} COLLATE "C" ASC
         )`.as("matches"),
       })
-      .from(selectedViews)
-      .innerJoin(selected, eq(selected.item_id, selectedViews.item_id))
+      .from(selected)
+      .innerJoin(selectedViews, eq(selectedViews.item_id, selected.item_id))
+      .leftJoinLateral(previousRevision, sql`true`)
       .groupBy(selectedViews.item_id),
   );
   const matchedBinIds = database.$with("matched_bin_ids").as(

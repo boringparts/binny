@@ -1537,7 +1537,7 @@ const archiveSearchInputSharedFields = {
       "Optionally resolve bin-definition-declared related item revisions for each matched view at this snapshot.",
     ),
   asOf: archiveSnapshotSequenceSchema.optional(),
-  limit: z.number().int().min(1).max(100).default(50),
+  limit: z.number().int().min(1).max(500).default(20),
   cursor: postgresTextSchema.min(1).max(4096).optional(),
 };
 const archiveSearchInputCommonFields = {
@@ -1941,6 +1941,11 @@ const archiveSearchMatchSchema = z
   .object({
     binId: binIdSchema,
     revisionId: archiveIdentifierSchema,
+    previousRevisionId: archiveIdentifierSchema
+      .nullable()
+      .describe(
+        "The newest earlier revision of the same item in this bin before archiveSeq, or null for a first observation or one separated by a deletion gap.",
+      ),
     archiveSeq: archiveSequenceSchema,
     observedAt: timestampSchema,
     recordedAt: timestampSchema,

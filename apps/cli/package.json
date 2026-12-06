@@ -15,7 +15,8 @@
     "binny": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "type": "module",
   "publishConfig": {

@@ -268,6 +268,15 @@ async function verifyInstalledSdkPackage(
     false,
     "Packed SDK must omit a README.",
   );
+  const sdkChangelog = await readFile(
+    path.join(installedSdkDir, "CHANGELOG.md"),
+    "utf8",
+  );
+  assert.match(
+    sdkChangelog,
+    /^## 0\.6\.0$/mu,
+    "Packed SDK must include the 0.6.0 changelog.",
+  );
 }
 
 function externalBinSource(): string {

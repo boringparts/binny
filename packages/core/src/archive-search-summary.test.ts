@@ -226,6 +226,7 @@ void describe("archive search summary fields contract and core projection", () =
                   {
                     binId: "bin-a",
                     revisionId: revOne,
+                    previousRevisionId: null,
                     archiveSeq: "12",
                     observedAt: "2026-11-10T02:00:00.000Z",
                     recordedAt: "2026-11-10T02:00:01.000Z",
@@ -240,6 +241,7 @@ void describe("archive search summary fields contract and core projection", () =
                   {
                     binId: "bin-b",
                     revisionId: revTwo,
+                    previousRevisionId: null,
                     archiveSeq: "10",
                     observedAt: "2026-11-10T01:00:00.000Z",
                     recordedAt: "2026-11-10T01:00:01.000Z",
@@ -264,6 +266,7 @@ void describe("archive search summary fields contract and core projection", () =
                   {
                     binId: "deleted-bin",
                     revisionId: revLegacy,
+                    previousRevisionId: null,
                     archiveSeq: "5",
                     observedAt: "2026-11-10T00:30:00.000Z",
                     recordedAt: "2026-11-10T00:30:01.000Z",

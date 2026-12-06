@@ -25,12 +25,23 @@ function createService(
       binDefinitionId: "rss",
       status: "active",
       execution: { status: "online" },
+      lastRun: {
+        runId: "550e8400-e29b-41d4-a716-446655440010",
+        action: "collect",
+        status: "completed",
+        triggerType: "schedule",
+        createdAt: "2026-11-02T03:00:00.000Z",
+        startedAt: "2026-11-02T03:00:01.000Z",
+        finishedAt: "2026-11-02T03:00:05.000Z",
+        stopReasonCode: "completed",
+      },
     },
     {
       id: "forum-backup",
       binDefinitionId: "forum",
       status: "disabled",
       execution: { status: "offline" },
+      lastRun: null,
     },
   ],
 ) {
@@ -55,6 +66,7 @@ function createService(
         status: "active",
         execution: { status: "offline", reason: "runtime_not_connected" },
         sourceStateSnapshot: { freshness: "unknown" },
+        lastRun: null,
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       });
@@ -90,12 +102,23 @@ void describe("bin discovery", () => {
         binDefinitionId: "rss",
         status: "active",
         execution: { status: "online" },
+        lastRun: {
+          runId: "550e8400-e29b-41d4-a716-446655440010",
+          action: "collect",
+          status: "completed",
+          triggerType: "schedule",
+          createdAt: "2026-11-02T03:00:00.000Z",
+          startedAt: "2026-11-02T03:00:01.000Z",
+          finishedAt: "2026-11-02T03:00:05.000Z",
+          stopReasonCode: "completed",
+        },
       },
       {
         id: "forum-backup",
         binDefinitionId: "forum",
         status: "disabled",
         execution: { status: "offline" },
+        lastRun: null,
       },
     ]);
     assert.deepEqual(
@@ -129,6 +152,7 @@ void describe("bin discovery", () => {
         readonly config: Record<string, unknown>;
         readonly execution: { readonly status: string };
         readonly sourceStateSnapshot: { readonly freshness: string };
+        readonly lastRun: unknown;
       };
     };
     assert.equal(wire.data.binDefinitionId, "rss");
@@ -137,6 +161,7 @@ void describe("bin discovery", () => {
     });
     assert.equal(wire.data.execution.status, "offline");
     assert.equal(wire.data.sourceStateSnapshot.freshness, "unknown");
+    assert.equal(wire.data.lastRun, null);
     assert.equal(Object.hasOwn(wire.data, "binDefinition"), false);
     assert.equal(Object.hasOwn(wire.data, "persistentState"), false);
 
@@ -152,6 +177,7 @@ void describe("bin discovery", () => {
     );
     assert.match(textResult.output, /Browser: unknown \(runtime offline\)/u);
     assert.match(textResult.output, /Source state: unknown/u);
+    assert.match(textResult.output, /^Last run: none$/mu);
     assert.doesNotMatch(textResult.output, /"kind"\s*:/u);
   });
 
@@ -181,6 +207,15 @@ void describe("bin discovery", () => {
           freshness: "current",
           updatedAt: "2026-11-02T00:00:00.000Z",
         },
+        lastRun: {
+          runId: "550e8400-e29b-41d4-a716-446655440011",
+          action: "sync",
+          status: "completed",
+          triggerType: "manual",
+          createdAt: "2026-11-02T02:00:00.000Z",
+          finishedAt: "2026-11-02T02:00:09.000Z",
+          stopReasonCode: "completed",
+        },
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -205,6 +240,7 @@ void describe("bin discovery", () => {
           },
         },
         sourceStateSnapshot: { freshness: "unknown" },
+        lastRun: null,
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -225,6 +261,43 @@ void describe("bin discovery", () => {
           freshness: "stale",
           updatedAt: "2026-11-02T00:00:00.000Z",
         },
+        lastRun: {
+          runId: "550e8400-e29b-41d4-a716-446655440012",
+          action: "collect",
+          status: "failed",
+          triggerType: "schedule",
+          createdAt: "2026-11-02T01:00:00.000Z",
+          finishedAt: "2026-11-02T01:00:04.000Z",
+          stopReasonCode: "source_request_timeout",
+        },
+        createdAt: "2026-11-01T00:00:00.000Z",
+        updatedAt: "2026-11-02T00:00:00.000Z",
+      },
+      "rss-stale-online": {
+        id: "rss-stale-online",
+        binDefinitionId: "rss",
+        identityId: "account-rss-stale",
+        config: { feedUrl: "https://example.test/stale.xml" },
+        runtimeSleep: { idleTimeoutSeconds: 300 },
+        status: "active",
+        execution: {
+          status: "online",
+          runtimeId: "runtime-rss-stale-1",
+          lastHeartbeatAt: "2026-11-02T00:30:00.000Z",
+          environment: {
+            kind: "lightweight",
+            browser: {
+              available: false,
+              profileReuseAfterRestart: false,
+              power: { status: "unavailable" },
+            },
+          },
+        },
+        sourceStateSnapshot: {
+          freshness: "stale",
+          updatedAt: "2026-11-02T00:30:00.000Z",
+        },
+        lastRun: null,
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -242,6 +315,7 @@ void describe("bin discovery", () => {
           error: { code: "runtime_configuration_incompatible" },
         },
         sourceStateSnapshot: { freshness: "unknown" },
+        lastRun: null,
         createdAt: "2026-11-01T00:00:00.000Z",
         updatedAt: "2026-11-02T00:00:00.000Z",
       },
@@ -320,6 +394,25 @@ void describe("bin discovery", () => {
       /^Runtime connection: sleeping \(idle_policy\)$/mu,
     );
     assert.match(sleepingText.output, /^Runtime sleep: 300s idle$/mu);
+    assert.match(
+      sleepingText.output,
+      /^Source state: paused while runtime container is sleeping \(last snapshot before sleep: 2026-11-02T00:00:00\.000Z\)$/mu,
+    );
+    assert.doesNotMatch(sleepingText.output, /Source state: stale/u);
+    assert.match(
+      sleepingText.output,
+      /^Last run: collect failed \(source_request_timeout\) \[run=550e8400-e29b-41d4-a716-446655440012, trigger=schedule, created=2026-11-02T01:00:00\.000Z, finished=2026-11-02T01:00:04\.000Z\]$/mu,
+    );
+
+    const onlineStaleText = await run(
+      ["bin", "get", "rss-stale-online", "--output", "text"],
+      customFetch,
+    );
+    assert.equal(onlineStaleText.exitCode, 0, onlineStaleText.output);
+    assert.match(
+      onlineStaleText.output,
+      /^Source state: stale \(updated 2026-11-02T00:30:00\.000Z\)$/mu,
+    );
   });
 
   void it("renders list output as readable text without changing structured shape", async () => {
@@ -330,8 +423,18 @@ void describe("bin discovery", () => {
     );
 
     assert.equal(result.exitCode, 0, result.output);
-    assert.match(result.output, /ID\s+DEFINITION\s+STATUS\s+RUNTIME/u);
-    assert.match(result.output, /rss-main\s+rss\s+active\s+online/u);
+    assert.match(
+      result.output,
+      /ID\s+DEFINITION\s+STATUS\s+RUNTIME\s+LAST_RUN/u,
+    );
+    assert.match(
+      result.output,
+      /rss-main\s+rss\s+active\s+online\s+collect:completed@2026-11-02T03:00:00\.000Z/u,
+    );
+    assert.match(
+      result.output,
+      /forum-backup\s+forum\s+disabled\s+offline\s+none/u,
+    );
     assert.doesNotMatch(result.output, /"kind"\s*:/u);
     assert.doesNotMatch(result.output, /"data"\s*:/u);
   });

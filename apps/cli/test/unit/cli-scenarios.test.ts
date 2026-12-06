@@ -56,6 +56,7 @@ const bin = {
   status: "active",
   execution: { status: "offline", reason: "runtime_not_connected" },
   sourceStateSnapshot: { freshness: "unknown" },
+  lastRun: null,
   createdAt: at,
   updatedAt: at,
 };

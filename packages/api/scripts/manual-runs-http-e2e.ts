@@ -183,6 +183,7 @@ async function createConcurrencyBin(
     const bin = await summary.json();
     assert.equal(bin.binDefinitionId, manifest.id);
     assert.deepEqual(bin.sourceStateSnapshot, { freshness: "unknown" });
+    assert.equal(bin.lastRun, null);
     assert.equal("binDefinition" in bin, false);
     assert.equal("persistentState" in bin, false);
   }
@@ -1763,6 +1764,21 @@ async function verifyDisabledQueueBoundary(
   const disabledRun = await readRun("binny-runs-one", queued.runId);
   assert.equal(disabledRun.status, "failed");
   assert.equal(disabledRun.result?.error?.code, "bin_disabled");
+  if (disabled.status === 200) {
+    const disabledBin = await disabled.json();
+    assert.equal(disabledBin.lastRun?.runId, queued.runId);
+    assert.equal(disabledBin.lastRun?.status, "failed");
+    assert.equal(disabledBin.lastRun?.stopReasonCode, "bin_disabled");
+  }
+  const disabledSummary = await client.bins[":binId"].$get({
+    param: { binId: "binny-runs-one" },
+  });
+  assert.equal(disabledSummary.status, 200);
+  if (disabledSummary.status === 200) {
+    const bin = await disabledSummary.json();
+    assert.equal(bin.lastRun?.runId, queued.runId);
+    assert.equal(bin.lastRun?.status, "failed");
+  }
   assert.equal(
     (await sourceStatus(controlSourceUrl)).arrivals.some(
       (arrival) => arrival.gateKey === queuedKey,
@@ -1789,6 +1805,11 @@ async function verifyDisabledQueueBoundary(
     param: { binId: "binny-runs-one" },
   });
   assert.equal(enabled.status, 200);
+  if (enabled.status === 200) {
+    const enabledBin = await enabled.json();
+    assert.equal(enabledBin.lastRun?.runId, queued.runId);
+    assert.equal(enabledBin.lastRun?.status, "failed");
+  }
 }
 
 async function configureRegisteredBin(binId: string): Promise<void> {
@@ -1864,6 +1885,30 @@ async function verifyGlobalOperationLists(): Promise<void> {
   assert.ok(firstRunCursor);
   assert.ok(binIds.has("binny-runs-one"));
   assert.ok(binIds.has("binny-runs-two"));
+
+  const listedBins = await client.bins.$get();
+  assert.equal(listedBins.status, 200);
+  if (listedBins.status === 200) {
+    const bins = (await listedBins.json()).bins;
+    assert.ok(bins.length > 0);
+    for (const bin of bins) {
+      if (bin.lastRun === null) continue;
+      const latestRunResponse = await client.runs.$get({
+        query: { binId: bin.id, limit: "1" },
+      });
+      assert.equal(latestRunResponse.status, 200);
+      if (latestRunResponse.status !== 200) continue;
+      const latestRun = (await latestRunResponse.json()).runs[0];
+      assert.ok(latestRun);
+      assert.equal(bin.lastRun.runId, latestRun.runId);
+      assert.equal(bin.lastRun.status, latestRun.status);
+      assert.equal(bin.lastRun.triggerType, latestRun.triggerType);
+      assert.equal(bin.lastRun.createdAt, latestRun.createdAt);
+      assert.equal(bin.lastRun.stopReasonCode, latestRun.stopReasonCode);
+    }
+    const one = bins.find(({ id }) => id === "binny-runs-one");
+    assert.ok(one?.lastRun);
+  }
   const repeatedFirstPage = await client.runs.$get({
     query: {
       action: "collect",

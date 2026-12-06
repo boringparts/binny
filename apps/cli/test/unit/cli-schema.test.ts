@@ -149,6 +149,7 @@ void describe("native offline CLI contract discovery", () => {
           status: "active",
           execution: { status: "offline", reason: "runtime_not_connected" },
           sourceStateSnapshot: { freshness: "unknown" },
+          lastRun: null,
           createdAt: "2026-01-01T00:00:00.000Z",
           updatedAt: "2026-01-01T00:00:00.000Z",
         });
@@ -195,6 +196,7 @@ void describe("native offline CLI contract discovery", () => {
           status: "active",
           execution: { status: "offline", reason: "runtime_not_connected" },
           sourceStateSnapshot: { freshness: "unknown" },
+          lastRun: null,
           createdAt: "2026-01-01T00:00:00.000Z",
           updatedAt: "2026-01-01T00:00:00.000Z",
         });

@@ -7,6 +7,7 @@ import {
   validateBinSummaryFields,
 } from "./archive-extensions.ts";
 import { binDefinitionIdSchema } from "./bin-definition-id.ts";
+import { binLastRunSummarySchema } from "./manual-run-summary.ts";
 import {
   postgresTextSchema,
   registerPostgresJsonSchemaProjection,
@@ -646,7 +647,7 @@ const binExecutionStatusSchema = z.enum([
   "incompatible",
 ]);
 
-/** Stable, concise identity and runtime status for each entry in `bin list`. */
+/** Stable, concise identity, runtime status, and latest-run facts for `bin list`. */
 export const binListItemSchema = withPostgresJsonSchemaProjection(
   z
     .object({
@@ -654,6 +655,7 @@ export const binListItemSchema = withPostgresJsonSchemaProjection(
       binDefinitionId: binDefinitionIdSchema,
       status: binStatusSchema,
       execution: z.object({ status: binExecutionStatusSchema }).strict(),
+      lastRun: binLastRunSummarySchema.nullable(),
     })
     .strict(),
 );
@@ -743,6 +745,7 @@ export const binDetailsSchema = withPostgresJsonSchemaProjection(
       status: binStatusSchema,
       execution: binExecutionSummarySchema,
       sourceStateSnapshot: binSourceStateFreshnessSchema,
+      lastRun: binLastRunSummarySchema.nullable(),
       createdAt: z.iso.datetime(),
       updatedAt: z.iso.datetime(),
     })

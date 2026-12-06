@@ -658,6 +658,7 @@ void describe("run and schedule list commands", () => {
             lastWakeError: wakeError,
           },
           sourceStateSnapshot: { freshness: "unknown" },
+          lastRun: null,
           createdAt: "2026-11-20T09:00:00.000Z",
           updatedAt: "2026-11-20T10:00:05.000Z",
         });

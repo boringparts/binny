@@ -29,6 +29,7 @@ import {
   runtimeStateQuerySchema,
   runtimeStateUpdateInputSchema,
   type ArchiveOperations,
+  type BinLastRunSummary,
   type BinConfiguration,
   type BinConfigurationOperations,
   binActionDiscoverySchema,
@@ -99,7 +100,15 @@ function makeApp(operations: ApiOperations, productVersion: string) {
     return { ...configuration, execution: result.value };
   }
 
-  function summarizeBin(configuration: BinConfiguration) {
+  async function loadLastRun(binId: string): Promise<BinLastRunSummary | null> {
+    const latest = await operations.runListings.listLatestRunsByBin([binId]);
+    return latest.get(binId) ?? null;
+  }
+
+  function summarizeBin(
+    configuration: BinConfiguration,
+    lastRun: BinLastRunSummary | null,
+  ) {
     return binDetailsSchema.parse({
       id: configuration.id,
       binDefinitionId: configuration.binDefinition.id,
@@ -164,6 +173,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
               freshness: configuration.execution.sourceStateSnapshot.freshness,
               updatedAt: configuration.execution.sourceStateSnapshot.updatedAt,
             },
+      lastRun,
       createdAt: configuration.createdAt,
       updatedAt: configuration.updatedAt,
     });
@@ -195,6 +205,9 @@ function makeApp(operations: ApiOperations, productVersion: string) {
     .get("/meta/query", (c) => c.json(archiveQueryContract, 200))
     .get("/bins", async (c) => {
       const bins = await operations.bins.listBins();
+      const latestRunsByBin = await operations.runListings.listLatestRunsByBin(
+        bins.map(({ id }) => id),
+      );
       const listed = await Promise.all(
         bins.map(async (bin) => {
           const configuration = await withExecution(bin);
@@ -203,6 +216,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
             binDefinitionId: configuration.binDefinition.id,
             status: configuration.status,
             execution: { status: configuration.execution.status },
+            lastRun: latestRunsByBin.get(configuration.id) ?? null,
           };
         }),
       );
@@ -218,7 +232,13 @@ function makeApp(operations: ApiOperations, productVersion: string) {
       async (c) => {
         const result = await operations.bins.getBin(c.req.valid("param").binId);
         if (!result.ok) return c.json({ error: result.error }, 404);
-        return c.json(summarizeBin(await withExecution(result.value)), 200);
+        return c.json(
+          summarizeBin(
+            await withExecution(result.value),
+            await loadLastRun(result.value.id),
+          ),
+          200,
+        );
       },
     )
     .get(
@@ -702,7 +722,13 @@ function makeApp(operations: ApiOperations, productVersion: string) {
               return c.json({ error: result.error }, 409);
           }
         }
-        return c.json(summarizeBin(await withExecution(result.value)), 200);
+        return c.json(
+          summarizeBin(
+            await withExecution(result.value),
+            await loadLastRun(result.value.id),
+          ),
+          200,
+        );
       },
     )
     .post(
@@ -718,7 +744,13 @@ function makeApp(operations: ApiOperations, productVersion: string) {
           "disabled",
         );
         if (!result.ok) return c.json({ error: result.error }, 404);
-        return c.json(summarizeBin(await withExecution(result.value)), 200);
+        return c.json(
+          summarizeBin(
+            await withExecution(result.value),
+            await loadLastRun(result.value.id),
+          ),
+          200,
+        );
       },
     )
     .post(
@@ -734,7 +766,13 @@ function makeApp(operations: ApiOperations, productVersion: string) {
           "active",
         );
         if (!result.ok) return c.json({ error: result.error }, 404);
-        return c.json(summarizeBin(await withExecution(result.value)), 200);
+        return c.json(
+          summarizeBin(
+            await withExecution(result.value),
+            await loadLastRun(result.value.id),
+          ),
+          200,
+        );
       },
     )
     .delete(

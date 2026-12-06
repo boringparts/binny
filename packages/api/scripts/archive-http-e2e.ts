@@ -2611,6 +2611,217 @@ async function verifyArchiveReadErrors(
   );
 }
 
+async function verifyPreviousRevisionSearch(baseUrl: string): Promise<void> {
+  const client = createApiClient(baseUrl);
+  const unique = randomUUID();
+  const token = "PreviousRevision" + unique.replaceAll("-", "");
+  const sourceKey = { namespace: "e2e-previous-revision", key: unique };
+  const observedAt = [
+    "2026-12-01T10:00:00.000Z",
+    "2026-12-01T10:05:00.000Z",
+    "2026-12-01T10:10:00.000Z",
+    "2026-12-01T10:15:00.000Z",
+    "2026-12-01T10:20:00.000Z",
+  ] as const;
+  const itemState = (label: string) => ({
+    sourceKey,
+    title: `${token} ${label}`,
+    sourcePublishedAt: null,
+    sourceModifiedAt: null,
+    extensions: {},
+    body: { text: `${token} body ${label}` },
+    capture: {
+      scope: { case: "previous-revision" },
+      completeness: "complete" as const,
+      missing: [],
+    },
+  });
+  const submitState = async (
+    label: string,
+    binId: string,
+    index: number,
+    runSuffix: string,
+  ) =>
+    submitArchive(client, {
+      requestId: `e2e:previous-revision:${unique}:${runSuffix}`,
+      binId,
+      observedAt: observedAt[index],
+      items: [itemState(label)],
+    });
+
+  const first = await submitState("A", "binny-runs-one", 0, "a1");
+  const second = await submitState("B", "binny-runs-one", 1, "b1");
+  const third = await submitState("A", "binny-runs-one", 2, "a2");
+  const otherBin = await submitState("A", "binny-runs-two", 3, "other-bin");
+  const repeated = await submitState("A", "binny-runs-one", 4, "a3");
+  const firstItem = first.items[0];
+  const secondItem = second.items[0];
+  const thirdItem = third.items[0];
+  const otherBinItem = otherBin.items[0];
+  const repeatedItem = repeated.items[0];
+  assert.ok(
+    firstItem && secondItem && thirdItem && otherBinItem && repeatedItem,
+  );
+  assert.equal(firstItem.itemId, thirdItem.itemId);
+  assert.equal(firstItem.itemId, otherBinItem.itemId);
+  assert.equal(firstItem.revisionId, thirdItem.revisionId);
+  assert.equal(firstItem.revisionId, otherBinItem.revisionId);
+  assert.equal(firstItem.revisionId, repeatedItem.revisionId);
+  assert.notEqual(firstItem.revisionId, secondItem.revisionId);
+
+  const search = async (request: Record<string, unknown>) => {
+    const response = await client.archives.search.$post({
+      json: request,
+    });
+    assert.equal(response.status, 200);
+    return archiveSearchPageSchema.parse(await response.json());
+  };
+  const page = await search({
+    bins: ["binny-runs-one", "binny-runs-two"],
+    text: { groups: [[token]] },
+    limit: 10,
+  });
+  assert.equal(page.results.length, 1);
+  const matches = page.results[0]?.matches ?? [];
+  const mainView = matches.find(({ binId }) => binId === "binny-runs-one");
+  const otherView = matches.find(({ binId }) => binId === "binny-runs-two");
+  assert.ok(mainView && otherView);
+  assert.equal(mainView.revisionId, firstItem.revisionId);
+  assert.equal(mainView.previousRevisionId, secondItem.revisionId);
+  assert.equal(otherView.revisionId, firstItem.revisionId);
+  assert.equal(otherView.previousRevisionId, null);
+  assert.equal(
+    page.results[0]?.observedAt,
+    observedAt[4],
+    "The reused revision observation should remain the current view.",
+  );
+
+  const historicalSecond = await search({
+    bins: ["binny-runs-one", "binny-runs-two"],
+    text: { groups: [[token]] },
+    asOf: second.archiveSeq,
+    limit: 10,
+  });
+  const historicalSecondMain = historicalSecond.results[0]?.matches.find(
+    ({ binId }) => binId === "binny-runs-one",
+  );
+  assert.equal(historicalSecondMain?.revisionId, secondItem.revisionId);
+  assert.equal(historicalSecondMain?.previousRevisionId, firstItem.revisionId);
+  assert.equal(
+    historicalSecond.results[0]?.matches.some(
+      ({ binId }) => binId === "binny-runs-two",
+    ),
+    false,
+  );
+
+  const historicalFirst = await search({
+    bins: ["binny-runs-one"],
+    text: { groups: [[token]] },
+    asOf: first.archiveSeq,
+    limit: 10,
+  });
+  assert.equal(
+    historicalFirst.results[0]?.matches[0]?.revisionId,
+    firstItem.revisionId,
+  );
+  assert.equal(
+    historicalFirst.results[0]?.matches[0]?.previousRevisionId,
+    null,
+  );
+
+  const deletionKey = {
+    namespace: "e2e-previous-revision",
+    key: unique + "-gap",
+  };
+  const gapFirst = await submitArchive(client, {
+    requestId: `e2e:previous-revision:${unique}:gap-first`,
+    binId: "binny-runs-one",
+    observedAt: observedAt[0],
+    items: [
+      {
+        ...itemState("A"),
+        sourceKey: deletionKey,
+        title: `${token} gap first`,
+        body: { text: `${token} gap first body` },
+      },
+    ],
+  });
+  const gapItem = gapFirst.items[0];
+  assert.ok(gapItem);
+  const deletion = await client.archives.items[":itemId"].$delete({
+    param: { itemId: gapItem.itemId },
+  });
+  assert.equal(deletion.status, 200);
+  const gapSecond = await submitArchive(client, {
+    requestId: `e2e:previous-revision:${unique}:gap-second`,
+    binId: "binny-runs-one",
+    observedAt: observedAt[1],
+    items: [
+      {
+        ...itemState("B"),
+        sourceKey: deletionKey,
+        title: `${token} gap second`,
+        body: { text: `${token} gap second body` },
+      },
+    ],
+  });
+  const gapSecondItem = gapSecond.items[0];
+  assert.ok(gapSecondItem);
+  assert.notEqual(gapSecondItem.itemId, gapItem.itemId);
+  const gapPage = await search({
+    bins: ["binny-runs-one"],
+    text: { groups: [[token]] },
+    limit: 10,
+  });
+  const gapView = gapPage.results
+    .flatMap(({ matches: resultMatches }) => resultMatches)
+    .find(({ revisionId }) => revisionId === gapSecondItem.revisionId);
+  assert.ok(gapView);
+  assert.equal(gapView.previousRevisionId, null);
+
+  const limitItems = Array.from({ length: 21 }, (_, index) => ({
+    ...itemState("limit"),
+    sourceKey: {
+      namespace: "e2e-previous-revision",
+      key: unique + "-limit-" + String(index),
+    },
+    title: `${token} limit ${String(index)}`,
+    body: { text: `${token} limit body ${String(index)}` },
+  }));
+  await submitArchive(client, {
+    requestId: `e2e:previous-revision:${unique}:limit`,
+    binId: "binny-runs-one",
+    observedAt: observedAt[0],
+    items: limitItems,
+  });
+  const defaultLimitPage = await search({
+    bins: ["binny-runs-one"],
+    text: { groups: [[token + " limit"]] },
+  });
+  assert.equal(defaultLimitPage.results.length, 20);
+  assert.equal(defaultLimitPage.hasMore, true);
+  const maximumLimitPage = await search({
+    bins: ["binny-runs-one"],
+    text: { groups: [[token + " limit"]] },
+    limit: 500,
+  });
+  assert.equal(maximumLimitPage.results.length, 21);
+  assert.equal(maximumLimitPage.hasMore, false);
+  const rejectedLimit = await client.archives.search.$post({
+    json: {
+      bins: ["binny-runs-one"],
+      text: { groups: [[token + " limit"]] },
+      limit: 501,
+    },
+  });
+  assert.equal(rejectedLimit.status, 400);
+  if (rejectedLimit.status === 400) {
+    const failure = await rejectedLimit.json();
+    assert.equal(failure.error.code, "invalid_input");
+    assert.deepEqual(failure.error.path, ["limit"]);
+  }
+}
+
 async function verifyFixedSearch(baseUrl: string): Promise<void> {
   const client = createApiClient(baseUrl);
   if (process.env.BINNY_E2E_ARCHIVE_EXTENSION_FIXTURES === "1") {
@@ -2726,6 +2937,21 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
   const searchContract = discovery.queryContract.operations.search;
   const searchInput = compileJsonSchema(archiveApiSchemas.searchInput);
   const searchOutput = compileJsonSchema(archiveApiSchemas.searchPage);
+  const discoveredLimitSchema = (
+    searchContract.requestSchema as unknown as {
+      readonly anyOf: readonly {
+        readonly properties?: Readonly<
+          Record<string, Readonly<Record<string, unknown>>>
+        >;
+      }[];
+    }
+  ).anyOf[0]?.properties?.limit;
+  assert.deepEqual(discoveredLimitSchema, {
+    default: 20,
+    type: "integer",
+    minimum: 1,
+    maximum: 500,
+  });
   const invalidFixedEnumResponse = await fetch(
     new URL("/archives/search", baseUrl),
     {
@@ -7816,6 +8042,7 @@ async function main(): Promise<void> {
     return;
   }
   if (stage === "fixed-search") {
+    await verifyPreviousRevisionSearch(baseUrl);
     await verifyFixedSearch(baseUrl);
     await verifyTimeWindowSearch(baseUrl);
     await verifyCountOrderedDistribution(baseUrl);

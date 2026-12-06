@@ -8,6 +8,7 @@ import {
   jsonObjectSchema,
   runtimeWakeErrorSchema,
 } from "./bin-configuration.ts";
+import { manualRunStatusSchema } from "./manual-run-summary.ts";
 import {
   postgresTextSchema,
   toPostgresJsonSchema,
@@ -18,14 +19,7 @@ const runIdSchema = z.string().uuid();
 const failurePathSchema = z.array(z.union([postgresTextSchema, z.number()]));
 const apiErrorPathSchema = z.array(z.union([z.string(), z.number()]));
 
-export const manualRunStatusSchema = z.enum([
-  "queued",
-  "executing",
-  "cancelling",
-  "completed",
-  "failed",
-  "cancelled",
-]);
+export { manualRunStatusSchema } from "./manual-run-summary.ts";
 
 export const manualRunTriggerSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("manual") }).strict(),

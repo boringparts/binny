@@ -26,7 +26,7 @@ const remoteSearchRequestSchema = {
   title: "remote-search-request",
   properties: {
     text: { $ref: "#/$defs/text" },
-    limit: { type: "integer", maximum: 100 },
+    limit: { type: "integer", minimum: 1, maximum: 500, default: 20 },
   },
   $defs: {
     text: {

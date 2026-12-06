@@ -13,6 +13,8 @@ async function checkPublicBinContract(): Promise<void> {
       void entry.binDefinitionId;
       void entry.status;
       void entry.execution.status;
+      void entry.lastRun?.runId;
+      void entry.lastRun?.stopReasonCode;
       // @ts-expect-error Bin summaries do not inline bin definition schemas.
       void entry.binDefinition;
     }
@@ -27,6 +29,7 @@ async function checkPublicBinContract(): Promise<void> {
     void bin.binDefinitionId;
     void bin.execution.status;
     void bin.sourceStateSnapshot.freshness;
+    void bin.lastRun?.runId;
     if (bin.execution.status === "online") {
       void bin.execution.environment.kind;
       void bin.execution.environment.browser.power.status;
@@ -698,6 +701,7 @@ async function checkPublicArchiveContract(): Promise<void> {
       if (view !== undefined) {
         void view.binId;
         void view.revisionId;
+        void view.previousRevisionId;
         void view.archiveSeq;
         // @ts-expect-error search summaries do not include the complete body.
         void view.body;

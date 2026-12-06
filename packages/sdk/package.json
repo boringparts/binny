@@ -12,7 +12,8 @@
     "directory": "packages/sdk"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "type": "module",
   "imports": {

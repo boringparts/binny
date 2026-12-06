@@ -383,6 +383,7 @@ void describe("archive query and service discovery", () => {
               {
                 binId: "linuxdo-main",
                 revisionId: "22222222-2222-4222-8222-222222222222",
+                previousRevisionId: null,
                 archiveSeq: "12",
                 observedAt: "2026-11-10T02:00:00.000Z",
                 recordedAt: "2026-11-10T02:00:01.000Z",
@@ -418,6 +419,7 @@ void describe("archive query and service discovery", () => {
               {
                 binId: "linuxdo-main",
                 revisionId: "44444444-4444-4444-8444-444444444444",
+                previousRevisionId: null,
                 archiveSeq: "13",
                 observedAt: "2026-11-10T01:59:00.000Z",
                 recordedAt: "2026-11-10T01:59:01.000Z",
@@ -453,6 +455,7 @@ void describe("archive query and service discovery", () => {
               {
                 binId: "linuxdo-main",
                 revisionId: "66666666-6666-4666-8666-666666666666",
+                previousRevisionId: null,
                 archiveSeq: "14",
                 observedAt: "2026-11-10T01:58:00.000Z",
                 recordedAt: "2026-11-10T01:58:01.000Z",
@@ -560,6 +563,7 @@ void describe("archive query and service discovery", () => {
               {
                 binId: "bin-one",
                 revisionId: "22222222-2222-4222-8222-222222222222",
+                previousRevisionId: null,
                 archiveSeq: "12",
                 observedAt: "2026-11-10T02:00:00.000Z",
                 recordedAt: "2026-11-10T02:00:01.000Z",
@@ -575,6 +579,7 @@ void describe("archive query and service discovery", () => {
               {
                 binId: "bin-two",
                 revisionId: "33333333-3333-4333-8333-333333333333",
+                previousRevisionId: null,
                 archiveSeq: "10",
                 observedAt: "2026-11-10T01:00:00.000Z",
                 recordedAt: "2026-11-10T01:00:01.000Z",
@@ -1394,6 +1399,7 @@ void describe("archive query and service discovery", () => {
             {
               binId: "rss-main",
               revisionId: "850e8400-e29b-41d4-a716-446655440000",
+              previousRevisionId: null,
               archiveSeq: "12",
               observedAt: "2026-11-09T12:00:00.000Z",
               recordedAt: "2026-11-09T12:00:00.000Z",
@@ -1423,6 +1429,154 @@ void describe("archive query and service discovery", () => {
       service.requests.find(({ path }) => path === "/archives/search")?.body,
       query,
     );
+  });
+
+  void it("accepts the 500-candidate page limit and rejects limits above it before contacting the service", async () => {
+    const accepted = await run(
+      [
+        "archive",
+        "search",
+        "--query",
+        JSON.stringify({
+          text: { groups: [["needle"]] },
+          limit: 500,
+        }),
+      ],
+      fakeService({}).fetch,
+    );
+    assert.equal(accepted.exitCode, 0, accepted.output);
+
+    const service = fakeService({});
+    const rejected = await run(
+      [
+        "archive",
+        "search",
+        "--query",
+        JSON.stringify({
+          text: { groups: [["needle"]] },
+          limit: 501,
+        }),
+      ],
+      service.fetch,
+    );
+    assert.equal(rejected.exitCode, 1, rejected.output);
+    assert.deepEqual(failureData(rejected.output), {
+      code: "invalid_input",
+      message: "Too big: expected number to be <=500",
+      path: ["limit"],
+    });
+    assert.deepEqual(service.requests, []);
+  });
+
+  void it("applies the default 20-candidate page limit before contacting the service", async () => {
+    const service = fakeService({});
+    const result = await run(
+      [
+        "archive",
+        "search",
+        "--query",
+        JSON.stringify({ text: { groups: [["needle"]] } }),
+      ],
+      service.fetch,
+    );
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(
+      service.requests.find(({ path }) => path === "/archives/search")?.body,
+      {
+        text: { in: "both", groups: [["needle"]] },
+        includeCandidates: true,
+        limit: 20,
+      },
+    );
+  });
+
+  void it("reports each matched view's previous revision in structured and text search output", async () => {
+    const previousRevisionId = "850e8400-e29b-41d4-a716-446655440001";
+    const currentRevisionId = "850e8400-e29b-41d4-a716-446655440002";
+    const service = fakeService({
+      searchResponse: {
+        snapshot: { asOf: "20", mode: "current" },
+        candidatesIncluded: true,
+        hasMore: false,
+        results: [
+          {
+            itemId: "750e8400-e29b-41d4-a716-446655440000",
+            sourceKey: { namespace: "rss", key: "entry/reused" },
+            title: "Revised document",
+            sourcePublishedAt: null,
+            sourceModifiedAt: null,
+            observedAt: "2026-11-09T12:00:00.000Z",
+            matches: [
+              {
+                binId: "rss-main",
+                revisionId: currentRevisionId,
+                previousRevisionId,
+                archiveSeq: "20",
+                observedAt: "2026-11-09T12:00:00.000Z",
+                recordedAt: "2026-11-09T12:00:00.000Z",
+                title: "Revised document",
+                sourcePublishedAt: null,
+                sourceModifiedAt: null,
+              },
+              {
+                binId: "rss-backup",
+                revisionId: currentRevisionId,
+                previousRevisionId: null,
+                archiveSeq: "10",
+                observedAt: "2026-11-09T11:00:00.000Z",
+                recordedAt: "2026-11-09T11:00:00.000Z",
+                title: "Revised document",
+                sourcePublishedAt: null,
+                sourceModifiedAt: null,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const query = JSON.stringify({
+      bins: ["rss-main", "rss-backup"],
+      text: { groups: [["document"]] },
+    });
+
+    const structured = await run(
+      ["archive", "search", "--query", query],
+      service.fetch,
+    );
+    assert.equal(structured.exitCode, 0, structured.output);
+    const wire = JSON.parse(structured.output) as {
+      readonly data: {
+        readonly results: readonly {
+          readonly matches: readonly {
+            readonly binId: string;
+            readonly previousRevisionId: string | null;
+          }[];
+        }[];
+      };
+    };
+    assert.deepEqual(
+      wire.data.results[0]?.matches.map(
+        ({ binId, previousRevisionId: previous }) => [binId, previous],
+      ),
+      [
+        ["rss-main", previousRevisionId],
+        ["rss-backup", null],
+      ],
+    );
+
+    const text = await run(
+      ["archive", "search", "--query", query, "--output", "text"],
+      service.fetch,
+    );
+    assert.equal(text.exitCode, 0, text.output);
+    assert.match(
+      text.output,
+      new RegExp(
+        `  Previous revision \\(rss-main\\): ${previousRevisionId} \\(current ${currentRevisionId}\\)`,
+        "u",
+      ),
+    );
+    assert.doesNotMatch(text.output, /Previous revision \(rss-backup\)/u);
   });
 
   void it("reports an incompatible public HTTP protocol before querying", async () => {

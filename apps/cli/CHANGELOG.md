@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0
+
+### Major Changes
+
+- Replaced the public `sourceAdapter` vocabulary with `binDefinition` throughout the HTTP API, CLI output, and SDK exports. Use `binDefinitionId` and `binDefinitionVersion` to identify a bin definition and `binId` to identify a configured bin instance. The public protocol matrix is now `httpApi: 15`, `archiveQuery: 8`, and `runtime: 11`; clients and runtimes must upgrade together, and no legacy fields are accepted.
+- `archive search` results now include `previousRevisionId` on every match. It is the newest earlier revision of the same item in the same bin that differs from the current revision and is not separated by a deletion gap, or `null` for a first observation. Compare it directly with `binny archive diff <previousRevisionId> <revisionId>`.
+- The candidate `limit` for `archive search` now accepts 1 to 500 results per page and defaults to 20. Distribution limits, bin-filter arrays, submission item limits, and run-list limits keep their existing independent bounds.
+
+### Minor Changes
+
+- `bin list` includes a compact `lastRun` summary, and `bin get` reports `Last run:` details. `GET /bins` and `GET /bins/:binId` return the latest action run's `runId`, `action`, `status`, `triggerType`, `createdAt`, optional `startedAt` and `finishedAt`, and `stopReasonCode` for terminal runs, or `null` when the bin has never run.
+- `bin get --output text` explains that a stale source-state snapshot is paused while the runtime container is sleeping and shows the last snapshot time before sleep. Structured output keeps `sourceStateSnapshot.freshness` as `stale`; the message distinguishes normal idle sleep from a collection failure.
+- Bin definitions that need credentials can now read `GITHUB_TOKEN` from the runtime environment. The token accepts a bare value or a `Bearer ` / `token ` prefix, is never stored in `config`, and is not echoed by configuration or `check` output.
+- Use `binny bin extension-fields <bin-id>` to discover declared extension query fields, `summaryFields`, and `searchRelations`. Related reads selected by `searchRelations` continue to resolve within each matched bin view and archive snapshot.
+- `archive diff <firstRevisionId> <secondRevisionId>` remains the direct way to inspect a document revision. Combine it with `previousRevisionId` to extract the changes introduced by a continuous document update.
+
 ## 0.5.0
 
 ### Minor Changes

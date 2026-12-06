@@ -316,6 +316,7 @@ void describe("archive search related item contract and core resolution", () => 
       ) => ({
         binId,
         revisionId,
+        previousRevisionId: null,
         archiveSeq,
         observedAt: "2026-11-10T02:00:00.000Z",
         recordedAt: "2026-11-10T02:00:01.000Z",

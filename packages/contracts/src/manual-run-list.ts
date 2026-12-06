@@ -2,6 +2,10 @@ import * as z from "zod";
 
 import { binIdSchema, binActionNameSchema } from "./bin-configuration.ts";
 import {
+  manualRunTriggerTypeSchema,
+  type BinLastRunSummary,
+} from "./manual-run-summary.ts";
+import {
   manualRunSchema,
   manualRunStatusSchema,
   type ManualRunApiError,
@@ -45,7 +49,11 @@ export const manualRunListQuerySchema = withPostgresJsonSchemaProjection(
     }),
 );
 
-export const manualRunTriggerTypeSchema = z.enum(["manual", "schedule"]);
+export {
+  binLastRunSummarySchema,
+  manualRunTriggerTypeSchema,
+  type BinLastRunSummary,
+} from "./manual-run-summary.ts";
 
 const manualRunListSummaryFieldsSchema = manualRunSchema
   .pick({
@@ -174,4 +182,12 @@ export type ManualRunListOperations = {
   listRuns(
     input: ManualRunListQuery,
   ): Promise<ManualRunListOperation<ManualRunListPage>>;
+  /**
+   * Read the newest run per bin for bin-list and bin-detail summaries. Order is
+   * createdAt then runId descending within each bin; bins without runs are
+   * absent from the map.
+   */
+  listLatestRunsByBin(
+    binIds: readonly string[],
+  ): Promise<ReadonlyMap<string, BinLastRunSummary>>;
 };

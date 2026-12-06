@@ -790,6 +790,14 @@ function buildCliContract(identity: CliCommandIdentity) {
                         ? []
                         : [`  View ${match.binId}: ${parts.join(", ")}`];
                     }),
+                    ...result.matches.flatMap(
+                      ({ binId, revisionId, previousRevisionId }) =>
+                        previousRevisionId === null
+                          ? []
+                          : [
+                              `  Previous revision (${binId}): ${previousRevisionId} (current ${revisionId})`,
+                            ],
+                    ),
                     ...result.matches.flatMap(({ binId, timeMatch }) =>
                       timeMatch === undefined
                         ? []
@@ -1091,14 +1099,24 @@ function buildCliContract(identity: CliCommandIdentity) {
     }
     return text.lines(lines);
   };
+  const formatLastRunCompact = (
+    lastRun: z.infer<typeof cliBinDetailsSchema>["lastRun"],
+  ) =>
+    lastRun === null
+      ? "none"
+      : `${lastRun.action}:${lastRun.status}${
+          lastRun.stopReasonCode !== undefined && lastRun.status !== "completed"
+            ? `(${lastRun.stopReasonCode})`
+            : ""
+        }@${lastRun.createdAt}`;
   const binListText = ({ bins }: z.infer<typeof cliBinListSchema>) =>
     bins.length === 0
       ? text.line("No bins configured.")
       : text.lines([
-          "ID\tDEFINITION\tSTATUS\tRUNTIME",
+          "ID\tDEFINITION\tSTATUS\tRUNTIME\tLAST_RUN",
           ...bins.map(
-            ({ id, binDefinitionId, status, execution }) =>
-              `${id}\t${binDefinitionId}\t${status}\t${execution.status}`,
+            ({ id, binDefinitionId, status, execution, lastRun }) =>
+              `${id}\t${binDefinitionId}\t${status}\t${execution.status}\t${formatLastRunCompact(lastRun)}`,
           ),
         ]);
   const runtimeConnectionLabel = (
@@ -1136,6 +1154,35 @@ function buildCliContract(identity: CliCommandIdentity) {
       ? power.status
       : `${power.status} (${power.error.code}: ${power.error.message})`;
   };
+  const sourceStateLabel = (
+    bin: z.infer<typeof cliBinDetailsSchema>,
+  ): string => {
+    if (
+      bin.execution.status === "sleeping" &&
+      bin.sourceStateSnapshot.freshness === "stale"
+    ) {
+      return `paused while runtime container is sleeping (last snapshot before sleep: ${bin.sourceStateSnapshot.updatedAt})`;
+    }
+    return `${bin.sourceStateSnapshot.freshness}${
+      "updatedAt" in bin.sourceStateSnapshot
+        ? ` (updated ${bin.sourceStateSnapshot.updatedAt})`
+        : ""
+    }`;
+  };
+  const lastRunLabel = (
+    lastRun: z.infer<typeof cliBinDetailsSchema>["lastRun"],
+  ): string =>
+    lastRun === null
+      ? "none"
+      : `${lastRun.action} ${lastRun.status}${
+          lastRun.stopReasonCode === undefined
+            ? ""
+            : ` (${lastRun.stopReasonCode})`
+        } [run=${lastRun.runId}, trigger=${lastRun.triggerType}, created=${lastRun.createdAt}${
+          lastRun.finishedAt === undefined
+            ? ""
+            : `, finished=${lastRun.finishedAt}`
+        }]`;
   const binDetailsText = (bin: z.infer<typeof cliBinDetailsSchema>) =>
     text.lines([
       `Bin: ${bin.id}`,
@@ -1154,11 +1201,8 @@ function buildCliContract(identity: CliCommandIdentity) {
         : []),
       `Runtime sleep: ${runtimeSleepPolicyLabel(bin.runtimeSleep)}`,
       `Browser: ${browserWorkStateLabel(bin.execution)}`,
-      `Source state: ${bin.sourceStateSnapshot.freshness}${
-        "updatedAt" in bin.sourceStateSnapshot
-          ? ` (updated ${bin.sourceStateSnapshot.updatedAt})`
-          : ""
-      }`,
+      `Source state: ${sourceStateLabel(bin)}`,
+      `Last run: ${lastRunLabel(bin.lastRun)}`,
       `Identity: ${bin.identityId}`,
       "Configuration:",
       ...JSON.stringify(bin.config, null, 2).split("\n"),
@@ -1757,6 +1801,7 @@ function buildCliContract(identity: CliCommandIdentity) {
           "Examples validate the CLI input contract only; the service still validates the search request JSON.",
           "For the search request format, run binny service query-contract --operation search --part request. File and stdin examples require the request JSON as input.",
           "Text matching is case-insensitive and literal. Values in one group use OR; multiple groups use AND.",
+          "Each matched view includes previousRevisionId for the newest earlier revision of the same item in that bin. Pass it with revisionId to binny archive diff to inspect a continuous document update.",
           "Extension filters require an explicit bin and the binDefinitionId declared by bin extension-fields <bin-id>. String, number, integer, and boolean fields use eq/in; scalar arrays use has/hasAny. All filters combine with AND; missing and null extension values do not match.",
           "Optional related reads ({ binDefinitionId, include }) resolve bin-definition-declared searchRelations in each matched bin view and snapshot without changing matches, order, counts, or cursors, returning deduplicated full revisions in relatedRevisions.",
           "A timeWindow uses a half-open [from, until) range (inclusive from, exclusive until) in either form: local calendar dates (YYYY-MM-DD) interpreted at local midnight in a required timeZone, or exact instants with an explicit Z or ±HH:MM offset without timeZone.",
@@ -1764,7 +1809,7 @@ function buildCliContract(identity: CliCommandIdentity) {
           "Without timeWindow, candidates sort by observedAt descending (itemId ascending breaks ties); with timeWindow, candidates sort by timeWindow.field descending (nulls last, itemId ascending breaks ties).",
           "Distribution groups can use bin, local date period, or a declared extension field. Date groups require a time zone and only count source-time intervals wholly contained in one local period; other source times appear in an undetermined group with their reason.",
           'Distribution groups sort ascending by group key by default (distribution.order="key"), or descending by numeric distinct itemCount with group key ascending breaking ties (distribution.order="count").',
-          "Candidate pages and distribution groups have independent limits and cursors. Reuse snapshot.asOf and the previous top-level cursor or distribution.cursor; distribution cursors are bound to the query, snapshot, and order.",
+          "Candidate pages and distribution groups have independent limits and cursors. The candidate `limit` accepts 1 to 500 results per page and defaults to 20. Reuse snapshot.asOf and the previous top-level cursor or distribution.cursor; distribution cursors are bound to the query, snapshot, and order.",
           "Set includeCandidates to false to return distribution groups only. Each group counts an item once, so group counts may exceed the distinct total. One distribution dimension is available per request.",
         ]),
         examples: [
