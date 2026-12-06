@@ -20,9 +20,9 @@ import {
 
 import {
   copyImageBuildContext,
-  setBuildContextSourceAdapterVersion,
+  setBuildContextBinDefinitionVersion,
 } from "./build-context.ts";
-import { runBuiltinAdaptersJourney } from "./builtin-adapters-journey.ts";
+import { runBuiltinBinsJourney } from "./builtin-bins-journey.ts";
 import {
   createIsolatedCliConsumer,
   type IsolatedCliConsumer,
@@ -143,20 +143,17 @@ const scheduledRunsOnly = internalStep === "scheduled-runs";
 const scheduleOverlapOnly = internalStep === "schedule-overlap";
 const archiveModelOnly = internalStep === "archive-model";
 const archiveSearchOnly = internalStep === "archive-search";
-const rssAdapterOnly = internalStep === "rss-adapter";
+const rssBinOnly = internalStep === "rss-bin";
 const archiveModelJourney = archiveModelOnly || archiveSearchOnly;
-const builtinAdaptersOnly = internalStep === "builtin-adapters";
+const builtinBinsOnly = internalStep === "builtin-bins";
 const archiveLockHoldMs = 10_500;
 const archiveCancellationTimeoutMs = 3_000;
-const manualRunsOnly =
-  scheduleOnly || archiveModelJourney || builtinAdaptersOnly;
+const manualRunsOnly = scheduleOnly || archiveModelJourney || builtinBinsOnly;
 const capacityPhaseOnly =
   isFullCapacityRun &&
   (capacityPhase === "verify" || capacityPhase === "delete");
 const useHeartbeatProxy =
-  (!manualRunsOnly || scheduledRunsOnly) &&
-  !rssAdapterOnly &&
-  !capacityPhaseOnly;
+  (!manualRunsOnly || scheduledRunsOnly) && !rssBinOnly && !capacityPhaseOnly;
 const preserveCapacityProject =
   isFullCapacityRun && (capacityPhase === "seed" || capacityPhase === "verify");
 const projectName = isFullCapacityRun
@@ -169,7 +166,7 @@ const schemaVariantRuntimeImageName =
 const rssRuntimeImageName = projectName + "-rss:local";
 const rssCandidateRuntimeImageName = projectName + "-rss-candidate:local";
 const rssBaselineRuntimeImageName = projectName + "-rss-baseline:local";
-const builtinAdapterRuntimeImageNames = {
+const builtinBinRuntimeImageNames = {
   arxiv: projectName + "-builtin-arxiv:local",
   githubReleases: projectName + "-builtin-github-releases:local",
 } as const;
@@ -359,9 +356,9 @@ function composeEnvironment(): Readonly<Record<string, string>> {
     BINNY_TEST_RUNNER_SCHEMA_IMAGE: schemaVariantRuntimeImageName,
     BINNY_LIFECYCLE_STOP_GRACE_MS: "1500",
     BINNY_RSS_IMAGE: activeRssRuntimeImage,
-    BINNY_BUILTIN_ARXIV_IMAGE: builtinAdapterRuntimeImageNames.arxiv,
+    BINNY_BUILTIN_ARXIV_IMAGE: builtinBinRuntimeImageNames.arxiv,
     BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:
-      builtinAdapterRuntimeImageNames.githubReleases,
+      builtinBinRuntimeImageNames.githubReleases,
     BINNY_RESOURCE_UNREFERENCED_AGE_MS: String(15 * 1000),
     BINNY_RESOURCE_CLEANUP_INTERVAL_MS: String(60 * 60 * 1000),
   };
@@ -395,7 +392,7 @@ async function buildPackageImages(
   assert.equal(
     result.code,
     0,
-    "Turbo could not build the official adapter images:\n" +
+    "Turbo could not build the official bin images:\n" +
       result.stdout +
       result.stderr,
   );
@@ -1232,7 +1229,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
   const binId = "binny-runs-one";
   if (archiveModelJourney) {
     const discovered = cliData<{
-      readonly sourceAdapterId: string;
+      readonly binDefinitionId: string;
       readonly summaryFields: readonly unknown[];
       readonly searchRelations: Record<string, unknown>;
       readonly fields: Readonly<
@@ -1245,7 +1242,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         >
       >;
     }>(await cli(baseUrl, ["bin", "extension-fields", binId]), "discovered");
-    assert.equal(discovered.sourceAdapterId, "binny-runs.manual-run-fixture");
+    assert.equal(discovered.binDefinitionId, "binny-runs.manual-run-fixture");
     assert.deepEqual(discovered.summaryFields, []);
     assert.deepEqual(discovered.searchRelations, {});
     assert.deepEqual(discovered.fields.labels?.operations, ["has", "hasAny"]);
@@ -1273,7 +1270,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     const extensionQuery = {
       bins: ["binny-runs-one", "binny-runs-two"],
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters: { category: { op: "eq", value: "post" } },
       },
       limit: 20,
@@ -1345,7 +1342,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     const extensionDistributionQuery = {
       bins: ["binny-runs-one", "binny-runs-two"],
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters: {
           labels: { op: "hasAny", values: ["release", "reply"] },
         },
@@ -1354,7 +1351,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       limit: 5,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         limit: 1,
       },
@@ -1402,7 +1399,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "category",
         },
       }),
@@ -1453,7 +1450,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       /group counts may exceed the distinct total/u,
     );
 
-    const mixedAdapterFailure = cliFailure<{
+    const mixedBinDefinitionFailure = cliFailure<{
       readonly code: string;
       readonly path?: readonly (string | number)[];
       readonly message: string;
@@ -1465,15 +1462,18 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         JSON.stringify({
           bins: ["binny-runs-one", "binny-rss-one"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: { category: { op: "eq", value: "post" } },
           },
         }),
       ]),
       "invalid_input",
     );
-    assert.deepEqual(mixedAdapterFailure.path, ["bins"]);
-    assert.match(mixedAdapterFailure.message, /declared source adapter only/u);
+    assert.deepEqual(mixedBinDefinitionFailure.path, ["bins"]);
+    assert.match(
+      mixedBinDefinitionFailure.message,
+      /declared bin definition only/u,
+    );
 
     const invalidOperationFailure = cliFailure<{
       readonly code: string;
@@ -1482,7 +1482,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       readonly diagnostic?: {
         readonly protocolOperations?: readonly string[];
         readonly discovery?: {
-          readonly sourceAdapterId: string;
+          readonly binDefinitionId: string;
           readonly binId?: string;
         };
       };
@@ -1494,7 +1494,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         JSON.stringify({
           bins: ["binny-runs-one"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: {
               section: { op: "gt", value: "archive-model" },
             },
@@ -1513,7 +1513,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     assert.deepEqual(invalidOperationFailure.diagnostic, {
       protocolOperations: ["eq", "in", "has", "hasAny"],
       discovery: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         binId: "binny-runs-one",
       },
     });
@@ -1527,8 +1527,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         readonly allowedItemValues?: readonly (string | number | boolean)[];
         readonly allowedOperations?: readonly string[];
         readonly discovery?: {
-          readonly sourceAdapterId: string;
-          readonly sourceAdapterVersion?: string;
+          readonly binDefinitionId: string;
+          readonly binDefinitionVersion?: string;
           readonly binId?: string;
         };
       };
@@ -1540,7 +1540,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         JSON.stringify({
           bins: ["binny-runs-one"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: { undeclared: { op: "eq", value: "x" } },
           },
         }),
@@ -1554,8 +1554,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     ]);
     assert.deepEqual(extensionDiagnosticFailure.diagnostic, {
       discovery: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "binny-runs.manual-run-fixture",
+        binDefinitionVersion: "1.0.0",
         binId: "binny-runs-one",
       },
     });
@@ -1567,8 +1567,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       readonly diagnostic?: {
         readonly allowedOperations?: readonly string[];
         readonly discovery?: {
-          readonly sourceAdapterId: string;
-          readonly sourceAdapterVersion?: string;
+          readonly binDefinitionId: string;
+          readonly binDefinitionVersion?: string;
           readonly binId?: string;
         };
       };
@@ -1580,7 +1580,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         JSON.stringify({
           bins: ["binny-runs-one"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: { category: { op: "has", value: "post" } },
           },
         }),
@@ -1596,8 +1596,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     assert.deepEqual(unsupportedFieldOperation.diagnostic, {
       allowedOperations: ["eq", "in"],
       discovery: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "binny-runs.manual-run-fixture",
+        binDefinitionVersion: "1.0.0",
         binId: "binny-runs-one",
       },
     });
@@ -1610,8 +1610,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         readonly allowedValues?: readonly (string | number | boolean)[];
         readonly allowedOperations?: readonly string[];
         readonly discovery?: {
-          readonly sourceAdapterId: string;
-          readonly sourceAdapterVersion?: string;
+          readonly binDefinitionId: string;
+          readonly binDefinitionVersion?: string;
           readonly binId?: string;
         };
       };
@@ -1623,7 +1623,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         JSON.stringify({
           bins: ["binny-runs-one"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: { category: { op: "eq", value: "unknown" } },
           },
         }),
@@ -1640,8 +1640,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       allowedValues: ["post", "comment"],
       allowedOperations: ["eq", "in"],
       discovery: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "binny-runs.manual-run-fixture",
+        binDefinitionVersion: "1.0.0",
         binId: "binny-runs-one",
       },
     });
@@ -1654,8 +1654,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         readonly allowedItemValues?: readonly (string | number | boolean)[];
         readonly allowedOperations?: readonly string[];
         readonly discovery?: {
-          readonly sourceAdapterId: string;
-          readonly sourceAdapterVersion?: string;
+          readonly binDefinitionId: string;
+          readonly binDefinitionVersion?: string;
           readonly binId?: string;
         };
       };
@@ -1667,7 +1667,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         JSON.stringify({
           bins: ["binny-runs-one"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: { tiers: { op: "hasAny", values: ["enterprise"] } },
           },
         }),
@@ -1685,8 +1685,8 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       allowedItemValues: ["basic", "pro"],
       allowedOperations: ["has", "hasAny"],
       discovery: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "binny-runs.manual-run-fixture",
+        binDefinitionVersion: "1.0.0",
         binId: "binny-runs-one",
       },
     });
@@ -1698,7 +1698,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       JSON.stringify({
         bins: ["binny-runs-one"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: { undeclared: { op: "eq", value: "x" } },
         },
       }),
@@ -1712,7 +1712,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     );
     assert.match(
       unknownFieldText.stderr,
-      /Source adapter: binny-runs\.manual-run-fixture@1\.0\.0/u,
+      /Bin definition: binny-runs\.manual-run-fixture@1\.0\.0/u,
     );
     assert.match(unknownFieldText.stderr, /Bin: binny-runs-one/u);
     assert.doesNotMatch(unknownFieldText.stderr, /binny bin extension-fields/u);
@@ -1724,7 +1724,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       JSON.stringify({
         bins: ["binny-runs-one"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: { tiers: { op: "hasAny", values: ["enterprise"] } },
         },
       }),
@@ -1844,7 +1844,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         readonly allowedValues?: readonly (string | number | boolean)[];
         readonly protocolOperations?: readonly string[];
         readonly discovery?: {
-          readonly sourceAdapterId: string;
+          readonly binDefinitionId: string;
           readonly binId?: string;
         };
       };
@@ -2026,21 +2026,21 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         query: {
           bins: ["rss-main"],
           extensions: {
-            sourceAdapterId: "",
+            binDefinitionId: "",
             filters: { category: { op: "eq", value: "news" } },
           },
         },
         expected: {
           code: "invalid_input",
-          message: "Source adapter ID must not be empty.",
-          path: ["extensions", "sourceAdapterId"],
+          message: "Bin definition ID must not be empty.",
+          path: ["extensions", "binDefinitionId"],
         },
       },
       {
         query: {
           bins: ["rss-main"],
           extensions: {
-            sourceAdapterId: "",
+            binDefinitionId: "",
             filters: { kind: { op: "contains", value: "news" } },
           },
         },
@@ -2058,7 +2058,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         query: {
           bins: ["invalid bin"],
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: { kind: { op: "contains", value: "news" } },
           },
         },
@@ -2070,7 +2070,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
           diagnostic: {
             protocolOperations: ["eq", "in", "has", "hasAny"],
             discovery: {
-              sourceAdapterId: "binny-runs.manual-run-fixture",
+              binDefinitionId: "binny-runs.manual-run-fixture",
             },
           },
         },
@@ -2157,7 +2157,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
     const onboardingQuery = {
       bins: [binId],
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters: { section: { op: "eq", value: "model-news" } },
       },
       text: { in: "title", groups: [["Beijing"], ["window"]] },
@@ -2894,7 +2894,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "floor",
           limit: 2,
         },
@@ -2934,7 +2934,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "floor",
           order: "count",
           limit: 1,
@@ -2974,7 +2974,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "floor",
           order: "count",
           limit: 2,
@@ -3005,7 +3005,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         order: "count",
         limit: 1,
@@ -3039,7 +3039,7 @@ async function archiveSearchCliStep(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "floor",
           order: "key",
           limit: 2,
@@ -3248,7 +3248,7 @@ async function verifyArchiveSearchWaitCompletion(
     ...(archiveModelJourney
       ? {
           extensions: {
-            sourceAdapterId: "binny-runs.manual-run-fixture",
+            binDefinitionId: "binny-runs.manual-run-fixture",
             filters: {
               labels: { op: "hasAny", values: ["release", "reply"] },
             },
@@ -4220,14 +4220,14 @@ async function validateApiInput(): Promise<void> {
 
 async function createRuntimeFixtureManifest(): Promise<unknown> {
   const program = [
-    'import { sourceAdapterManifest } from "@boringparts/binny-sdk";',
-    'import sourceAdapter from "./test/fixtures/manual-runs-source-adapter.ts";',
-    "process.stdout.write(JSON.stringify(sourceAdapterManifest(sourceAdapter)));",
+    'import { binManifest } from "@boringparts/binny-sdk";',
+    'import binDefinition from "./test/fixtures/manual-runs-bin.ts";',
+    "process.stdout.write(JSON.stringify(binManifest(binDefinition)));",
   ].join("\n");
   const result = await run("pnpm", [
     "--silent",
     "--filter",
-    "@binny/source-adapter-runtime",
+    "@binny/runtime",
     "exec",
     "node",
     "--conditions=source",
@@ -4289,8 +4289,8 @@ async function waitForBinRegistration(
   binId: string,
 ): Promise<{
   readonly id: string;
-  readonly sourceAdapterId: string;
-  readonly sourceAdapterVersion: string;
+  readonly binDefinitionId: string;
+  readonly binDefinitionVersion: string;
   readonly identityId: string;
   readonly config: Record<string, unknown>;
   readonly execution: { readonly status: string };
@@ -4305,7 +4305,7 @@ async function waitForBinRegistration(
     if (response.status === 200) {
       const bin = (await response.json()) as {
         readonly id: string;
-        readonly sourceAdapterId: string;
+        readonly binDefinitionId: string;
         readonly identityId: string;
         readonly config: Record<string, unknown>;
         readonly execution: { readonly status: string };
@@ -4320,13 +4320,13 @@ async function waitForBinRegistration(
         continue;
       }
       const declaration = (await schemaResponse.json()) as {
-        readonly sourceAdapterId: string;
-        readonly sourceAdapterVersion: string;
+        readonly binDefinitionId: string;
+        readonly binDefinitionVersion: string;
       };
-      assert.equal(declaration.sourceAdapterId, bin.sourceAdapterId);
+      assert.equal(declaration.binDefinitionId, bin.binDefinitionId);
       return {
         ...bin,
-        sourceAdapterVersion: declaration.sourceAdapterVersion,
+        binDefinitionVersion: declaration.binDefinitionVersion,
       };
     }
     lastResponse = `${response.status} ${await response.text()}`;
@@ -4522,13 +4522,11 @@ type RssManualRun = {
   };
 };
 
-async function createSourceAdapterManifest(
-  packageName: string,
-): Promise<unknown> {
+async function createBinManifest(packageName: string): Promise<unknown> {
   const program = [
-    'import { sourceAdapterManifest } from "@boringparts/binny-sdk";',
-    `import sourceAdapter from "${packageName}";`,
-    "process.stdout.write(JSON.stringify(sourceAdapterManifest(sourceAdapter)));",
+    'import { binManifest } from "@boringparts/binny-sdk";',
+    `import binDefinition from "${packageName}";`,
+    "process.stdout.write(JSON.stringify(binManifest(binDefinition)));",
   ].join("\n");
   const result = await run("pnpm", [
     "--silent",
@@ -4654,9 +4652,7 @@ function rssManifestWithVersion(manifest: unknown, version: string): unknown {
 async function buildRssImageUpdate(
   buildContextDirectory: string,
 ): Promise<RssImageUpdate> {
-  const candidateManifest = await createSourceAdapterManifest(
-    "@binny/source-adapter-rss",
-  );
+  const candidateManifest = await createBinManifest("@binny/bin-rss");
   const candidateVersion = manifestVersion(candidateManifest);
   const baselineVersion = candidateVersion + "-image-a";
   const baselineManifest = rssManifestWithVersion(
@@ -4664,10 +4660,10 @@ async function buildRssImageUpdate(
     baselineVersion,
   );
   await copyImageBuildContext(artifactRoot, buildContextDirectory);
-  await setBuildContextSourceAdapterVersion(
+  await setBuildContextBinDefinitionVersion(
     buildContextDirectory,
-    "source-adapters/rss/src/source-adapter.ts",
-    "rss-atom",
+    "bins/rss/src/bin.ts",
+    "rss",
     baselineVersion,
   );
 
@@ -4678,7 +4674,7 @@ async function buildRssImageUpdate(
     await buildPackageImages(
       [
         {
-          task: "@binny/source-adapter-rss#image:build",
+          task: "@binny/bin-rss#image:build",
           imageVariable: "BINNY_RSS_IMAGE",
           image: rssBaselineRuntimeImageName,
         },
@@ -4696,10 +4692,10 @@ async function buildRssImageUpdate(
     baselineImageId,
     "The baseline and candidate RSS builds must produce different images.",
   );
-  await setBuildContextSourceAdapterVersion(
+  await setBuildContextBinDefinitionVersion(
     buildContextDirectory,
-    "source-adapters/rss/src/source-adapter.ts",
-    "rss-atom",
+    "bins/rss/src/bin.ts",
+    "rss",
     candidateVersion,
   );
   return {
@@ -4718,7 +4714,7 @@ async function createRssBin(
   config: unknown,
 ): Promise<void> {
   const registered = await waitForBinRegistration(baseUrl, binId);
-  assert.equal(registered.sourceAdapterVersion, manifestVersion(manifest));
+  assert.equal(registered.binDefinitionVersion, manifestVersion(manifest));
   const configJson = JSON.stringify(config);
   assert.ok(configJson !== undefined);
   const updated = cliData<{ readonly id: string }>(
@@ -4736,13 +4732,13 @@ async function createRssBin(
   assert.equal(updated.id, binId);
 }
 
-async function updateRssBinSourceAdapter(
+async function updateRssBinDefinition(
   baseUrl: string,
   binId: string,
   manifest: unknown,
 ): Promise<void> {
   const registered = await waitForBinRegistration(baseUrl, binId);
-  assert.equal(registered.sourceAdapterVersion, manifestVersion(manifest));
+  assert.equal(registered.binDefinitionVersion, manifestVersion(manifest));
 }
 
 async function rebuildRssRuntimeWithComposeWatch(
@@ -4769,10 +4765,10 @@ async function rebuildRssRuntimeWithComposeWatch(
       "runtime-rss",
     ]);
     await watcher.waitForMarker("Watch enabled");
-    await setBuildContextSourceAdapterVersion(
+    await setBuildContextBinDefinitionVersion(
       imageUpdate.buildContextDirectory,
-      "source-adapters/rss/src/source-adapter.ts",
-      "rss-atom",
+      "bins/rss/src/bin.ts",
+      "rss",
       version,
     );
     const imageIdAfterRebuild = await waitFor(
@@ -5681,7 +5677,7 @@ async function configureManualRunBins(
 ): Promise<void> {
   for (const binId of ["binny-runs-one", "binny-runs-two"]) {
     const registered = await waitForBinRegistration(baseUrl, binId);
-    assert.equal(registered.sourceAdapterVersion, manifestVersion(manifest));
+    assert.equal(registered.binDefinitionVersion, manifestVersion(manifest));
     const configured = cliData<{
       readonly id: string;
       readonly config: { readonly section: string };
@@ -5711,8 +5707,8 @@ async function configureExtensionScopeBins(baseUrl: string): Promise<void> {
     baseUrl,
     "binny-runs-schema-two",
   );
-  assert.equal(schemaVariant.sourceAdapterId, "binny-runs.manual-run-fixture");
-  assert.equal(schemaVariant.sourceAdapterVersion, "2.0.0");
+  assert.equal(schemaVariant.binDefinitionId, "binny-runs.manual-run-fixture");
+  assert.equal(schemaVariant.binDefinitionVersion, "2.0.0");
   const configuredSchemaVariant = cliData<{ readonly id: string }>(
     await cli(baseUrl, [
       "bin",
@@ -5728,9 +5724,7 @@ async function configureExtensionScopeBins(baseUrl: string): Promise<void> {
   assert.equal(configuredSchemaVariant.id, "binny-runs-schema-two");
   await waitForRuntime(baseUrl, "binny-runs-schema-two");
 
-  const rssManifest = await createSourceAdapterManifest(
-    "@binny/source-adapter-rss",
-  );
+  const rssManifest = await createBinManifest("@binny/bin-rss");
   await createRssBin(baseUrl, "binny-rss-one", rssManifest, {
     feeds: [{ id: "extension-scope", url: "https://example.test/rss" }],
   });
@@ -5860,11 +5854,11 @@ async function manualRunsCliStep(
   const commit = cliData<{
     readonly binId: string;
     readonly runId?: string;
-    readonly sourceAdapterVersion?: string;
+    readonly binDefinitionVersion?: string;
   }>(await cli(baseUrl, ["archive", "commit", savedCommit.commitId]), "found");
   assert.equal(commit.binId, "binny-runs-one");
   assert.equal(commit.runId, triggered.runId);
-  assert.equal(commit.sourceAdapterVersion, "1.0.0");
+  assert.equal(commit.binDefinitionVersion, "1.0.0");
 
   const item = cliData<{
     readonly views: readonly {
@@ -5881,7 +5875,7 @@ async function manualRunsCliStep(
         } | null;
         readonly extensions: {
           readonly section?: unknown;
-          readonly adapterLabel?: unknown;
+          readonly definitionLabel?: unknown;
           readonly actionLabel?: unknown;
           readonly referenceTime?: unknown;
         };
@@ -5900,7 +5894,7 @@ async function manualRunsCliStep(
     timeZone: "UTC",
   });
   assert.equal(item.views[0]?.state.extensions.section, "initial");
-  assert.equal(item.views[0]?.state.extensions.adapterLabel, "runtime!");
+  assert.equal(item.views[0]?.state.extensions.definitionLabel, "runtime!");
   assert.equal(item.views[0]?.state.extensions.actionLabel, "collect!");
   assert.equal(
     item.views[0]?.state.extensions.referenceTime,
@@ -6786,7 +6780,7 @@ async function manualRunsHttpStep(
         BINNY_E2E_BASE_URL: baseUrl,
         BINNY_RUNS_SOURCE_CONTROL_URL: manualRunSourceControlUrl(),
         BINNY_RUNS_RUNTIME_CONTROL_URL: "http://runtime-fifteen-one:8080",
-        BINNY_RUNS_SOURCE_ADAPTER_MANIFEST: JSON.stringify(manifest),
+        BINNY_RUNS_BIN_MANIFEST: JSON.stringify(manifest),
         ...(options.itemId === undefined
           ? {}
           : { BINNY_E2E_TYPED_ARCHIVE_ITEM_ID: options.itemId }),
@@ -9840,7 +9834,7 @@ async function verifyConfigurationJourney(
   const binId = "binny-runs-one";
   const registered = await waitForBinRegistration(baseUrl, binId);
   assert.equal(registered.id, binId);
-  assert.ok(registered.sourceAdapterId.length > 0);
+  assert.ok(registered.binDefinitionId.length > 0);
   assert.equal(registered.identityId, binId);
   assert.deepEqual(registered.config, {});
   assert.equal(registered.execution.status, "incompatible");
@@ -9850,7 +9844,7 @@ async function verifyConfigurationJourney(
   const binList = (await binListResponse.json()) as {
     readonly bins: readonly {
       readonly id: string;
-      readonly sourceAdapterId: string;
+      readonly binDefinitionId: string;
       readonly status: string;
       readonly execution: { readonly status: string };
       readonly [key: string]: unknown;
@@ -9859,16 +9853,16 @@ async function verifyConfigurationJourney(
   assert.ok(binList.bins.length > 1);
   const listedBin = binList.bins.find(({ id }) => id === binId);
   assert.ok(listedBin !== undefined);
-  assert.equal(listedBin.sourceAdapterId, registered.sourceAdapterId);
+  assert.equal(listedBin.binDefinitionId, registered.binDefinitionId);
   assert.equal(listedBin.status, "active");
   assert.equal(listedBin.execution.status, "incompatible");
-  assert.equal(Object.hasOwn(listedBin, "sourceAdapter"), false);
+  assert.equal(Object.hasOwn(listedBin, "binDefinition"), false);
   assert.equal(Object.hasOwn(listedBin, "config"), false);
 
   const cliBinList = cliData<{
     readonly bins: readonly {
       readonly id: string;
-      readonly sourceAdapterId: string;
+      readonly binDefinitionId: string;
     }[];
   }>(await cli(baseUrl, ["bin", "list"]), "listed");
   assert.ok(cliBinList.bins.length > 1);
@@ -9880,7 +9874,7 @@ async function verifyConfigurationJourney(
     "text",
   ]);
   assert.equal(cliBinListText.code, 0, cliBinListText.stderr);
-  assert.ok(cliBinListText.stdout.includes(registered.sourceAdapterId));
+  assert.ok(cliBinListText.stdout.includes(registered.binDefinitionId));
   assert.doesNotMatch(cliBinListText.stdout, /"kind"\s*:/u);
 
   const binResponse = await fetch(
@@ -9888,29 +9882,29 @@ async function verifyConfigurationJourney(
   );
   assert.equal(binResponse.status, 200);
   const binDetails = (await binResponse.json()) as {
-    readonly sourceAdapterId: string;
+    readonly binDefinitionId: string;
     readonly config: Record<string, unknown>;
     readonly execution: { readonly status: string };
     readonly sourceStateSnapshot: { readonly freshness: string };
     readonly [key: string]: unknown;
   };
-  assert.equal(binDetails.sourceAdapterId, registered.sourceAdapterId);
+  assert.equal(binDetails.binDefinitionId, registered.binDefinitionId);
   assert.equal(binDetails.execution.status, "incompatible");
-  assert.equal(Object.hasOwn(binDetails, "sourceAdapter"), false);
+  assert.equal(Object.hasOwn(binDetails, "binDefinition"), false);
   assert.equal(Object.hasOwn(binDetails, "persistentState"), false);
 
   const configurationDeclaration = cliData<{
-    readonly sourceAdapterId: string;
-    readonly sourceAdapterVersion: string;
+    readonly binDefinitionId: string;
+    readonly binDefinitionVersion: string;
     readonly configSchema: unknown;
   }>(await cli(baseUrl, ["bin", "config-schema", binId]), "discovered");
   assert.equal(
-    configurationDeclaration.sourceAdapterId,
-    registered.sourceAdapterId,
+    configurationDeclaration.binDefinitionId,
+    registered.binDefinitionId,
   );
   assert.equal(
-    configurationDeclaration.sourceAdapterVersion,
-    registered.sourceAdapterVersion,
+    configurationDeclaration.binDefinitionVersion,
+    registered.binDefinitionVersion,
   );
   assert.notEqual(configurationDeclaration.configSchema, undefined);
 
@@ -10317,7 +10311,7 @@ async function verifyRestartAndRemoval(
     assert.equal(downloaded.savedTo, localResourcePath);
     assert.deepEqual(
       await readFile(localResourcePath),
-      Buffer.from("sourceAdapter sdk image v1"),
+      Buffer.from("binDefinition sdk image v1"),
     );
   } finally {
     await rm(downloadDirectory, { recursive: true, force: true });
@@ -10948,7 +10942,7 @@ async function runRssAcceptance(
   );
   await waitForRuntimeHealth("runtime-rss");
   await waitForRuntime(baseUrl, "binny-rss-one");
-  await updateRssBinSourceAdapter(baseUrl, "binny-rss-one", activeManifest);
+  await updateRssBinDefinition(baseUrl, "binny-rss-one", activeManifest);
   const persistedInterruptedRun = cliData<RssManualRun>(
     await cli(baseUrl, ["run", "get", "binny-rss-one", interruptedRun.runId]),
     "found",
@@ -10960,13 +10954,13 @@ async function runRssAcceptance(
   );
   assert.ok(persistedInterruptedRun.stopConfirmedAt);
   const configuredUpdatedBin = cliData<{
-    readonly sourceAdapterVersion: string;
+    readonly binDefinitionVersion: string;
   }>(
     await cli(baseUrl, ["bin", "config-schema", "binny-rss-one"]),
     "discovered",
   );
   assert.equal(
-    configuredUpdatedBin.sourceAdapterVersion,
+    configuredUpdatedBin.binDefinitionVersion,
     manifestVersion(activeManifest),
   );
   process.stdout.write(
@@ -11393,7 +11387,7 @@ async function runRssAcceptance(
       imageUpdate,
       watchVersion,
     );
-    await updateRssBinSourceAdapter(baseUrl, "binny-rss-one", activeManifest);
+    await updateRssBinDefinition(baseUrl, "binny-rss-one", activeManifest);
     assert.notEqual(watchedUpdate.imageId, imageUpdate.candidateImageId);
     assert.equal(await imageId(rssRuntimeImageName), watchedUpdate.imageId);
     watchUpdateEvidence = { version: watchVersion, ...watchedUpdate };
@@ -11471,7 +11465,7 @@ async function runRssAcceptance(
   );
   await waitForRuntimeHealth("runtime-rss-two");
   await waitForRuntime(baseUrl, "binny-rss-two");
-  await updateRssBinSourceAdapter(baseUrl, "binny-rss-two", activeManifest);
+  await updateRssBinDefinition(baseUrl, "binny-rss-two", activeManifest);
   const separateBinRestart = await triggerRssAction(
     baseUrl,
     "binny-rss-two",
@@ -11624,7 +11618,7 @@ async function runRssAcceptance(
       path.startsWith("/github-releases/api/"),
     ).length,
     ghAtomRequestsBefore,
-    "rss-atom@2.0.0 must process GitHub releases.atom as standard Atom without GitHub API requests.",
+    "rss@2.0.0 must process GitHub releases.atom as standard Atom without GitHub API requests.",
   );
   const ghAtomItem = await readRssArchive(
     baseUrl,
@@ -11689,7 +11683,7 @@ async function verifyRssLegacyUpgradeJourney(
 ): Promise<void> {
   type BinGetDetails = {
     readonly id: string;
-    readonly sourceAdapterId: string;
+    readonly binDefinitionId: string;
     readonly config: Record<string, unknown>;
     readonly execution: {
       readonly status: "online" | "sleeping" | "offline" | "incompatible";
@@ -11699,8 +11693,8 @@ async function verifyRssLegacyUpgradeJourney(
     };
   };
   type BinConfigSchemaDetails = {
-    readonly sourceAdapterId: string;
-    readonly sourceAdapterVersion: string;
+    readonly binDefinitionId: string;
+    readonly binDefinitionVersion: string;
   };
 
   const validBinId = "binny-rss-upgrade-valid";
@@ -11767,7 +11761,7 @@ async function verifyRssLegacyUpgradeJourney(
   };
   await source.setLegacyRssManifest({
     protocolVersion: runtimeProtocolVersion,
-    sourceAdapter: legacyManifest102,
+    binDefinition: legacyManifest102,
   });
 
   const legacyControlUrl = source.baseUrl;
@@ -11796,7 +11790,7 @@ async function verifyRssLegacyUpgradeJourney(
           ownerLockAcquired: true,
           activeRunId: null,
           claimInFlight: false,
-          sourceAdapter: legacyManifest102,
+          binDefinition: legacyManifest102,
           environment: lightweightEnvironment,
           protocolVersion: runtimeProtocolVersion,
           runtimeControlUrl: legacyControlUrl,
@@ -11817,7 +11811,7 @@ async function verifyRssLegacyUpgradeJourney(
         body: JSON.stringify({
           runtimeId,
           runtimeControlUrl: legacyControlUrl,
-          sourceAdapter: legacyManifest102,
+          binDefinition: legacyManifest102,
         }),
       },
     );
@@ -11938,7 +11932,7 @@ async function verifyRssLegacyUpgradeJourney(
         requestId: randomUUID(),
         binId: validBinId,
         runId: legacyCollectTriggered.runId,
-        sourceAdapterVersion: "1.0.2",
+        binDefinitionVersion: "1.0.2",
         items: [
           {
             sourceKey: {
@@ -12107,7 +12101,7 @@ async function verifyRssLegacyUpgradeJourney(
     );
     await disconnectLegacyRuntime(feedBinId, feedRuntimeId);
 
-    // 2. Boot real rss-atom@2.0.0 runtime containers and verify manifest-update upgrade behavior.
+    // 2. Boot real rss@2.0.0 runtime containers and verify manifest-update upgrade behavior.
     await compose([
       "up",
       "--detach",
@@ -12123,13 +12117,13 @@ async function verifyRssLegacyUpgradeJourney(
       "found",
     );
     assert.equal(upgradedValidBin.id, validBinId);
-    assert.equal(upgradedValidBin.sourceAdapterId, "rss-atom");
+    assert.equal(upgradedValidBin.binDefinitionId, "rss");
     assert.equal(upgradedValidBin.execution.status, "online");
     const upgradedValidSchema = cliData<BinConfigSchemaDetails>(
       await cli(baseUrl, ["bin", "config-schema", validBinId]),
       "discovered",
     );
-    assert.equal(upgradedValidSchema.sourceAdapterVersion, "2.0.0");
+    assert.equal(upgradedValidSchema.binDefinitionVersion, "2.0.0");
 
     const intactSchedule = cliData<{
       readonly scheduleId: string;
@@ -12149,13 +12143,13 @@ async function verifyRssLegacyUpgradeJourney(
 
     // Active 2.0.0 extension fields must no longer expose releaseId or tagName.
     const validExtensionFields = cliData<{
-      readonly sourceAdapterVersion: string;
+      readonly binDefinitionVersion: string;
       readonly fields: Record<string, unknown>;
     }>(
       await cli(baseUrl, ["bin", "extension-fields", validBinId]),
       "discovered",
     );
-    assert.equal(validExtensionFields.sourceAdapterVersion, "2.0.0");
+    assert.equal(validExtensionFields.binDefinitionVersion, "2.0.0");
     assert.equal("releaseId" in validExtensionFields.fields, false);
     assert.equal("tagName" in validExtensionFields.fields, false);
     assert.equal("githubRelease" in validExtensionFields.fields, false);
@@ -12166,7 +12160,7 @@ async function verifyRssLegacyUpgradeJourney(
       JSON.stringify({
         bins: [validBinId],
         extensions: {
-          sourceAdapterId: "rss-atom",
+          binDefinitionId: "rss",
           filters: { releaseId: { op: "eq", value: 9001001 } },
         },
         limit: 10,
@@ -12311,7 +12305,7 @@ async function verifyRssLegacyUpgradeJourney(
         ),
       }),
       ({ bin, schema }) =>
-        schema.sourceAdapterVersion === "2.0.0" &&
+        schema.binDefinitionVersion === "2.0.0" &&
         bin.execution.status === "incompatible",
       "binny-rss-upgrade-top to report incompatible on 2.0.0 upgrade",
     );
@@ -12352,7 +12346,7 @@ async function verifyRssLegacyUpgradeJourney(
         ),
       }),
       ({ bin, schema }) =>
-        schema.sourceAdapterVersion === "2.0.0" &&
+        schema.binDefinitionVersion === "2.0.0" &&
         bin.execution.status === "incompatible",
       "binny-rss-upgrade-feed to report incompatible on 2.0.0 upgrade",
     );
@@ -13375,8 +13369,7 @@ async function main(): Promise<void> {
       "    networks:",
       "      - default",
       "      - runtime",
-      ...(rssAdapterOnly ||
-      (!manualRunsOnly && !capacityPhaseOnly && !rssAdapterOnly)
+      ...(rssBinOnly || (!manualRunsOnly && !capacityPhaseOnly && !rssBinOnly)
         ? [
             "  runtime-rss-upgrade-valid:",
             `    image: ${rssRuntimeImageName}`,
@@ -13482,7 +13475,7 @@ async function main(): Promise<void> {
   let heartbeatProxy: HeartbeatDelayProxy | undefined;
   let rssControlSource: RssControlSource | undefined;
   const runFunctionalJourney =
-    !manualRunsOnly && !capacityPhaseOnly && !rssAdapterOnly;
+    !manualRunsOnly && !capacityPhaseOnly && !rssBinOnly;
   let rssImageUpdate: RssImageUpdate | undefined;
   try {
     installedCliConsumer = await createIsolatedCliConsumer({
@@ -13497,9 +13490,9 @@ async function main(): Promise<void> {
       readonly image: string;
     }[] = [];
     let rssCandidateImageBuilt = false;
-    if (!capacityPhaseOnly && !builtinAdaptersOnly && !rssAdapterOnly) {
+    if (!capacityPhaseOnly && !builtinBinsOnly && !rssBinOnly) {
       lightweightImageTasks.push({
-        task: "@binny/source-adapter-runtime#image:build:manual-runs-fixture",
+        task: "@binny/runtime#image:build:manual-runs-fixture",
         imageVariable: "BINNY_TEST_RUNNER_IMAGE",
         image: runtimeImageName,
       });
@@ -13507,7 +13500,7 @@ async function main(): Promise<void> {
     }
     if (!capacityPhaseOnly && (!manualRunsOnly || archiveModelJourney)) {
       lightweightImageTasks.push({
-        task: "@binny/source-adapter-rss#image:build",
+        task: "@binny/bin-rss#image:build",
         imageVariable: "BINNY_RSS_IMAGE",
         image: activeRssRuntimeImage,
       });
@@ -13516,26 +13509,26 @@ async function main(): Promise<void> {
     }
     if (archiveModelJourney) {
       lightweightImageTasks.push({
-        task: "@binny/source-adapter-runtime#image:build:schema-fixture",
+        task: "@binny/runtime#image:build:schema-fixture",
         imageVariable: "BINNY_TEST_RUNNER_SCHEMA_IMAGE",
         image: schemaVariantRuntimeImageName,
       });
       builtImages.add(schemaVariantRuntimeImageName);
     }
-    if (builtinAdaptersOnly || runFunctionalJourney) {
+    if (builtinBinsOnly || runFunctionalJourney) {
       lightweightImageTasks.push(
         {
-          task: "@binny/source-adapter-arxiv#image:build",
+          task: "@binny/bin-arxiv#image:build",
           imageVariable: "BINNY_ARXIV_IMAGE",
-          image: builtinAdapterRuntimeImageNames.arxiv,
+          image: builtinBinRuntimeImageNames.arxiv,
         },
         {
-          task: "@binny/source-adapter-github-releases#image:build",
+          task: "@binny/bin-github-releases#image:build",
           imageVariable: "BINNY_GITHUB_RELEASES_IMAGE",
-          image: builtinAdapterRuntimeImageNames.githubReleases,
+          image: builtinBinRuntimeImageNames.githubReleases,
         },
       );
-      for (const imageName of Object.values(builtinAdapterRuntimeImageNames))
+      for (const imageName of Object.values(builtinBinRuntimeImageNames))
         builtImages.add(imageName);
     }
     if (lightweightImageTasks.length > 0)
@@ -13551,7 +13544,7 @@ async function main(): Promise<void> {
       assert.equal(candidateTag.code, 0, candidateTag.stderr);
       builtImages.add(rssCandidateRuntimeImageName);
     }
-    if (runFunctionalJourney || rssAdapterOnly) {
+    if (runFunctionalJourney || rssBinOnly) {
       rssImageUpdate = await buildRssImageUpdate(
         path.join(overrideDirectory, "rss-build-context"),
       );
@@ -13575,7 +13568,7 @@ async function main(): Promise<void> {
 
     const e2eServices = capacityPhaseOnly
       ? ["postgres", "server"]
-      : builtinAdaptersOnly
+      : builtinBinsOnly
         ? ["postgres", "server", "rss-e2e-source"]
         : manualRunsOnly
           ? [
@@ -13592,7 +13585,7 @@ async function main(): Promise<void> {
                   ]
                 : []),
             ]
-          : rssAdapterOnly
+          : rssBinOnly
             ? [
                 "postgres",
                 "server",
@@ -13621,7 +13614,7 @@ async function main(): Promise<void> {
       ...e2eServices,
     ]);
     composePort = await publishedPort("server", 3000);
-    if (!capacityPhaseOnly && !builtinAdaptersOnly && !rssAdapterOnly) {
+    if (!capacityPhaseOnly && !builtinBinsOnly && !rssBinOnly) {
       manualRunSourcePort = await publishedPort("manual-runs-source", 8081);
     }
     let activeHeartbeatProxy: HeartbeatDelayProxy | undefined;
@@ -13632,7 +13625,7 @@ async function main(): Promise<void> {
       );
       heartbeatProxy = activeHeartbeatProxy;
     }
-    if (builtinAdaptersOnly || runFunctionalJourney || rssAdapterOnly) {
+    if (builtinBinsOnly || runFunctionalJourney || rssBinOnly) {
       rssControlSource = await createRssControlSource(
         await publishedPort("rss-e2e-source", 8081),
       );
@@ -13645,7 +13638,7 @@ async function main(): Promise<void> {
         "binny-runs-one",
       );
       assert.equal(
-        registered.sourceAdapterVersion,
+        registered.binDefinitionVersion,
         manifestVersion(await createRuntimeFixtureManifest()),
       );
       cliData(
@@ -13728,9 +13721,9 @@ async function main(): Promise<void> {
           "SDK, runner, HTTP, database archive model, and post-restart public readback passed.\n",
         );
       }
-    } else if (builtinAdaptersOnly) {
+    } else if (builtinBinsOnly) {
       assert.ok(rssControlSource !== undefined);
-      await runBuiltinAdaptersJourney({
+      await runBuiltinBinsJourney({
         baseUrl,
         source: rssControlSource,
         cli: (args) => cli(baseUrl, args),
@@ -13739,7 +13732,7 @@ async function main(): Promise<void> {
         waitForRuntime,
         waitForRuntimeHealth,
       });
-    } else if (rssAdapterOnly) {
+    } else if (rssBinOnly) {
       assert.ok(rssImageUpdate !== undefined);
       assert.ok(rssControlSource !== undefined);
       await verifyRssLegacyUpgradeJourney(
@@ -13758,7 +13751,7 @@ async function main(): Promise<void> {
         rssAcceptance,
       );
       process.stdout.write(
-        "RSS archive, 1.0.2 -> 2.0.0 upgrade compatibility, packaged adapter image upgrade, lightweight runtime sleep/wake, and CLI readback passed.\n",
+        "RSS archive, 1.0.2 -> 2.0.0 upgrade compatibility, packaged bin image upgrade, lightweight runtime sleep/wake, and CLI readback passed.\n",
       );
     } else if (runFunctionalJourney) {
       assert.ok(rssImageUpdate !== undefined);
@@ -13778,7 +13771,7 @@ async function main(): Promise<void> {
         rssControlSource,
         rssImageUpdate,
       );
-      await runBuiltinAdaptersJourney({
+      await runBuiltinBinsJourney({
         baseUrl,
         source: rssControlSource,
         cli: (args) => cli(baseUrl, args),
@@ -13821,7 +13814,7 @@ async function main(): Promise<void> {
         "The isolated client, RSS and Atom full text, media states, Compose, PostgreSQL, HTTP API, archive, and built CLI checks passed.\n",
       );
     }
-    if (!manualRunsOnly && !rssAdapterOnly) {
+    if (!manualRunsOnly && !rssBinOnly) {
       await runCapacityAcceptance(baseUrl);
     }
   } catch (error) {

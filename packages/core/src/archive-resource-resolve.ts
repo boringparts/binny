@@ -262,7 +262,7 @@ export async function resolveArchiveResources(
                   : null;
                 if (!stateData) continue;
 
-                // Match the declared adapter media extension used by source adapters.
+                // Match the declared bin definition media extension used by bin definitions.
                 const extensions = isRecord(stateData.extensions)
                   ? stateData.extensions
                   : undefined;

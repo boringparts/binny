@@ -45,7 +45,7 @@ void describe("archive search distribution order contract", () => {
       bins: ["linuxdo-main"],
       distribution: {
         by: "extension",
-        sourceAdapterId: "linuxdo",
+        binDefinitionId: "linuxdo",
         field: "topicId",
         order: "count",
       },
@@ -79,7 +79,7 @@ void describe("archive search distribution order contract", () => {
       bins: ["linuxdo-main"],
       distribution: {
         by: "extension",
-        sourceAdapterId: "linuxdo",
+        binDefinitionId: "linuxdo",
         field: "topicId",
         order: "numeric",
       },
@@ -87,13 +87,13 @@ void describe("archive search distribution order contract", () => {
     assert.deepEqual(invalidExtension.path, ["distribution", "order"]);
     assert.deepEqual(invalidExtension.diagnostic, {
       allowedValues: ["key", "count"],
-      discovery: { sourceAdapterId: "linuxdo", binId: "linuxdo-main" },
+      discovery: { binDefinitionId: "linuxdo", binId: "linuxdo-main" },
     });
 
     const invalidWithExtensionsFilter = parseIssue({
       bins: ["linuxdo-main"],
       extensions: {
-        sourceAdapterId: "linuxdo",
+        binDefinitionId: "linuxdo",
         filters: { topicId: { op: "eq", value: 1 } },
       },
       distribution: { by: "bin", order: "votes" },
@@ -104,7 +104,7 @@ void describe("archive search distribution order contract", () => {
     ]);
     assert.deepEqual(invalidWithExtensionsFilter.diagnostic, {
       allowedValues: ["key", "count"],
-      discovery: { sourceAdapterId: "linuxdo", binId: "linuxdo-main" },
+      discovery: { binDefinitionId: "linuxdo", binId: "linuxdo-main" },
     });
   });
 

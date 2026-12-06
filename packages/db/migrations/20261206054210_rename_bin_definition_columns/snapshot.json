@@ -1,0 +1,149 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8f3c285d-6ab3-42e9-9c2f-dfbd4de1b41c",
+  "prevIds": ["b1e5d096-b188-4e46-97bc-a6d4aeaa58e1"],
+  "footprints": [
+    {
+      "statementType": "rename_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "archive_commit",
+        "source_adapter_version"
+      ],
+      "writes": [
+        "s|col|public.archive_commit.source_adapter_version",
+        "n|col|public.archive_commit.source_adapter_version",
+        "s|col|public.archive_commit.bin_definition_version",
+        "n|col|public.archive_commit.bin_definition_version"
+      ],
+      "reads": ["n|tbl|public.archive_commit", "n|sch|public"]
+    },
+    {
+      "statementType": "rename_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "bin_configurations",
+        "source_adapter"
+      ],
+      "writes": [
+        "s|col|public.bin_configurations.source_adapter",
+        "n|col|public.bin_configurations.source_adapter",
+        "s|col|public.bin_configurations.bin_definition",
+        "n|col|public.bin_configurations.bin_definition"
+      ],
+      "reads": ["n|tbl|public.bin_configurations", "n|sch|public"]
+    },
+    {
+      "statementType": "rename_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "manual_runs",
+        "source_adapter_snapshot"
+      ],
+      "writes": [
+        "s|col|public.manual_runs.source_adapter_snapshot",
+        "n|col|public.manual_runs.source_adapter_snapshot",
+        "s|col|public.manual_runs.bin_definition_snapshot",
+        "n|col|public.manual_runs.bin_definition_snapshot"
+      ],
+      "reads": ["n|tbl|public.manual_runs", "n|sch|public"]
+    },
+    {
+      "statementType": "rename_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "manual_runs",
+        "source_adapter_id"
+      ],
+      "writes": [
+        "s|col|public.manual_runs.source_adapter_id",
+        "n|col|public.manual_runs.source_adapter_id",
+        "s|col|public.manual_runs.bin_definition_id",
+        "n|col|public.manual_runs.bin_definition_id"
+      ],
+      "reads": ["n|tbl|public.manual_runs", "n|sch|public"]
+    },
+    {
+      "statementType": "rename_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "manual_runs",
+        "source_adapter_version"
+      ],
+      "writes": [
+        "s|col|public.manual_runs.source_adapter_version",
+        "n|col|public.manual_runs.source_adapter_version",
+        "s|col|public.manual_runs.bin_definition_version",
+        "n|col|public.manual_runs.bin_definition_version"
+      ],
+      "reads": ["n|tbl|public.manual_runs", "n|sch|public"]
+    },
+    {
+      "statementType": "rename_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "runtime_connections",
+        "source_adapter"
+      ],
+      "writes": [
+        "s|col|public.runtime_connections.source_adapter",
+        "n|col|public.runtime_connections.source_adapter",
+        "s|col|public.runtime_connections.bin_definition",
+        "n|col|public.runtime_connections.bin_definition"
+      ],
+      "reads": ["n|tbl|public.runtime_connections", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "rename",
+      "key": "columns\u0000[\"public\",\"archive_commit\",\"source_adapter_version\"]",
+      "set": {
+        "name": "bin_definition_version"
+      }
+    },
+    {
+      "op": "rename",
+      "key": "columns\u0000[\"public\",\"bin_configurations\",\"source_adapter\"]",
+      "set": {
+        "name": "bin_definition"
+      }
+    },
+    {
+      "op": "rename",
+      "key": "columns\u0000[\"public\",\"manual_runs\",\"source_adapter_snapshot\"]",
+      "set": {
+        "name": "bin_definition_snapshot"
+      }
+    },
+    {
+      "op": "rename",
+      "key": "columns\u0000[\"public\",\"manual_runs\",\"source_adapter_id\"]",
+      "set": {
+        "name": "bin_definition_id"
+      }
+    },
+    {
+      "op": "rename",
+      "key": "columns\u0000[\"public\",\"manual_runs\",\"source_adapter_version\"]",
+      "set": {
+        "name": "bin_definition_version"
+      }
+    },
+    {
+      "op": "rename",
+      "key": "columns\u0000[\"public\",\"runtime_connections\",\"source_adapter\"]",
+      "set": {
+        "name": "bin_definition"
+      }
+    }
+  ]
+}

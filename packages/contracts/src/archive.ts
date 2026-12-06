@@ -17,7 +17,7 @@ import {
 } from "./archive-extensions.ts";
 import type { ArchiveHistoryOperations } from "./archive-history.ts";
 import type { ArchiveRelationsOperations } from "./archive-relations.ts";
-import { binIdSchema, sourceAdapterIdSchema } from "./bin-configuration.ts";
+import { binIdSchema, binDefinitionIdSchema } from "./bin-configuration.ts";
 import {
   addPostgresTextIssue,
   postgresTextSchema,
@@ -492,14 +492,14 @@ export type ArchiveResourceReference = z.infer<
 >;
 
 const archiveItemExtensionsSchema = jsonObjectSchema.describe(
-  "Structured source facts validated by the registered adapter extension schema.",
+  "Structured source facts validated by the registered bin definition extension schema.",
 );
 // `describe()` clones this custom node, so its JSON Schema projection must be registered too.
 registerPostgresJsonSchemaProjection(
   archiveItemExtensionsSchema,
   archiveItemExtensionsSchema,
   jsonObjectProjectionSchema.describe(
-    "Structured source facts validated by the registered adapter extension schema.",
+    "Structured source facts validated by the registered bin definition extension schema.",
   ),
 );
 
@@ -599,7 +599,7 @@ export type ArchiveItemPublicFacts = {
   readonly sourceModifiedAt: SourceTime | null;
 };
 
-/** A complete, immutable item revision with adapter-owned extension data. */
+/** A complete, immutable item revision with bin-definition-owned extension data. */
 export type ArchiveItemState<
   TExtensions extends object = ArchiveItemStateFromSchema["extensions"],
 > = Omit<
@@ -637,8 +637,8 @@ export const archiveSubmissionInputSchema = withArchiveJsonSchemaProjection(
       runId: nonEmptyText
         .max(128, "The run ID must not exceed 128 characters.")
         .optional(),
-      sourceAdapterVersion: nonEmptyText
-        .max(256, "The source adapter version must not exceed 256 characters.")
+      binDefinitionVersion: nonEmptyText
+        .max(256, "The bin definition version must not exceed 256 characters.")
         .optional(),
       observedAt: timestampSchema.optional(),
       items: z.array(archiveItemInputSchema).max(100),
@@ -875,7 +875,7 @@ export const archiveObservationSchema = z
     ordinal: z.int().nonnegative(),
     binId: binIdSchema,
     runId: nonEmptyText.max(128).optional(),
-    sourceAdapterVersion: nonEmptyText.max(256).optional(),
+    binDefinitionVersion: nonEmptyText.max(256).optional(),
     revisionId: archiveIdSchema,
     sourceModifiedAt: sourceTimeSchema.nullable(),
     observedAt: timestampSchema,
@@ -892,7 +892,7 @@ const archiveViewSchema = z
     observedAt: timestampSchema,
     recordedAt: timestampSchema,
     runId: nonEmptyText.max(128).optional(),
-    sourceAdapterVersion: nonEmptyText.max(256).optional(),
+    binDefinitionVersion: nonEmptyText.max(256).optional(),
     state: archiveItemStateSchema,
     diagnostics: z.array(archiveDiagnosticSchema).optional(),
   })
@@ -913,7 +913,7 @@ export const archiveCommitSchema = withArchiveJsonSchemaProjection(
       archiveSeq: archiveSequenceSchema,
       binId: binIdSchema,
       runId: nonEmptyText.max(128).optional(),
-      sourceAdapterVersion: nonEmptyText.max(256).optional(),
+      binDefinitionVersion: nonEmptyText.max(256).optional(),
       observedAt: timestampSchema,
       recordedAt: timestampSchema,
       items: z.array(archiveCommitItemSchema),
@@ -1044,7 +1044,7 @@ export type ArchiveBatchReadReference = z.infer<
  * Machine-readable diagnostic facts for archive search and batch-read errors.
  *
  * Candidate values are closed sets taken from the active request contract or
- * the selected adapter's declared extension fields. Batch-read limit fields
+ * the selected bin definition's declared extension fields. Batch-read limit fields
  * carry only verified constraints, requested counts, references, or a
  * confirmed single oversized revision ID.
  */
@@ -1059,8 +1059,8 @@ export const archiveErrorDiagnosticSchema = z
       .optional(),
     discovery: z
       .object({
-        sourceAdapterId: sourceAdapterIdSchema,
-        sourceAdapterVersion: postgresTextSchema.min(1).optional(),
+        binDefinitionId: binDefinitionIdSchema,
+        binDefinitionVersion: postgresTextSchema.min(1).optional(),
         binId: binIdSchema.optional(),
       })
       .strict()
@@ -1339,7 +1339,7 @@ const archiveSearchDateDistributionRequestSchema = z
 const archiveSearchExtensionDistributionRequestSchema = z
   .object({
     by: z.literal("extension"),
-    sourceAdapterId: sourceAdapterIdSchema,
+    binDefinitionId: binDefinitionIdSchema,
     field: postgresTextSchema.min(1).max(128),
     ...archiveSearchDistributionPageInputFields,
   })
@@ -1456,7 +1456,7 @@ export const archiveSearchDistributionPageSchema =
       z
         .object({
           by: z.literal("extension"),
-          sourceAdapterId: sourceAdapterIdSchema,
+          binDefinitionId: binDefinitionIdSchema,
           field: postgresTextSchema.min(1).max(128),
           ...archiveSearchDistributionPageFields,
           groups: z.array(
@@ -1498,10 +1498,10 @@ function archiveSearchBinsSchema(requiredExtensionScope = false) {
     });
 }
 
-/** Declared adapter relation roles to resolve alongside matched search views. */
+/** Declared bin definition relation roles to resolve alongside matched search views. */
 export const archiveSearchRelatedRequestSchema = z
   .object({
-    sourceAdapterId: sourceAdapterIdSchema,
+    binDefinitionId: binDefinitionIdSchema,
     include: z
       .array(archiveSearchRelationRoleSchema)
       .min(1)
@@ -1534,7 +1534,7 @@ const archiveSearchInputSharedFields = {
   related: archiveSearchRelatedRequestSchema
     .optional()
     .describe(
-      "Optionally resolve adapter-declared related item revisions for each matched view at this snapshot.",
+      "Optionally resolve bin-definition-declared related item revisions for each matched view at this snapshot.",
     ),
   asOf: archiveSnapshotSequenceSchema.optional(),
   limit: z.number().int().min(1).max(100).default(50),
@@ -1578,7 +1578,7 @@ const archiveSearchWithExtensionsSchema = z
 /**
  * Search the latest matching view in each selected bin at one archive
  * snapshot. Extension filters require an explicit `bins` list. Every selected
- * bin must use the declared adapter and schema; all filters are evaluated on
+ * bin must use the declared bin definition and schema; all filters are evaluated on
  * the same latest bin view. Missing or null extension values do not match.
  * A request may include one complete-match distribution by bin, date period,
  * or declared top-level extension field. Candidate and distribution cursors
@@ -1617,13 +1617,13 @@ export const archiveSearchInputSchema = withArchiveJsonSchemaProjection(
       if (
         input.distribution?.by === "extension" &&
         input.extensions !== undefined &&
-        input.distribution.sourceAdapterId !== input.extensions.sourceAdapterId
+        input.distribution.binDefinitionId !== input.extensions.binDefinitionId
       ) {
         context.addIssue({
           code: "custom",
-          path: ["distribution", "sourceAdapterId"],
+          path: ["distribution", "binDefinitionId"],
           message:
-            "Extension filters and distributions must use the same source adapter.",
+            "Extension filters and distributions must use the same bin definition.",
         });
       }
       if (!input.includeCandidates && input.related !== undefined) {
@@ -1644,25 +1644,25 @@ export const archiveSearchInputSchema = withArchiveJsonSchemaProjection(
       if (
         input.related !== undefined &&
         input.extensions !== undefined &&
-        input.related.sourceAdapterId !== input.extensions.sourceAdapterId
+        input.related.binDefinitionId !== input.extensions.binDefinitionId
       ) {
         context.addIssue({
           code: "custom",
-          path: ["related", "sourceAdapterId"],
+          path: ["related", "binDefinitionId"],
           message:
-            "Extension filters and related item reads must use the same source adapter.",
+            "Extension filters and related item reads must use the same bin definition.",
         });
       }
       if (
         input.related !== undefined &&
         input.distribution?.by === "extension" &&
-        input.related.sourceAdapterId !== input.distribution.sourceAdapterId
+        input.related.binDefinitionId !== input.distribution.binDefinitionId
       ) {
         context.addIssue({
           code: "custom",
-          path: ["related", "sourceAdapterId"],
+          path: ["related", "binDefinitionId"],
           message:
-            "Extension distributions and related item reads must use the same source adapter.",
+            "Extension distributions and related item reads must use the same bin definition.",
         });
       }
     }),
@@ -1817,17 +1817,17 @@ function archiveSearchInputExtensionDiscovery(
   const related = isPlainJsonObject(input.related) ? input.related : undefined;
   // Discovery navigation is optional evidence; never let an invalid identity
   // turn an otherwise normal input failure into a diagnostic construction error.
-  const checkedSourceAdapterId = sourceAdapterIdSchema.safeParse(
-    extensions?.sourceAdapterId ??
-      distribution?.sourceAdapterId ??
-      related?.sourceAdapterId,
+  const checkedBinDefinitionId = binDefinitionIdSchema.safeParse(
+    extensions?.binDefinitionId ??
+      distribution?.binDefinitionId ??
+      related?.binDefinitionId,
   );
-  if (!checkedSourceAdapterId.success) return undefined;
+  if (!checkedBinDefinitionId.success) return undefined;
   const bins = Array.isArray(input.bins) ? input.bins : undefined;
   const checkedBinId =
     bins?.length === 1 ? binIdSchema.safeParse(bins[0]) : undefined;
   return {
-    sourceAdapterId: checkedSourceAdapterId.data,
+    binDefinitionId: checkedBinDefinitionId.data,
     ...(checkedBinId?.success === true ? { binId: checkedBinId.data } : {}),
   };
 }
@@ -1956,7 +1956,7 @@ const archiveSearchMatchSchema = z
       )
       .optional()
       .describe(
-        "Adapter-declared summary extension values stored on this matched bin view's revision.",
+        "Bin-definition-declared summary extension values stored on this matched bin view's revision.",
       ),
     related: z
       .record(archiveSearchRelationRoleSchema, archiveSearchRelatedMatchSchema)
@@ -2091,19 +2091,19 @@ type AtLeastOne<T, Keys extends keyof T = keyof T> = Keys extends keyof T
   : never;
 
 /**
- * A type-only search request for an adapter's declared extension properties.
+ * A type-only search request for an bin definition's declared extension properties.
  * Callers must supply at least one bin; runtime validation confirms that every
- * selected bin still uses the adapter and schema described by the request.
+ * selected bin still uses the bin definition and schema described by the request.
  * Scalar fields use `eq` or `in`; scalar arrays use `has` or `hasAny`. Missing
  * and null values do not match.
  */
 export type ArchiveSearchRequestFor<
   TExtensions extends object,
-  TSourceAdapterId extends string = string,
+  TBinDefinitionId extends string = string,
 > = Omit<ArchiveSearchRequest, "bins" | "extensions"> & {
   readonly bins: NonNullable<ArchiveSearchRequest["bins"]>;
   readonly extensions: {
-    readonly sourceAdapterId: TSourceAdapterId;
+    readonly binDefinitionId: TBinDefinitionId;
     readonly filters: AtLeastOne<ExtensionFiltersFor<TExtensions>>;
   };
 };
@@ -2128,7 +2128,7 @@ export type ArchiveOperation<T> =
     };
 
 /**
- * Server-only execution metadata passed between the HTTP adapter and archive
+ * Server-only execution metadata passed between the HTTP route layer and archive
  * store. Search and batch-read operations wait until the complete response is
  * prepared unless cancelled through `signal`.
  */

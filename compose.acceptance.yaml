@@ -11,21 +11,21 @@ x-binny-image: &binny-image
     additional_contexts: *binny-build-contexts
 
 x-binny-runtime-watch: &binny-runtime-watch
-  - path: ./source-adapters/rss/src
+  - path: ./bins/rss/src
     action: rebuild
-  - path: ./source-adapters/rss/Dockerfile
+  - path: ./bins/rss/Dockerfile
     action: rebuild
-  - path: ./source-adapters/rss/tsconfig.build.json
+  - path: ./bins/rss/tsconfig.build.json
     action: rebuild
-  - path: ./source-adapters/rss/package.json
+  - path: ./bins/rss/package.json
     action: rebuild
-  - path: ./packages/source-adapter-sdk/src
+  - path: ./packages/sdk/src
     action: rebuild
   - path: ./packages/api/src
     action: rebuild
   - path: ./packages/contracts/src
     action: rebuild
-  - path: ./packages/source-adapter-sdk/package.json
+  - path: ./packages/sdk/package.json
     action: rebuild
   - path: ./packages/api/package.json
     action: rebuild
@@ -155,7 +155,7 @@ services:
     restart: unless-stopped
 
   runtime-resource-fixture:
-    image: ${BINNY_TEST_LIGHTWEIGHT_RESOURCE_IMAGE:-binny/lightweight-resource-fixture:local}
+    image: ${BINNY_TEST_LIGHTWEIGHT_RESOURCE_IMAGE:-binny/bin-lightweight-resource-fixture:test}
     profiles: [binny-runtime]
     depends_on:
       server:
@@ -226,11 +226,11 @@ services:
     restart: unless-stopped
 
   runtime-rss:
-    image: ${BINNY_RSS_IMAGE:-binny/rss:local}
+    image: ${BINNY_RSS_IMAGE:-binny/bin-rss:test}
     profiles: [binny-rss]
     build:
       context: .
-      dockerfile: source-adapters/rss/Dockerfile
+      dockerfile: bins/rss/Dockerfile
       additional_contexts: *binny-build-contexts
     depends_on:
       server:
@@ -250,7 +250,7 @@ services:
     restart: unless-stopped
 
   runtime-rss-two:
-    image: ${BINNY_RSS_IMAGE:-binny/rss:local}
+    image: ${BINNY_RSS_IMAGE:-binny/bin-rss:test}
     profiles: [binny-rss]
     depends_on:
       server:
@@ -270,7 +270,7 @@ services:
     restart: unless-stopped
 
   runtime-builtin-arxiv:
-    image: ${BINNY_BUILTIN_ARXIV_IMAGE:-binny/arxiv:local}
+    image: ${BINNY_BUILTIN_ARXIV_IMAGE:-binny/bin-arxiv:test}
     profiles: [binny-builtins]
     depends_on:
       server:
@@ -286,7 +286,7 @@ services:
     restart: unless-stopped
 
   runtime-builtin-github-releases:
-    image: ${BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:-binny/github-releases:local}
+    image: ${BINNY_BUILTIN_GITHUB_RELEASES_IMAGE:-binny/bin-github-releases:test}
     profiles: [binny-builtins]
     depends_on:
       server:
@@ -302,7 +302,7 @@ services:
     restart: unless-stopped
 
   browser-one:
-    image: ${BINNY_TEST_BROWSER_IMAGE:-binny/source-adapter-browser-session-fixture:browser-v1}
+    image: ${BINNY_TEST_BROWSER_IMAGE:-binny/bin-browser-session-fixture:browser-v1}
     profiles: [binny-browser]
     depends_on:
       server:
@@ -323,7 +323,7 @@ services:
     restart: unless-stopped
 
   browser-two:
-    image: ${BINNY_TEST_BROWSER_IMAGE:-binny/source-adapter-browser-session-fixture:browser-v1}
+    image: ${BINNY_TEST_BROWSER_IMAGE:-binny/bin-browser-session-fixture:browser-v1}
     profiles: [binny-browser]
     depends_on:
       server:
@@ -344,7 +344,7 @@ services:
     restart: unless-stopped
 
   browser-one-contender:
-    image: ${BINNY_TEST_BROWSER_IMAGE:-binny/source-adapter-browser-session-fixture:browser-v1}
+    image: ${BINNY_TEST_BROWSER_IMAGE:-binny/bin-browser-session-fixture:browser-v1}
     profiles: [binny-browser-lock]
     depends_on:
       server:

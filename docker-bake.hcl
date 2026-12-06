@@ -28,27 +28,35 @@ variable "BINNY_TEST_RUNNER_SCHEMA_IMAGE" {
 }
 
 variable "BINNY_TEST_LIGHTWEIGHT_RESOURCE_IMAGE" {
-  default = "binny/lightweight-resource-fixture:local"
+  default = "binny/bin-lightweight-resource-fixture:test"
 }
 
 variable "BINNY_TEST_BROWSER_IMAGE" {
-  default = "binny/source-adapter-browser-session-fixture:browser-v1"
+  default = "binny/bin-browser-session-fixture:browser-v1"
 }
 
 variable "BINNY_TEST_VNC_VIEWER_IMAGE" {
   default = "binny/vnc-viewer-fixture:local"
 }
 
+variable "BINNY_RUNTIME_LIGHTWEIGHT_IMAGE" {
+  default = "binny/runtime:lightweight-v1"
+}
+
+variable "BINNY_RUNTIME_BROWSER_IMAGE" {
+  default = "binny/runtime:browser-v1"
+}
+
 variable "BINNY_RSS_IMAGE" {
-  default = "binny/rss:local"
+  default = "binny/bin-rss:test"
 }
 
 variable "BINNY_ARXIV_IMAGE" {
-  default = "binny/arxiv:local"
+  default = "binny/bin-arxiv:test"
 }
 
 variable "BINNY_GITHUB_RELEASES_IMAGE" {
-  default = "binny/github-releases:local"
+  default = "binny/bin-github-releases:test"
 }
 
 variable "BINNY_PUBLIC_REGISTRY" {
@@ -93,11 +101,11 @@ group "default" {
     "runtime-manual-runs-fixture",
     "runtime-schema-fixture",
     "runtime-vnc-viewer-fixture",
-    "adapter-lightweight-resource-fixture",
-    "adapter-browser-session-fixture",
-    "adapter-rss",
-    "adapter-arxiv",
-    "adapter-github-releases",
+    "bin-lightweight-resource-fixture",
+    "bin-browser-session-fixture",
+    "bin-rss",
+    "bin-arxiv",
+    "bin-github-releases",
   ]
 }
 
@@ -106,9 +114,9 @@ group "public" {
     "public-server",
     "public-runtime-lightweight",
     "public-runtime-browser",
-    "public-adapter-rss",
-    "public-adapter-github-releases",
-    "public-adapter-arxiv",
+    "public-bin-rss",
+    "public-bin-github-releases",
+    "public-bin-arxiv",
   ]
 }
 
@@ -128,63 +136,63 @@ target "server" {
 
 target "runtime-lightweight" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.lightweight"
-  tags       = ["binny/source-adapter-runtime:lightweight-v1"]
+  dockerfile = "packages/runtime/Dockerfile.lightweight"
+  tags       = [BINNY_RUNTIME_LIGHTWEIGHT_IMAGE]
 }
 
 target "runtime-browser" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.browser"
+  dockerfile = "packages/runtime/Dockerfile.browser"
   platforms  = ["linux/amd64"]
-  tags       = ["binny/source-adapter-runtime:browser-v1"]
+  tags       = [BINNY_RUNTIME_BROWSER_IMAGE]
 }
 
 target "runtime-protocol-fixture" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.protocol-fixture"
+  dockerfile = "packages/runtime/Dockerfile.protocol-fixture"
   tags       = [BINNY_TEST_LIGHTWEIGHT_IMAGE]
 }
 
 target "runtime-configuration-fixture" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.configuration-fixture"
+  dockerfile = "packages/runtime/Dockerfile.configuration-fixture"
   tags       = [BINNY_TEST_CONFIGURATION_IMAGE]
 }
 
 target "runtime-manual-runs-fixture" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.manual-runs-fixture"
+  dockerfile = "packages/runtime/Dockerfile.manual-runs-fixture"
   tags       = [BINNY_TEST_RUNNER_IMAGE]
 }
 
 target "runtime-schema-fixture" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.schema-fixture"
+  dockerfile = "packages/runtime/Dockerfile.schema-fixture"
   tags       = [BINNY_TEST_RUNNER_SCHEMA_IMAGE]
 }
 
 target "runtime-vnc-viewer-fixture" {
   inherits   = ["_common"]
-  dockerfile = "packages/source-adapter-runtime/Dockerfile.vnc-viewer-fixture"
+  dockerfile = "packages/runtime/Dockerfile.vnc-viewer-fixture"
   tags       = [BINNY_TEST_VNC_VIEWER_IMAGE]
 }
 
-target "adapter-lightweight-resource-fixture" {
+target "bin-lightweight-resource-fixture" {
   inherits   = ["_common"]
-  dockerfile = "source-adapters/lightweight-resource-fixture/Dockerfile"
+  dockerfile = "bins/lightweight-resource-fixture/Dockerfile"
   tags       = [BINNY_TEST_LIGHTWEIGHT_RESOURCE_IMAGE]
 }
 
-target "adapter-browser-session-fixture" {
+target "bin-browser-session-fixture" {
   inherits   = ["_common"]
-  dockerfile = "source-adapters/browser-session-fixture/Dockerfile"
+  dockerfile = "bins/browser-session-fixture/Dockerfile"
   platforms  = ["linux/amd64"]
   tags       = [BINNY_TEST_BROWSER_IMAGE]
 }
 
-target "adapter-rss" {
+target "bin-rss" {
   inherits   = ["_common"]
-  dockerfile = "source-adapters/rss/Dockerfile"
+  dockerfile = "bins/rss/Dockerfile"
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
   }
@@ -196,9 +204,9 @@ target "adapter-rss" {
   tags = [BINNY_RSS_IMAGE]
 }
 
-target "adapter-arxiv" {
+target "bin-arxiv" {
   inherits   = ["_common"]
-  dockerfile = "source-adapters/arxiv/Dockerfile"
+  dockerfile = "bins/arxiv/Dockerfile"
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
   }
@@ -210,9 +218,9 @@ target "adapter-arxiv" {
   tags = [BINNY_ARXIV_IMAGE]
 }
 
-target "adapter-github-releases" {
+target "bin-github-releases" {
   inherits   = ["_common"]
-  dockerfile = "source-adapters/github-releases/Dockerfile"
+  dockerfile = "bins/github-releases/Dockerfile"
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
   }
@@ -242,8 +250,8 @@ target "public-runtime-browser" {
   tags      = public_tags("binny-runtime-browser")
 }
 
-target "public-adapter-rss" {
-  inherits  = ["adapter-rss"]
+target "public-bin-rss" {
+  inherits  = ["bin-rss"]
   platforms = ["linux/amd64"]
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
@@ -253,11 +261,11 @@ target "public-adapter-rss" {
     pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
     runtime-lightweight = "target:public-runtime-lightweight"
   }
-  tags = public_tags("binny-adapter-rss")
+  tags = public_tags("binny-bin-rss")
 }
 
-target "public-adapter-github-releases" {
-  inherits  = ["adapter-github-releases"]
+target "public-bin-github-releases" {
+  inherits  = ["bin-github-releases"]
   platforms = ["linux/amd64"]
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
@@ -267,11 +275,11 @@ target "public-adapter-github-releases" {
     pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
     runtime-lightweight = "target:public-runtime-lightweight"
   }
-  tags = public_tags("binny-adapter-github-releases")
+  tags = public_tags("binny-bin-github-releases")
 }
 
-target "public-adapter-arxiv" {
-  inherits  = ["adapter-arxiv"]
+target "public-bin-arxiv" {
+  inherits  = ["bin-arxiv"]
   platforms = ["linux/amd64"]
   args = {
     RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
@@ -281,5 +289,5 @@ target "public-adapter-arxiv" {
     pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
     runtime-lightweight = "target:public-runtime-lightweight"
   }
-  tags = public_tags("binny-adapter-arxiv")
+  tags = public_tags("binny-bin-arxiv")
 }

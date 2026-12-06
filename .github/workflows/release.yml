@@ -53,7 +53,7 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const cli = JSON.parse(fs.readFileSync("apps/cli/package.json", "utf8"));
-            const sdk = JSON.parse(fs.readFileSync("packages/source-adapter-sdk/package.json", "utf8"));
+            const sdk = JSON.parse(fs.readFileSync("packages/sdk/package.json", "utf8"));
             if (cli.name !== "@boringparts/binny" || sdk.name !== "@boringparts/binny-sdk") {
               throw new Error(`Unexpected public package names: cli=${cli.name} sdk=${sdk.name}`);
             }
@@ -195,7 +195,7 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const cli = JSON.parse(fs.readFileSync("apps/cli/package.json", "utf8"));
-            const sdk = JSON.parse(fs.readFileSync("packages/source-adapter-sdk/package.json", "utf8"));
+            const sdk = JSON.parse(fs.readFileSync("packages/sdk/package.json", "utf8"));
             if (cli.version !== sdk.version || cli.version !== process.env.EXPECTED_VERSION) {
               throw new Error(`Version mismatch: expected=${process.env.EXPECTED_VERSION} cli=${cli.version} sdk=${sdk.version}`);
             }
@@ -224,17 +224,17 @@ jobs:
             ["public-server"]="binny-server"
             ["public-runtime-lightweight"]="binny-runtime-lightweight"
             ["public-runtime-browser"]="binny-runtime-browser"
-            ["public-adapter-rss"]="binny-adapter-rss"
-            ["public-adapter-github-releases"]="binny-adapter-github-releases"
-            ["public-adapter-arxiv"]="binny-adapter-arxiv"
+            ["public-bin-rss"]="binny-bin-rss"
+            ["public-bin-github-releases"]="binny-bin-github-releases"
+            ["public-bin-arxiv"]="binny-bin-arxiv"
           )
           declare -A TARGET_OUTPUT_KEYS=(
             ["public-server"]="server_digest"
             ["public-runtime-lightweight"]="runtime_lightweight_digest"
             ["public-runtime-browser"]="runtime_browser_digest"
-            ["public-adapter-rss"]="adapter_rss_digest"
-            ["public-adapter-github-releases"]="adapter_github_releases_digest"
-            ["public-adapter-arxiv"]="adapter_arxiv_digest"
+            ["public-bin-rss"]="bin_rss_digest"
+            ["public-bin-github-releases"]="bin_github_releases_digest"
+            ["public-bin-arxiv"]="bin_arxiv_digest"
           )
           declare -A DIGESTS=()
           MISSING_TARGETS=()
@@ -243,9 +243,9 @@ jobs:
             public-server \
             public-runtime-lightweight \
             public-runtime-browser \
-            public-adapter-rss \
-            public-adapter-github-releases \
-            public-adapter-arxiv
+            public-bin-rss \
+            public-bin-github-releases \
+            public-bin-arxiv
           do
             image="${TARGET_IMAGES[$target]}"
             version_ref="${BINNY_PUBLIC_REGISTRY}/${image}:${VERSION}"
@@ -267,8 +267,8 @@ jobs:
             EXTRA_SET_ARGS=()
             if [[ -n "${DIGESTS[public-runtime-lightweight]:-}" ]]; then
               runtime_ref="docker-image://${BINNY_PUBLIC_REGISTRY}/binny-runtime-lightweight@${DIGESTS[public-runtime-lightweight]}"
-              for adapter_target in public-adapter-rss public-adapter-github-releases public-adapter-arxiv; do
-                EXTRA_SET_ARGS+=(--set "${adapter_target}.contexts.runtime-lightweight=${runtime_ref}")
+              for bin_target in public-bin-rss public-bin-github-releases public-bin-arxiv; do
+                EXTRA_SET_ARGS+=(--set "${bin_target}.contexts.runtime-lightweight=${runtime_ref}")
               done
             fi
             METADATA_FILE="${{ runner.temp }}/bake-metadata.json"
@@ -307,9 +307,9 @@ jobs:
             public-server \
             public-runtime-lightweight \
             public-runtime-browser \
-            public-adapter-rss \
-            public-adapter-github-releases \
-            public-adapter-arxiv
+            public-bin-rss \
+            public-bin-github-releases \
+            public-bin-arxiv
           do
             image="${TARGET_IMAGES[$target]}"
             key="${TARGET_OUTPUT_KEYS[$target]}"
@@ -343,23 +343,23 @@ jobs:
           subject-digest: ${{ steps.publish.outputs.runtime_browser_digest }}
           push-to-registry: true
 
-      - name: Attest build provenance for binny-adapter-rss
+      - name: Attest build provenance for binny-bin-rss
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/boringparts/binny-adapter-rss
-          subject-digest: ${{ steps.publish.outputs.adapter_rss_digest }}
+          subject-name: ghcr.io/boringparts/binny-bin-rss
+          subject-digest: ${{ steps.publish.outputs.bin_rss_digest }}
           push-to-registry: true
 
-      - name: Attest build provenance for binny-adapter-github-releases
+      - name: Attest build provenance for binny-bin-github-releases
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/boringparts/binny-adapter-github-releases
-          subject-digest: ${{ steps.publish.outputs.adapter_github_releases_digest }}
+          subject-name: ghcr.io/boringparts/binny-bin-github-releases
+          subject-digest: ${{ steps.publish.outputs.bin_github_releases_digest }}
           push-to-registry: true
 
-      - name: Attest build provenance for binny-adapter-arxiv
+      - name: Attest build provenance for binny-bin-arxiv
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ghcr.io/boringparts/binny-adapter-arxiv
-          subject-digest: ${{ steps.publish.outputs.adapter_arxiv_digest }}
+          subject-name: ghcr.io/boringparts/binny-bin-arxiv
+          subject-digest: ${{ steps.publish.outputs.bin_arxiv_digest }}
           push-to-registry: true

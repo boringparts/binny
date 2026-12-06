@@ -22,13 +22,13 @@ function createService(
   bins: readonly unknown[] = [
     {
       id: "rss-main",
-      sourceAdapterId: "rss",
+      binDefinitionId: "rss",
       status: "active",
       execution: { status: "online" },
     },
     {
       id: "forum-backup",
-      sourceAdapterId: "forum",
+      binDefinitionId: "forum",
       status: "disabled",
       execution: { status: "offline" },
     },
@@ -48,7 +48,7 @@ function createService(
     if (url.pathname === "/bins/rss-main")
       return Response.json({
         id: "rss-main",
-        sourceAdapterId: "rss",
+        binDefinitionId: "rss",
         identityId: "account-main",
         config: { feedUrl: "https://example.test/feed.xml" },
         runtimeSleep: { idleTimeoutSeconds: null },
@@ -78,7 +78,7 @@ void describe("bin discovery", () => {
       readonly data: {
         readonly bins: readonly {
           readonly id: string;
-          readonly sourceAdapterId: string;
+          readonly binDefinitionId: string;
           readonly status: string;
           readonly execution: { readonly status: string };
         }[];
@@ -87,13 +87,13 @@ void describe("bin discovery", () => {
     assert.deepEqual(wire.data.bins, [
       {
         id: "rss-main",
-        sourceAdapterId: "rss",
+        binDefinitionId: "rss",
         status: "active",
         execution: { status: "online" },
       },
       {
         id: "forum-backup",
-        sourceAdapterId: "forum",
+        binDefinitionId: "forum",
         status: "disabled",
         execution: { status: "offline" },
       },
@@ -125,19 +125,19 @@ void describe("bin discovery", () => {
     assert.equal(result.exitCode, 0, result.output);
     const wire = JSON.parse(result.output) as {
       readonly data: Record<string, unknown> & {
-        readonly sourceAdapterId: string;
+        readonly binDefinitionId: string;
         readonly config: Record<string, unknown>;
         readonly execution: { readonly status: string };
         readonly sourceStateSnapshot: { readonly freshness: string };
       };
     };
-    assert.equal(wire.data.sourceAdapterId, "rss");
+    assert.equal(wire.data.binDefinitionId, "rss");
     assert.deepEqual(wire.data.config, {
       feedUrl: "https://example.test/feed.xml",
     });
     assert.equal(wire.data.execution.status, "offline");
     assert.equal(wire.data.sourceStateSnapshot.freshness, "unknown");
-    assert.equal(Object.hasOwn(wire.data, "sourceAdapter"), false);
+    assert.equal(Object.hasOwn(wire.data, "binDefinition"), false);
     assert.equal(Object.hasOwn(wire.data, "persistentState"), false);
 
     const textResult = await run(
@@ -159,7 +159,7 @@ void describe("bin discovery", () => {
     const binsById: Record<string, unknown> = {
       linuxdo: {
         id: "linuxdo",
-        sourceAdapterId: "linuxdo",
+        binDefinitionId: "linuxdo",
         identityId: "account-linuxdo",
         config: { baseUrl: "https://linux.do" },
         runtimeSleep: { idleTimeoutSeconds: 0 },
@@ -186,7 +186,7 @@ void describe("bin discovery", () => {
       },
       "rss-lightweight": {
         id: "rss-lightweight",
-        sourceAdapterId: "rss",
+        binDefinitionId: "rss",
         identityId: "account-rss",
         config: { feedUrl: "https://example.test/feed.xml" },
         runtimeSleep: { idleTimeoutSeconds: null },
@@ -210,7 +210,7 @@ void describe("bin discovery", () => {
       },
       "rss-sleeping": {
         id: "rss-sleeping",
-        sourceAdapterId: "rss",
+        binDefinitionId: "rss",
         identityId: "account-rss-sleep",
         config: { feedUrl: "https://example.test/sleep.xml" },
         runtimeSleep: { idleTimeoutSeconds: 300 },
@@ -230,7 +230,7 @@ void describe("bin discovery", () => {
       },
       "broken-browser": {
         id: "broken-browser",
-        sourceAdapterId: "linuxdo",
+        binDefinitionId: "linuxdo",
         identityId: "account-broken",
         config: {},
         runtimeSleep: { idleTimeoutSeconds: 60 },
@@ -330,7 +330,7 @@ void describe("bin discovery", () => {
     );
 
     assert.equal(result.exitCode, 0, result.output);
-    assert.match(result.output, /ID\s+ADAPTER\s+STATUS\s+RUNTIME/u);
+    assert.match(result.output, /ID\s+DEFINITION\s+STATUS\s+RUNTIME/u);
     assert.match(result.output, /rss-main\s+rss\s+active\s+online/u);
     assert.doesNotMatch(result.output, /"kind"\s*:/u);
     assert.doesNotMatch(result.output, /"data"\s*:/u);

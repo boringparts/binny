@@ -15,7 +15,7 @@ import { createScheduleStore } from "./schedule.ts";
 
 function buildManifest(options: { readonly withBudgetDefaults: boolean }) {
   return {
-    id: "binny.source-adapter-linuxdo",
+    id: "linuxdo",
     version: options.withBudgetDefaults ? "1.0.0" : "1.0.1",
     environment: {
       browser: { required: true, profileReuseAfterRestart: true },
@@ -126,9 +126,9 @@ type StoredRunRow = {
   runId: string;
   binId: string;
   identityId: string;
-  sourceAdapterSnapshot: unknown;
-  sourceAdapterId: string;
-  sourceAdapterVersion: string;
+  binDefinitionSnapshot: unknown;
+  binDefinitionId: string;
+  binDefinitionVersion: string;
   action: string;
   params: unknown;
   configSnapshot: unknown;
@@ -161,7 +161,7 @@ function createScheduleMockDatabase(options: {
 }) {
   const bin = {
     id: options.binId,
-    sourceAdapter: options.initialManifest,
+    binDefinition: options.initialManifest,
     identityId: "identity-1",
     config: { origin: "https://linux.do" },
     configNativeValid: true,
@@ -171,7 +171,7 @@ function createScheduleMockDatabase(options: {
   const connection = {
     binId: options.binId,
     runtimeId: "runtime-linuxdo",
-    sourceAdapter: options.initialManifest,
+    binDefinition: options.initialManifest,
     environment: {
       kind: "browser" as const,
       browser: {
@@ -205,9 +205,9 @@ function createScheduleMockDatabase(options: {
         {
           ...bin,
           binId: bin.id,
-          configuredSourceAdapter: bin.sourceAdapter,
+          configuredBinDefinition: bin.binDefinition,
           runtimeId: connection.runtimeId,
-          runtimeSourceAdapter: connection.sourceAdapter,
+          runtimeBinDefinition: connection.binDefinition,
           environment: connection.environment,
           lastHeartbeatAt: connection.lastHeartbeatAt,
           disconnected: connection.disconnected,
@@ -324,11 +324,11 @@ function createScheduleMockDatabase(options: {
                 runId: values.runId as string,
                 binId: values.binId as string,
                 identityId: values.identityId as string,
-                sourceAdapterSnapshot: structuredClone(
-                  values.sourceAdapterSnapshot,
+                binDefinitionSnapshot: structuredClone(
+                  values.binDefinitionSnapshot,
                 ),
-                sourceAdapterId: values.sourceAdapterId as string,
-                sourceAdapterVersion: values.sourceAdapterVersion as string,
+                binDefinitionId: values.binDefinitionId as string,
+                binDefinitionVersion: values.binDefinitionVersion as string,
                 action: values.action as string,
                 params: structuredClone(values.params),
                 configSnapshot: structuredClone(values.configSnapshot),
@@ -465,8 +465,8 @@ function createScheduleMockDatabase(options: {
       }
     },
     upgradeManifest: (nextManifest: Record<string, unknown>) => {
-      bin.sourceAdapter = nextManifest;
-      connection.sourceAdapter = nextManifest;
+      bin.binDefinition = nextManifest;
+      connection.binDefinition = nextManifest;
     },
     getRunRows: () => runRows,
   };
@@ -498,14 +498,14 @@ void describe("schedule raw parameter preservation across budget default removal
       const legacyManifest = buildManifest({ withBudgetDefaults: true });
       const upgradedManifest = buildManifest({ withBudgetDefaults: false });
       const mockDb = createScheduleMockDatabase({
-        binId: "bin-linuxdo-schedules",
+        binId: "linuxdo-schedules",
         runtimeControlUrl: controlUrl,
         initialManifest: legacyManifest,
       });
       const store = createScheduleStore(mockDb.database);
 
       // 1. Created under legacy manifest with omitted budgets -> must store `{}` verbatim (never inject 200 / 300_000)
-      const omitted = await store.createSchedule("bin-linuxdo-schedules", {
+      const omitted = await store.createSchedule("linuxdo-schedules", {
         expression: "0 */30 * * * *",
         timeZone: "UTC",
         action: "sync",
@@ -522,7 +522,7 @@ void describe("schedule raw parameter preservation across budget default removal
 
       // 2. Created under legacy manifest with explicit old defaults (`200` / `300_000`) -> must retain user choices
       const explicitOldDefaults = await store.createSchedule(
-        "bin-linuxdo-schedules",
+        "linuxdo-schedules",
         {
           expression: "0 */30 * * * *",
           timeZone: "UTC",
@@ -547,23 +547,20 @@ void describe("schedule raw parameter preservation across budget default removal
       );
 
       // 3. Created with only one explicit dimension -> preserves only that dimension
-      const singleDimension = await store.createSchedule(
-        "bin-linuxdo-schedules",
-        {
-          expression: "0 */30 * * * *",
-          timeZone: "UTC",
-          action: "sync",
-          params: { maxRequests: 200 },
-          overlapPolicy: "skip",
-        },
-      );
+      const singleDimension = await store.createSchedule("linuxdo-schedules", {
+        expression: "0 */30 * * * *",
+        timeZone: "UTC",
+        action: "sync",
+        params: { maxRequests: 200 },
+        overlapPolicy: "skip",
+      });
       assert.equal(singleDimension.ok, true, JSON.stringify(singleDimension));
       if (!singleDimension.ok) return;
       assert.deepEqual(singleDimension.value.params, { maxRequests: 200 });
 
       // 4. Updating expression without touching params preserves raw omitted vs explicit values
       const updatedOmitted = await store.updateSchedule(
-        "bin-linuxdo-schedules",
+        "linuxdo-schedules",
         omitted.value.scheduleId,
         { expression: "0 0 * * * *" },
       );

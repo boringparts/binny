@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
 
   runtime-rss:
-    image: ${BINNY_RSS_IMAGE:-ghcr.io/boringparts/binny-adapter-rss:0.5.0}
+    image: ${BINNY_RSS_IMAGE:-ghcr.io/boringparts/binny-bin-rss:0.5.0}
     depends_on:
       server:
         condition: service_healthy
@@ -74,7 +74,7 @@ services:
     restart: unless-stopped
 
   runtime-github-releases:
-    image: ${BINNY_GITHUB_RELEASES_IMAGE:-ghcr.io/boringparts/binny-adapter-github-releases:0.5.0}
+    image: ${BINNY_GITHUB_RELEASES_IMAGE:-ghcr.io/boringparts/binny-bin-github-releases:0.5.0}
     depends_on:
       server:
         condition: service_healthy
@@ -90,7 +90,7 @@ services:
     restart: unless-stopped
 
   runtime-arxiv:
-    image: ${BINNY_ARXIV_IMAGE:-ghcr.io/boringparts/binny-adapter-arxiv:0.5.0}
+    image: ${BINNY_ARXIV_IMAGE:-ghcr.io/boringparts/binny-bin-arxiv:0.5.0}
     depends_on:
       server:
         condition: service_healthy

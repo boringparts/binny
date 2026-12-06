@@ -32,15 +32,15 @@ import {
   serviceMetadataSchema,
   archiveTimelinePageSchema,
   binConfigSchemaDiscoverySchema,
-  sourceAdapterExtensionFieldsDiscoverySchema,
+  binExtensionFieldsDiscoverySchema,
   binDetailsSchema,
   binListSchema,
-  sourceAdapterActionDiscoverySchema,
-  sourceAdapterActionListSchema,
+  binActionDiscoverySchema,
+  binActionListSchema,
   binErrorSchema,
   binIdSchema,
   runtimeSleepIdleTimeoutSecondsSchema,
-  sourceAdapterActionNameSchema,
+  binActionNameSchema,
   identityIdSchema,
   humanOpenReadyRecordSchema,
   humanOpenWaitingRecordSchema,
@@ -276,13 +276,11 @@ const cliBinConfigSchemaDiscoverySchema = withPostgresJsonSchemaProjection(
 );
 
 const cliBinActionDiscoverySchema = withPostgresJsonSchemaProjection(
-  z.union([sourceAdapterActionListSchema, sourceAdapterActionDiscoverySchema]),
+  z.union([binActionListSchema, binActionDiscoverySchema]),
 );
-type CliActionSummary = z.infer<
-  typeof sourceAdapterActionListSchema
->["actions"][string];
+type CliActionSummary = z.infer<typeof binActionListSchema>["actions"][string];
 type CliActionDeclaration = z.infer<
-  typeof sourceAdapterActionDiscoverySchema
+  typeof binActionDiscoverySchema
 >["actions"][string];
 
 function isCliActionDeclaration(
@@ -296,7 +294,7 @@ const cliScheduleCreateInputSchema = withPostgresJsonSchemaProjection(
       binId: binIdSchema,
       expression: postgresTextSchema.min(1).max(256),
       timeZone: postgresTextSchema.min(1).max(128),
-      action: sourceAdapterActionNameSchema,
+      action: binActionNameSchema,
       params: jsonObjectTextSchema.optional(),
       overlapPolicy: scheduleOverlapPolicySchema.default("queue"),
       disabled: z.boolean().optional(),
@@ -310,7 +308,7 @@ const cliScheduleUpdateInputSchema = withPostgresJsonSchemaProjection(
       scheduleId: z.string().uuid(),
       expression: postgresTextSchema.min(1).max(256).optional(),
       timeZone: postgresTextSchema.min(1).max(128).optional(),
-      action: sourceAdapterActionNameSchema.optional(),
+      action: binActionNameSchema.optional(),
       params: jsonObjectTextSchema.optional(),
       overlapPolicy: scheduleOverlapPolicySchema.optional(),
     })
@@ -981,7 +979,7 @@ function buildCliContract(identity: CliCommandIdentity) {
       `Bin: ${run.binId}`,
       `Action: ${run.action}`,
       `Status: ${run.status}`,
-      `Source adapter: ${run.sourceAdapterId}@${run.sourceAdapterVersion}`,
+      `Bin definition: ${run.binDefinitionId}@${run.binDefinitionVersion}`,
       `Trigger: ${run.trigger.kind}`,
       ...(run.trigger.kind === "schedule"
         ? [
@@ -1097,10 +1095,10 @@ function buildCliContract(identity: CliCommandIdentity) {
     bins.length === 0
       ? text.line("No bins configured.")
       : text.lines([
-          "ID\tADAPTER\tSTATUS\tRUNTIME",
+          "ID\tDEFINITION\tSTATUS\tRUNTIME",
           ...bins.map(
-            ({ id, sourceAdapterId, status, execution }) =>
-              `${id}\t${sourceAdapterId}\t${status}\t${execution.status}`,
+            ({ id, binDefinitionId, status, execution }) =>
+              `${id}\t${binDefinitionId}\t${status}\t${execution.status}`,
           ),
         ]);
   const runtimeConnectionLabel = (
@@ -1141,7 +1139,7 @@ function buildCliContract(identity: CliCommandIdentity) {
   const binDetailsText = (bin: z.infer<typeof cliBinDetailsSchema>) =>
     text.lines([
       `Bin: ${bin.id}`,
-      `Source adapter: ${bin.sourceAdapterId}`,
+      `Bin definition: ${bin.binDefinitionId}`,
       `Status: ${bin.status}`,
       `Runtime connection: ${runtimeConnectionLabel(bin.execution)}`,
       ...("lastWakeError" in bin.execution &&
@@ -1191,12 +1189,12 @@ function buildCliContract(identity: CliCommandIdentity) {
     return text.lines([lines[0]!, ...lines.slice(1)]);
   };
   const extensionFieldsText = (
-    discovery: z.infer<typeof sourceAdapterExtensionFieldsDiscoverySchema>,
+    discovery: z.infer<typeof binExtensionFieldsDiscoverySchema>,
   ) => {
     const fields = Object.entries(discovery.fields);
     const searchRelations = Object.entries(discovery.searchRelations);
     return text.lines([
-      `Source adapter: ${discovery.sourceAdapterId}@${discovery.sourceAdapterVersion}`,
+      `Bin definition: ${discovery.binDefinitionId}@${discovery.binDefinitionVersion}`,
       ...(fields.length === 0
         ? ["No extension fields declared."]
         : [
@@ -1261,10 +1259,10 @@ function buildCliContract(identity: CliCommandIdentity) {
       >["discovery"]
     >,
   ) => [
-    `Source adapter: ${discovery.sourceAdapterId}${
-      discovery.sourceAdapterVersion === undefined
+    `Bin definition: ${discovery.binDefinitionId}${
+      discovery.binDefinitionVersion === undefined
         ? ""
-        : `@${discovery.sourceAdapterVersion}`
+        : `@${discovery.binDefinitionVersion}`
     }`,
     ...(discovery.binId === undefined ? [] : [`Bin: ${discovery.binId}`]),
   ];
@@ -1355,7 +1353,7 @@ function buildCliContract(identity: CliCommandIdentity) {
   const binIdInputSchema = z.object({ id: binIdSchema });
   const binActionsInputSchema = z.object({
     id: binIdSchema,
-    action: sourceAdapterActionNameSchema.optional(),
+    action: binActionNameSchema.optional(),
   });
   const binUpdateInputSchema = withPostgresJsonSchemaProjection(
     z.object({
@@ -1368,7 +1366,7 @@ function buildCliContract(identity: CliCommandIdentity) {
   const runTriggerInputSchema = withPostgresJsonSchemaProjection(
     z.object({
       binId: binIdSchema,
-      action: sourceAdapterActionNameSchema,
+      action: binActionNameSchema,
       params: jsonObjectTextSchema.optional(),
     }),
   );
@@ -1431,7 +1429,7 @@ function buildCliContract(identity: CliCommandIdentity) {
     declaration: z.infer<typeof cliBinConfigSchemaDiscoverySchema>,
   ) =>
     text.lines([
-      `Source adapter: ${declaration.sourceAdapterId}@${declaration.sourceAdapterVersion}`,
+      `Bin definition: ${declaration.binDefinitionId}@${declaration.binDefinitionVersion}`,
       "Configuration schema:",
       ...JSON.stringify(declaration.configSchema, null, 2).split("\n"),
     ]);
@@ -1759,8 +1757,8 @@ function buildCliContract(identity: CliCommandIdentity) {
           "Examples validate the CLI input contract only; the service still validates the search request JSON.",
           "For the search request format, run binny service query-contract --operation search --part request. File and stdin examples require the request JSON as input.",
           "Text matching is case-insensitive and literal. Values in one group use OR; multiple groups use AND.",
-          "Extension filters require an explicit bin and the sourceAdapterId declared by bin extension-fields <bin-id>. String, number, integer, and boolean fields use eq/in; scalar arrays use has/hasAny. All filters combine with AND; missing and null extension values do not match.",
-          "Optional related reads ({ sourceAdapterId, include }) resolve adapter-declared searchRelations in each matched bin view and snapshot without changing matches, order, counts, or cursors, returning deduplicated full revisions in relatedRevisions.",
+          "Extension filters require an explicit bin and the binDefinitionId declared by bin extension-fields <bin-id>. String, number, integer, and boolean fields use eq/in; scalar arrays use has/hasAny. All filters combine with AND; missing and null extension values do not match.",
+          "Optional related reads ({ binDefinitionId, include }) resolve bin-definition-declared searchRelations in each matched bin view and snapshot without changing matches, order, counts, or cursors, returning deduplicated full revisions in relatedRevisions.",
           "A timeWindow uses a half-open [from, until) range (inclusive from, exclusive until) in either form: local calendar dates (YYYY-MM-DD) interpreted at local midnight in a required timeZone, or exact instants with an explicit Z or ±HH:MM offset without timeZone.",
           'Time membership uses stored source precision and zone; timeSummary counts distinct certain and undetermined items, and review="undetermined" with the same snapshot.asOf inspects undetermined views.',
           "Without timeWindow, candidates sort by observedAt descending (itemId ascending breaks ties); with timeWindow, candidates sort by timeWindow.field descending (nulls last, itemId ascending breaks ties).",
@@ -1814,7 +1812,7 @@ function buildCliContract(identity: CliCommandIdentity) {
             placeholder: "json",
             longOption: queryOption,
             description:
-              'Fixed search request JSON. Time windows use [from, until) bounds (local calendar dates with timeZone, or explicit-offset instants without timeZone); candidates sort by observedAt descending without a timeWindow or by timeWindow.field descending with one. Distribution groups sort by key ascending ("key", default) or numeric itemCount descending ("count"). Optional related reads ({ sourceAdapterId, include }) resolve adapter-declared searchRelations within matched bin views and return deduplicated full revisions in relatedRevisions. Reuse snapshot.asOf for a consistent cut; use top-level nextCursor for candidate pages or distribution.nextCursor for distribution pages.',
+              'Fixed search request JSON. Time windows use [from, until) bounds (local calendar dates with timeZone, or explicit-offset instants without timeZone); candidates sort by observedAt descending without a timeWindow or by timeWindow.field descending with one. Distribution groups sort by key ascending ("key", default) or numeric itemCount descending ("count"). Optional related reads ({ binDefinitionId, include }) resolve bin-definition-declared searchRelations within matched bin views and return deduplicated full revisions in relatedRevisions. Reuse snapshot.asOf for a consistent cut; use top-level nextCursor for candidate pages or distribution.nextCursor for distribution pages.',
           },
           queryFile: {
             kind: "valueOption",
@@ -2265,9 +2263,10 @@ function buildCliContract(identity: CliCommandIdentity) {
         kind: "command",
         parent: "bin",
         name: "extension-fields",
-        description: "Discover one bin adapter's declared extension fields.",
+        description:
+          "Discover one bin bin definition's declared extension fields.",
         helpSupplement: text.lines([
-          "This reads the saved adapter declaration and does not contact the source.",
+          "This reads the saved bin definition declaration and does not contact the source.",
           "Use the returned top-level field names and operations in archive search with an explicit bin scope.",
         ]),
         fields: onlineFields({
@@ -2287,7 +2286,7 @@ function buildCliContract(identity: CliCommandIdentity) {
                   description:
                     "Declared extension fields and supported operations",
                   exitCode: 0,
-                  schema: sourceAdapterExtensionFieldsDiscoverySchema,
+                  schema: binExtensionFieldsDiscoverySchema,
                 },
               },
             },

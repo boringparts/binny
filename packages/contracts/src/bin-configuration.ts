@@ -1,11 +1,12 @@
-// Shared contracts for archives, queries, runs, and source adapters, independent of HTTP and business implementations.
+// Shared contracts for archives, queries, runs, and bin definitions, independent of HTTP and business implementations.
 import * as z from "zod";
 
 import {
   archiveSearchSummaryFieldPathSchema,
-  sourceAdapterSearchRelationsMapSchema,
-  validateSourceAdapterSummaryFields,
+  binSearchRelationsMapSchema,
+  validateBinSummaryFields,
 } from "./archive-extensions.ts";
+import { binDefinitionIdSchema } from "./bin-definition-id.ts";
 import {
   postgresTextSchema,
   registerPostgresJsonSchemaProjection,
@@ -18,9 +19,8 @@ import {
   runtimeHumanSessionControlSchema,
   runtimeHumanSessionEventSchema,
 } from "./runtime-human-session.ts";
-import { sourceAdapterIdSchema } from "./source-adapter-id.ts";
 
-export { sourceAdapterIdSchema };
+export { binDefinitionIdSchema };
 
 export const binIdSchema = postgresTextSchema
   .min(1, "The bin ID must not be empty.")
@@ -47,7 +47,7 @@ const jsonObjectBaseSchema = z.custom<Record<string, unknown>>(
   { message: "This field must be a JSON object." },
 );
 
-/** JSON object on the wire. The source adapter's declared JSON Schema validates the configuration. */
+/** JSON object on the wire. The bin definition's declared JSON Schema validates the configuration. */
 export const jsonObjectSchema = withPostgresJsonSchemaProjection(
   jsonObjectBaseSchema.superRefine((object, context) => {
     validatePostgresJsonText(object, context);
@@ -60,15 +60,15 @@ registerPostgresJsonSchemaProjection(
   z.record(postgresTextSchema, z.unknown()),
 );
 
-/** A source adapter uses JSON Schema to declare its runtime configuration, action parameters, and output. */
+/** A bin definition uses JSON Schema to declare its runtime configuration, action parameters, and output. */
 export const jsonSchemaDocumentSchema = jsonObjectSchema;
 
-export const sourceAdapterActionNameSchema = postgresTextSchema.regex(
+export const binActionNameSchema = postgresTextSchema.regex(
   /^[a-z][a-z0-9-]*$/u,
   "The action name can contain only lowercase letters, digits, and hyphens.",
 );
 
-export const sourceAdapterActionSchema = withPostgresJsonSchemaProjection(
+export const binActionSchema = withPostgresJsonSchemaProjection(
   z.object({
     description: postgresTextSchema.min(
       1,
@@ -80,13 +80,13 @@ export const sourceAdapterActionSchema = withPostgresJsonSchemaProjection(
   }),
 );
 
-export const sourceAdapterActionsRecordSchema = z.record(
-  sourceAdapterActionNameSchema,
-  sourceAdapterActionSchema,
+export const binActionsRecordSchema = z.record(
+  binActionNameSchema,
+  binActionSchema,
 );
 
 /** Compact action discovery returned before a caller selects one action. */
-export const sourceAdapterActionSummarySchema = z
+export const binActionSummarySchema = z
   .object({
     description: postgresTextSchema.min(
       1,
@@ -96,46 +96,42 @@ export const sourceAdapterActionSummarySchema = z
   .strict();
 
 /** `bin actions` lists action names and descriptions without loading schemas. */
-export const sourceAdapterActionListSchema = withPostgresJsonSchemaProjection(
+export const binActionListSchema = withPostgresJsonSchemaProjection(
   z
     .object({
-      actions: z.record(
-        sourceAdapterActionNameSchema,
-        sourceAdapterActionSummarySchema,
-      ),
+      actions: z.record(binActionNameSchema, binActionSummarySchema),
     })
     .strict(),
 );
 
 /** `bin actions <bin> <action>` returns the selected action's full declaration. */
-export const sourceAdapterActionDiscoverySchema =
-  withPostgresJsonSchemaProjection(
-    z.object({ actions: sourceAdapterActionsRecordSchema }).strict(),
-  );
+export const binActionDiscoverySchema = withPostgresJsonSchemaProjection(
+  z.object({ actions: binActionsRecordSchema }).strict(),
+);
 
 /** An explicit discovery response for the dynamic configuration contract. */
 export const binConfigSchemaDiscoverySchema = withPostgresJsonSchemaProjection(
   z
     .object({
-      sourceAdapterId: sourceAdapterIdSchema,
-      sourceAdapterVersion: postgresTextSchema.min(1),
+      binDefinitionId: binDefinitionIdSchema,
+      binDefinitionVersion: postgresTextSchema.min(1),
       configSchema: jsonSchemaDocumentSchema,
     })
     .strict(),
 );
 
-const sourceAdapterManifestActionsSchema = sourceAdapterActionsRecordSchema.and(
+const binDefinitionManifestActionsSchema = binActionsRecordSchema.and(
   z.object({
-    check: sourceAdapterActionSchema,
-    collect: sourceAdapterActionSchema,
+    check: binActionSchema,
+    collect: binActionSchema,
   }),
 );
 
-const sourceAdapterManifestStoredFieldsSchema = z.object({
-  id: sourceAdapterIdSchema,
+const binDefinitionManifestStoredFieldsSchema = z.object({
+  id: binDefinitionIdSchema,
   version: postgresTextSchema.min(
     1,
-    "The source adapter version must not be empty.",
+    "The bin definition version must not be empty.",
   ),
   description: postgresTextSchema.optional(),
   configSchema: jsonSchemaDocumentSchema,
@@ -145,10 +141,10 @@ const sourceAdapterManifestStoredFieldsSchema = z.object({
     .max(32)
     .readonly()
     .optional(),
-  searchRelations: sourceAdapterSearchRelationsMapSchema.optional(),
+  searchRelations: binSearchRelationsMapSchema.optional(),
   stateSchema: jsonSchemaDocumentSchema.optional(),
   stateSnapshotSchema: jsonSchemaDocumentSchema.optional(),
-  actions: sourceAdapterManifestActionsSchema,
+  actions: binDefinitionManifestActionsSchema,
   environment: z.object({
     browser: z.object({
       required: z.boolean(),
@@ -158,11 +154,11 @@ const sourceAdapterManifestStoredFieldsSchema = z.object({
   }),
 });
 
-const sourceAdapterManifestInputFieldsSchema = z.object({
-  id: sourceAdapterIdSchema,
+const binDefinitionManifestInputFieldsSchema = z.object({
+  id: binDefinitionIdSchema,
   version: postgresTextSchema.min(
     1,
-    "The source adapter version must not be empty.",
+    "The bin definition version must not be empty.",
   ),
   description: postgresTextSchema.optional(),
   configSchema: jsonSchemaDocumentSchema,
@@ -172,10 +168,10 @@ const sourceAdapterManifestInputFieldsSchema = z.object({
     .max(32)
     .readonly()
     .optional(),
-  searchRelations: sourceAdapterSearchRelationsMapSchema.optional(),
+  searchRelations: binSearchRelationsMapSchema.optional(),
   stateSchema: jsonSchemaDocumentSchema.optional(),
   stateSnapshotSchema: jsonSchemaDocumentSchema.optional(),
-  actions: sourceAdapterManifestActionsSchema,
+  actions: binDefinitionManifestActionsSchema,
   environment: z.object({
     browser: z.object({
       required: z.boolean(),
@@ -187,13 +183,13 @@ const sourceAdapterManifestInputFieldsSchema = z.object({
   }),
 });
 
-const sourceAdapterManifestCheckedSchema =
-  sourceAdapterManifestInputFieldsSchema.superRefine(
-    (sourceAdapter, context) => {
+const binDefinitionManifestCheckedSchema =
+  binDefinitionManifestInputFieldsSchema.superRefine(
+    (binDefinition, context) => {
       if (
-        sourceAdapter.environment.browser.required &&
-        !sourceAdapter.environment.browser.profileReuseAfterRestart &&
-        sourceAdapter.environment.browser.profileReuseUnavailableReason ===
+        binDefinition.environment.browser.required &&
+        !binDefinition.environment.browser.profileReuseAfterRestart &&
+        binDefinition.environment.browser.profileReuseUnavailableReason ===
           undefined
       ) {
         context.addIssue({
@@ -203,10 +199,10 @@ const sourceAdapterManifestCheckedSchema =
             "Provide a reason when the browser profile cannot be reused after shutdown.",
         });
       }
-      if (sourceAdapter.searchSummaryFields !== undefined) {
-        for (const issue of validateSourceAdapterSummaryFields(
-          sourceAdapter.extensionsSchema,
-          sourceAdapter.searchSummaryFields,
+      if (binDefinition.searchSummaryFields !== undefined) {
+        for (const issue of validateBinSummaryFields(
+          binDefinition.extensionsSchema,
+          binDefinition.searchSummaryFields,
         )) {
           context.addIssue({
             code: "custom",
@@ -219,18 +215,18 @@ const sourceAdapterManifestCheckedSchema =
   );
 
 registerPostgresJsonSchemaProjection(
-  sourceAdapterManifestInputFieldsSchema,
-  sourceAdapterManifestCheckedSchema,
-  sourceAdapterManifestInputFieldsSchema,
+  binDefinitionManifestInputFieldsSchema,
+  binDefinitionManifestCheckedSchema,
+  binDefinitionManifestInputFieldsSchema,
 );
 
 /** The persisted manifest parser accepts the blank or missing profile reuse reason allowed by earlier versions. */
-export const sourceAdapterManifestStoredSchema =
-  withPostgresJsonSchemaProjection(sourceAdapterManifestStoredFieldsSchema);
+export const binDefinitionManifestStoredSchema =
+  withPostgresJsonSchemaProjection(binDefinitionManifestStoredFieldsSchema);
 
 /** Validates new and updated manifests. If the required browser cannot reuse its profile, the manifest must give a reason. */
-export const sourceAdapterManifestSchema = withPostgresJsonSchemaProjection(
-  sourceAdapterManifestCheckedSchema,
+export const binDefinitionManifestSchema = withPostgresJsonSchemaProjection(
+  binDefinitionManifestCheckedSchema,
 );
 
 export const runtimeSleepIdleTimeoutSecondsSchema = z
@@ -324,7 +320,7 @@ export type BrowserPower = z.infer<typeof browserPowerSchema>;
 export const binConfigurationSettingsSchema = withPostgresJsonSchemaProjection(
   z.object({
     id: binIdSchema,
-    sourceAdapter: sourceAdapterManifestStoredSchema,
+    binDefinition: binDefinitionManifestStoredSchema,
     identityId: identityIdSchema,
     config: jsonObjectSchema,
   }),
@@ -347,7 +343,7 @@ export const binStatusSchema = z.enum(["active", "disabled"]);
 
 export const runtimeHeartbeatIntervalMs = 2_000;
 export const runtimeHeartbeatTimeoutMs = 8_000;
-export const runtimeProtocolVersion = 10;
+export const runtimeProtocolVersion = 11;
 
 const sourceAccessSnapshotGroupSchema = z
   .object({
@@ -381,7 +377,7 @@ export const sourceAccessRuntimeSnapshotSchema = z.discriminatedUnion(
           sourceAccessSnapshotGroupSchema,
         )
         .describe(
-          "Known access state by the adapter's stable source group IDs.",
+          "Known access state by the bin definition's stable source group IDs.",
         ),
     }),
     z.object({
@@ -407,7 +403,7 @@ export const runtimeSourceStateSnapshotSchema = z
     sync: jsonObjectSchema
       .optional()
       .describe(
-        "Public incremental sync state declared by the adapter and reported in the same runtime snapshot.",
+        "Public incremental sync state declared by the bin definition and reported in the same runtime snapshot.",
       ),
   })
   .strict();
@@ -458,8 +454,8 @@ export const runtimeControlUrlSchema = z
 
 export const runtimeConfigurationValidationInputSchema = z
   .object({
-    sourceAdapterId: sourceAdapterIdSchema,
-    sourceAdapterVersion: postgresTextSchema.min(1),
+    binDefinitionId: binDefinitionIdSchema,
+    binDefinitionVersion: postgresTextSchema.min(1),
     config: jsonObjectSchema,
   })
   .strict();
@@ -475,7 +471,7 @@ export const runtimeConfigurationValidationResultSchema = z.discriminatedUnion(
           .object({
             code: z.enum([
               "invalid_configuration",
-              "source_adapter_version_mismatch",
+              "bin_definition_version_mismatch",
             ]),
             message: postgresTextSchema,
             path: z.array(z.union([z.string(), z.number()])).optional(),
@@ -488,9 +484,9 @@ export const runtimeConfigurationValidationResultSchema = z.discriminatedUnion(
 
 export const runtimeActionParametersValidationInputSchema = z
   .object({
-    sourceAdapterId: sourceAdapterIdSchema,
-    sourceAdapterVersion: postgresTextSchema.min(1),
-    action: sourceAdapterActionNameSchema,
+    binDefinitionId: binDefinitionIdSchema,
+    binDefinitionVersion: postgresTextSchema.min(1),
+    action: binActionNameSchema,
     params: jsonObjectSchema,
   })
   .strict();
@@ -506,7 +502,7 @@ export const runtimeActionParametersValidationResultSchema =
             code: z.enum([
               "action_not_found",
               "invalid_action_parameters",
-              "source_adapter_version_mismatch",
+              "bin_definition_version_mismatch",
             ]),
             message: postgresTextSchema,
             path: z.array(z.union([z.string(), z.number()])).optional(),
@@ -562,7 +558,7 @@ const runtimeHeartbeatFieldsSchema = z.object({
   stoppedRunId: z.string().uuid().optional(),
   activeHumanSession: runtimeActiveHumanSessionSchema.nullable().optional(),
   humanSessionEvent: runtimeHumanSessionEventSchema.optional(),
-  sourceAdapter: sourceAdapterManifestStoredSchema,
+  binDefinition: binDefinitionManifestStoredSchema,
   environment: runtimeEnvironmentSchema,
   sourceStateSnapshot: runtimeSourceStateSnapshotSchema.optional(),
 });
@@ -632,7 +628,7 @@ export const runtimeExecutionSchema = z.discriminatedUnion("status", [
 export const binConfigurationSchema = withPostgresJsonSchemaProjection(
   z.object({
     id: binIdSchema,
-    sourceAdapter: sourceAdapterManifestStoredSchema,
+    binDefinition: binDefinitionManifestStoredSchema,
     identityId: identityIdSchema,
     config: jsonObjectSchema,
     runtimeSleep: runtimeSleepPolicySchema,
@@ -655,7 +651,7 @@ export const binListItemSchema = withPostgresJsonSchemaProjection(
   z
     .object({
       id: binIdSchema,
-      sourceAdapterId: sourceAdapterIdSchema,
+      binDefinitionId: binDefinitionIdSchema,
       status: binStatusSchema,
       execution: z.object({ status: binExecutionStatusSchema }).strict(),
     })
@@ -732,7 +728,7 @@ const binSourceStateFreshnessSchema = z.discriminatedUnion("freshness", [
 ]);
 
 /**
- * Detailed bin configuration without adapter schemas or source-state payloads.
+ * Detailed bin configuration without bin definition schemas or source-state payloads.
  * Snapshot freshness describes the evidence age and does not assert collection
  * coverage.
  */
@@ -740,7 +736,7 @@ export const binDetailsSchema = withPostgresJsonSchemaProjection(
   z
     .object({
       id: binIdSchema,
-      sourceAdapterId: sourceAdapterIdSchema,
+      binDefinitionId: binDefinitionIdSchema,
       identityId: identityIdSchema,
       config: jsonObjectSchema,
       runtimeSleep: runtimeSleepPolicySchema,
@@ -776,7 +772,7 @@ export const binErrorSchema = z.object({
 
 export type JsonObject = z.infer<typeof jsonObjectSchema>;
 export type JsonSchema = z.infer<typeof jsonSchemaDocumentSchema>;
-export type SourceAdapterManifest = z.infer<typeof sourceAdapterManifestSchema>;
+export type BinManifest = z.infer<typeof binDefinitionManifestSchema>;
 export type BinUpdateInput = z.infer<typeof binUpdateInputSchema>;
 export type BinConfiguration = z.infer<typeof binConfigurationSchema>;
 export type BinListItem = z.infer<typeof binListItemSchema>;
@@ -804,7 +800,7 @@ export type RuntimeDisconnectInput = z.infer<
 export const runtimeOwnershipClaimInputSchema = z.object({
   runtimeId: postgresTextSchema.min(1, "The runtime ID must not be empty."),
   runtimeControlUrl: runtimeControlUrlSchema,
-  sourceAdapter: sourceAdapterManifestSchema,
+  binDefinition: binDefinitionManifestSchema,
 });
 export type RuntimeOwnershipClaimInput = z.infer<
   typeof runtimeOwnershipClaimInputSchema

@@ -77,7 +77,7 @@ const archiveRelationObservationProvenanceSchema = z
     observedAt: timestampSchema,
     recordedAt: timestampSchema,
     runId: nonEmptyText.max(128).optional(),
-    sourceAdapterVersion: nonEmptyText.max(256).optional(),
+    binDefinitionVersion: nonEmptyText.max(256).optional(),
   })
   .strict();
 

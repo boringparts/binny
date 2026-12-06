@@ -5,7 +5,7 @@ import {
   runtimeControlUrlSchema,
   type BinError,
   type JsonObject,
-  type SourceAdapterManifest,
+  type BinManifest,
 } from "@binny/contracts";
 
 export type RuntimeConfigurationValidation =
@@ -17,10 +17,10 @@ export type RuntimeConfigurationValidation =
       readonly error: BinError;
     };
 
-/** Asks the current runtime to perform the adapter's full native configuration parsing. */
+/** Asks the current runtime to perform the bin definition's full native configuration parsing. */
 export async function validateConfigurationAtRuntime(
   controlUrl: string,
-  sourceAdapter: SourceAdapterManifest,
+  binDefinition: BinManifest,
   config: JsonObject,
 ): Promise<RuntimeConfigurationValidation> {
   const checkedUrl = runtimeControlUrlSchema.safeParse(controlUrl);
@@ -29,8 +29,8 @@ export async function validateConfigurationAtRuntime(
   }
 
   const checkedInput = runtimeConfigurationValidationInputSchema.safeParse({
-    sourceAdapterId: sourceAdapter.id,
-    sourceAdapterVersion: sourceAdapter.version,
+    binDefinitionId: binDefinition.id,
+    binDefinitionVersion: binDefinition.version,
     config,
   });
   if (!checkedInput.success) {
@@ -68,7 +68,7 @@ export async function validateConfigurationAtRuntime(
       );
     }
     if (result.data.valid) return { ok: true };
-    if (result.data.error.code === "source_adapter_version_mismatch") {
+    if (result.data.error.code === "bin_definition_version_mismatch") {
       return unavailable(result.data.error.message);
     }
     return {

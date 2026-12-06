@@ -44,6 +44,19 @@
       "inputs": [],
       "outputs": [],
       "tags": ["quality:light"]
+    },
+    "test:migrations": {
+      "inputs": [
+        "src/**",
+        "test/**",
+        "migrations/**",
+        "drizzle.config.ts",
+        "package.json",
+        "tsconfig.node.json"
+      ],
+      "outputs": [],
+      "cache": false,
+      "tags": ["quality:heavy"]
     }
   }
 }

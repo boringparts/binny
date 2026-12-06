@@ -2,19 +2,19 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  discoverSourceAdapterExtensionFields,
+  discoverBinExtensionFields,
   extractArchiveSummaryExtensions,
-  resolveSourceAdapterSummaryFields,
-  sourceAdapterManifestSchema,
-  sourceAdapterManifestStoredSchema,
+  resolveBinSummaryFields,
+  binDefinitionManifestSchema,
+  binDefinitionManifestStoredSchema,
 } from "@binny/contracts";
 import { connectDatabase, type CancellableQueryExecutor } from "@binny/db";
 
 import { createArchiveSearchOperation } from "./archive-search.ts";
-import { validateSourceAdapterExtensions } from "./bin-configuration.ts";
+import { validateBinDefinitionExtensions } from "./bin-configuration.ts";
 
 const baseManifest = {
-  id: "test.summary-adapter",
+  id: "test.summary-definition",
   version: "1.0.0",
   environment: {
     browser: { required: false, profileReuseAfterRestart: false },
@@ -63,7 +63,7 @@ const baseManifest = {
 
 void describe("archive search summary fields contract and core projection", () => {
   void it("validates searchSummaryFields on manifests and projects summaryFields in discovery", () => {
-    const valid = sourceAdapterManifestSchema.parse({
+    const valid = binDefinitionManifestSchema.parse({
       ...baseManifest,
       searchSummaryFields: ["postNumber", "topic.title", "tags"],
     });
@@ -73,16 +73,16 @@ void describe("archive search summary fields contract and core projection", () =
       "tags",
     ]);
 
-    const ajvError = validateSourceAdapterExtensions(valid, {
+    const ajvError = validateBinDefinitionExtensions(valid, {
       postNumber: 2,
       tags: ["help"],
       topic: { slug: "test-topic", title: "Topic Title" },
     });
     assert.equal(ajvError, undefined);
 
-    const discovery = discoverSourceAdapterExtensionFields({
-      sourceAdapterId: valid.id,
-      sourceAdapterVersion: valid.version,
+    const discovery = discoverBinExtensionFields({
+      binDefinitionId: valid.id,
+      binDefinitionVersion: valid.version,
       extensionsSchema: valid.extensionsSchema,
       searchSummaryFields: valid.searchSummaryFields,
     });
@@ -110,9 +110,9 @@ void describe("archive search summary fields contract and core projection", () =
       ],
     );
 
-    const legacyDiscovery = discoverSourceAdapterExtensionFields({
-      sourceAdapterId: valid.id,
-      sourceAdapterVersion: valid.version,
+    const legacyDiscovery = discoverBinExtensionFields({
+      binDefinitionId: valid.id,
+      binDefinitionVersion: valid.version,
       extensionsSchema: valid.extensionsSchema,
     });
     assert.deepEqual(legacyDiscovery.summaryFields, []);
@@ -124,7 +124,7 @@ void describe("archive search summary fields contract and core projection", () =
       ["media"],
       ["topic.missing"],
     ]) {
-      const checked = sourceAdapterManifestSchema.safeParse({
+      const checked = binDefinitionManifestSchema.safeParse({
         ...baseManifest,
         searchSummaryFields: invalidSummaryFields,
       });
@@ -135,12 +135,12 @@ void describe("archive search summary fields contract and core projection", () =
       );
     }
 
-    const legacyStored = sourceAdapterManifestStoredSchema.parse(baseManifest);
+    const legacyStored = binDefinitionManifestStoredSchema.parse(baseManifest);
     assert.equal(legacyStored.searchSummaryFields, undefined);
   });
 
   void it("extracts summary values along dotted paths and skips absent or null values", () => {
-    const summaryFields = resolveSourceAdapterSummaryFields({
+    const summaryFields = resolveBinSummaryFields({
       extensionsSchema: baseManifest.extensionsSchema,
       searchSummaryFields: ["postNumber", "topic.title", "tags"],
     });
@@ -193,13 +193,13 @@ void describe("archive search summary fields contract and core projection", () =
       "postgres://binny:binny@127.0.0.1:1/binny",
     );
     try {
-      const manifestWithSummary = sourceAdapterManifestSchema.parse({
+      const manifestWithSummary = binDefinitionManifestSchema.parse({
         ...baseManifest,
         searchSummaryFields: ["postNumber", "topic.title"],
       });
-      const manifestWithoutSummary = sourceAdapterManifestSchema.parse({
+      const manifestWithoutSummary = binDefinitionManifestSchema.parse({
         ...baseManifest,
-        id: "test.plain-adapter",
+        id: "test.plain-definition",
       });
       const itemId = "11111111-1111-4111-8111-111111111111";
       const secondItemId = "22222222-2222-4222-8222-222222222222";
@@ -207,7 +207,7 @@ void describe("archive search summary fields contract and core projection", () =
       const revTwo = "44444444-4444-4444-8444-444444444444";
       const revLegacy = "55555555-5555-4555-8555-555555555555";
 
-      let includeSummaryInAdapters = true;
+      let includeSummaryInBinDefinitions = true;
       const executeQuery: CancellableQueryExecutor = () => ({
         rows: Promise.resolve([
           {
@@ -278,7 +278,7 @@ void describe("archive search summary fields contract and core projection", () =
                 ],
               },
             ],
-            matchedBinAdapters: includeSummaryInAdapters
+            matchedBinDefinitions: includeSummaryInBinDefinitions
               ? {
                   "bin-a": manifestWithSummary,
                   "bin-b": manifestWithSummary,
@@ -316,7 +316,7 @@ void describe("archive search summary fields contract and core projection", () =
       });
       assert.equal("__extensions" in (firstResult.matches[0] ?? {}), false);
 
-      includeSummaryInAdapters = false;
+      includeSummaryInBinDefinitions = false;
       const withoutSummary = await searchArchive({ limit: 1 });
       assert.equal(withoutSummary.ok, true);
       if (!withoutSummary.ok) throw new Error("Expected search success.");

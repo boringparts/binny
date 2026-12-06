@@ -6,7 +6,7 @@ import {
   binIdSchema,
   binListSchema,
   binUpdateInputSchema,
-  discoverSourceAdapterExtensionFields,
+  discoverBinExtensionFields,
   type HumanSessionOperations,
   manualRunClaimInputSchema,
   manualRunCompleteInputSchema,
@@ -31,9 +31,9 @@ import {
   type ArchiveOperations,
   type BinConfiguration,
   type BinConfigurationOperations,
-  sourceAdapterActionDiscoverySchema,
-  sourceAdapterActionListSchema,
-  sourceAdapterActionNameSchema,
+  binActionDiscoverySchema,
+  binActionListSchema,
+  binActionNameSchema,
   type ManualRunOperations,
   type ManualRunListOperations,
   type RuntimeConnectionOperations,
@@ -102,7 +102,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
   function summarizeBin(configuration: BinConfiguration) {
     return binDetailsSchema.parse({
       id: configuration.id,
-      sourceAdapterId: configuration.sourceAdapter.id,
+      binDefinitionId: configuration.binDefinition.id,
       identityId: configuration.identityId,
       config: configuration.config,
       runtimeSleep: configuration.runtimeSleep,
@@ -200,7 +200,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
           const configuration = await withExecution(bin);
           return {
             id: configuration.id,
-            sourceAdapterId: configuration.sourceAdapter.id,
+            binDefinitionId: configuration.binDefinition.id,
             status: configuration.status,
             execution: { status: configuration.execution.status },
           };
@@ -233,9 +233,9 @@ function makeApp(operations: ApiOperations, productVersion: string) {
         if (!result.ok) return c.json({ error: result.error }, 404);
         return c.json(
           binConfigSchemaDiscoverySchema.parse({
-            sourceAdapterId: result.value.sourceAdapter.id,
-            sourceAdapterVersion: result.value.sourceAdapter.version,
-            configSchema: result.value.sourceAdapter.configSchema,
+            binDefinitionId: result.value.binDefinition.id,
+            binDefinitionVersion: result.value.binDefinition.version,
+            configSchema: result.value.binDefinition.configSchema,
           }),
           200,
         );
@@ -251,18 +251,18 @@ function makeApp(operations: ApiOperations, productVersion: string) {
       async (c) => {
         const result = await operations.bins.getBin(c.req.valid("param").binId);
         if (!result.ok) return c.json({ error: result.error }, 404);
-        const { sourceAdapter } = result.value;
+        const { binDefinition } = result.value;
         return c.json(
-          discoverSourceAdapterExtensionFields({
-            sourceAdapterId: sourceAdapter.id,
-            sourceAdapterVersion: sourceAdapter.version,
-            extensionsSchema: sourceAdapter.extensionsSchema,
-            ...(sourceAdapter.searchSummaryFields === undefined
+          discoverBinExtensionFields({
+            binDefinitionId: binDefinition.id,
+            binDefinitionVersion: binDefinition.version,
+            extensionsSchema: binDefinition.extensionsSchema,
+            ...(binDefinition.searchSummaryFields === undefined
               ? {}
-              : { searchSummaryFields: sourceAdapter.searchSummaryFields }),
-            ...(sourceAdapter.searchRelations === undefined
+              : { searchSummaryFields: binDefinition.searchSummaryFields }),
+            ...(binDefinition.searchRelations === undefined
               ? {}
-              : { searchRelations: sourceAdapter.searchRelations }),
+              : { searchRelations: binDefinition.searchRelations }),
           }),
           200,
         );
@@ -277,7 +277,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
       }),
       zValidator(
         "query",
-        z.object({ action: sourceAdapterActionNameSchema.optional() }).strict(),
+        z.object({ action: binActionNameSchema.optional() }).strict(),
         (result, c) => {
           if (!result.success)
             return c.json(validationFailure(result.error.issues), 400);
@@ -288,10 +288,10 @@ function makeApp(operations: ApiOperations, productVersion: string) {
         const result = await operations.bins.getBin(c.req.valid("param").binId);
         if (!result.ok) return c.json({ error: result.error }, 404);
         const { action } = c.req.valid("query");
-        const actions = result.value.sourceAdapter.actions;
+        const actions = result.value.binDefinition.actions;
         if (action === undefined) {
           return c.json(
-            sourceAdapterActionListSchema.parse({
+            binActionListSchema.parse({
               actions: Object.fromEntries(
                 Object.entries(actions).map(([name, declaration]) => [
                   name,
@@ -308,7 +308,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
             {
               error: {
                 code: "action_not_found" as const,
-                message: "The source adapter does not declare this action.",
+                message: "The bin definition does not declare this action.",
                 path: ["action" as const],
               },
             },
@@ -316,7 +316,7 @@ function makeApp(operations: ApiOperations, productVersion: string) {
           );
         }
         return c.json(
-          sourceAdapterActionDiscoverySchema.parse({
+          binActionDiscoverySchema.parse({
             actions: { [action]: declaration },
           }),
           200,

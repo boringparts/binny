@@ -104,8 +104,8 @@ type CapacityReport = {
 const binId = "binny-runs-one";
 const secondBinId = "binny-runs-two";
 const rssBinId = "binny-rss-one";
-const sourceAdapterId = "binny-runs.manual-run-fixture";
-const rssSourceAdapterId = "rss-atom";
+const binDefinitionId = "binny-runs.manual-run-fixture";
+const rssBinDefinitionId = "rss";
 const sourceBins = [binId, secondBinId] as const;
 const sourceNamespace = "capacity26";
 const wideNamespace = "capacity26-wide";
@@ -614,7 +614,7 @@ async function seedCapacity(
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: rssSourceAdapterId,
+        binDefinitionId: rssBinDefinitionId,
         field: "categories",
         limit: 100,
       },
@@ -990,7 +990,7 @@ async function runSearchMatrix(
 ): Promise<readonly QueryMeasurement[]> {
   const measurements: QueryMeasurement[] = [];
   const capacityExtensions: NonNullable<ArchiveSearchRequest["extensions"]> = {
-    sourceAdapterId,
+    binDefinitionId,
     filters: { labels: { op: "has", value: capacityLabel } },
   };
   const broadWindow = {
@@ -1107,7 +1107,7 @@ async function runSearchMatrix(
   measurements.push({
     name: "multi-bin one-day source-time window",
     requestShape:
-      "two same-adapter bins, sourcePublishedAt 2026-01-01 UTC, first 10 of " +
+      "two same-bin-definition bins, sourcePublishedAt 2026-01-01 UTC, first 10 of " +
       String(expectedFirstUtcDayItems) +
       " items",
     elapsedMilliseconds: performance.now() - multiSourceStartedAt,
@@ -1125,7 +1125,7 @@ async function runSearchMatrix(
     {
       bins: [...sourceBins],
       extensions: {
-        sourceAdapterId,
+        binDefinitionId,
         filters: {
           labels: { op: "has", value: capacityLabel },
           section: { op: "eq", value: sectionFor(7) },
@@ -1135,12 +1135,12 @@ async function runSearchMatrix(
       limit: 10,
       distribution: {
         by: "extension",
-        sourceAdapterId,
+        binDefinitionId,
         field: "section",
         limit: 10,
       },
     },
-    "same-adapter extension filter",
+    "same-bin-definition extension filter",
   );
   const extensionPage = extensionFilterRead.page;
   assertCapacityResults(extensionPage, Math.min(expectedSectionItemCount, 10));
@@ -1162,9 +1162,9 @@ async function runSearchMatrix(
   assert.equal(extensionPage.distribution.hasMore, false);
   assert.equal(extensionPage.snapshot.asOf, candidateFirst.snapshot.asOf);
   measurements.push({
-    name: "same-adapter section filter",
+    name: "same-bin-definition section filter",
     requestShape:
-      "two same-adapter bins, labels has capacity26 and section equals capacity-07",
+      "two same-bin-definition bins, labels has capacity26 and section equals capacity-07",
     elapsedMilliseconds: performance.now() - extensionStartedAt,
     status: 200,
     resultCount: extensionPage.results.length,
@@ -1222,7 +1222,7 @@ async function runSearchMatrix(
     limit: 1,
     distribution: {
       by: "extension",
-      sourceAdapterId,
+      binDefinitionId,
       field: "section",
       limit: 37,
     },
@@ -1273,7 +1273,7 @@ async function runSearchMatrix(
       ...distributionInput,
       distribution: {
         by: "extension",
-        sourceAdapterId,
+        binDefinitionId,
         field: "section",
         limit: distributionLimit,
         cursor,
@@ -1308,7 +1308,7 @@ async function runSearchMatrix(
   measurements.push({
     name: "complete section distribution",
     requestShape:
-      "two same-adapter bins, distribution-only section groups for every capacity item, page sizes 37 then 31 then remainder",
+      "two same-bin-definition bins, distribution-only section groups for every capacity item, page sizes 37 then 31 then remainder",
     elapsedMilliseconds: performance.now() - distributionStartedAt,
     status: 200,
     resultCount: 0,
@@ -1444,7 +1444,7 @@ async function runSearchMatrix(
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: rssSourceAdapterId,
+        binDefinitionId: rssBinDefinitionId,
         field: "categories",
         limit: 100,
       },

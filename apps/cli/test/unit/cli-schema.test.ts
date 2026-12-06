@@ -142,7 +142,7 @@ void describe("native offline CLI contract discovery", () => {
         }
         return Response.json({
           id: "rss-main",
-          sourceAdapterId: "rss",
+          binDefinitionId: "rss",
           identityId: "account-primary",
           config: { userAgent: "Binny E2E updated", key: "aaz" },
           runtimeSleep: { idleTimeoutSeconds: 0 },
@@ -188,7 +188,7 @@ void describe("native offline CLI contract discovery", () => {
         });
         return Response.json({
           id: "rss-main",
-          sourceAdapterId: "rss",
+          binDefinitionId: "rss",
           identityId: "account-primary",
           config: { userAgent: "Binny E2E updated", key: "aaz" },
           runtimeSleep: { idleTimeoutSeconds: 300 },

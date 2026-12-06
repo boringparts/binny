@@ -12,7 +12,7 @@ import { createRuntimeConnectionStore } from "./runtime-connection.ts";
 
 type MockBin = {
   id: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   config: unknown;
   status: "active" | "disabled";
   persistentState: unknown;
@@ -143,8 +143,8 @@ function createMockDatabase(options: {
   };
 }
 
-const mockSourceAdapter = {
-  id: "test.adapter",
+const mockBinDefinition = {
+  id: "test.definition",
   version: "1.0.0",
   configSchema: { type: "object" },
   extensionsSchema: { type: "object", additionalProperties: false },
@@ -173,7 +173,7 @@ void describe("runtime connection state endpoints", () => {
     const mock = createMockDatabase({
       initialBin: {
         id: "bin-1",
-        sourceAdapter: mockSourceAdapter,
+        binDefinition: mockBinDefinition,
         config: {},
         status: "active",
         persistentState: { syncCursor: "cursor-initial" },
@@ -189,7 +189,7 @@ void describe("runtime connection state endpoints", () => {
     const claimResult = await store.claimOwnership("bin-1", {
       runtimeId: "runtime-1",
       runtimeControlUrl: "http://127.0.0.1:8080",
-      sourceAdapter: mockSourceAdapter,
+      binDefinition: mockBinDefinition,
     });
     assert.equal(claimResult.ok, true);
     if (!claimResult.ok) return;
@@ -282,7 +282,7 @@ void describe("runtime connection state endpoints", () => {
     const mock = createMockDatabase({
       initialBin: {
         id: "bin-1",
-        sourceAdapter: mockSourceAdapter,
+        binDefinition: mockBinDefinition,
         config: {},
         status: "active",
         persistentState: { syncCursor: "cursor-1" },
@@ -305,7 +305,7 @@ void describe("runtime connection state endpoints", () => {
     const claimResult = await store.claimOwnership("bin-1", {
       runtimeId: "runtime-2",
       runtimeControlUrl: "http://127.0.0.1:8081",
-      sourceAdapter: mockSourceAdapter,
+      binDefinition: mockBinDefinition,
     });
     assert.equal(claimResult.ok, true);
     if (!claimResult.ok) return;
@@ -359,7 +359,7 @@ void describe("runtime connection state endpoints", () => {
       const claimResult = await store.claimOwnership("bin-unreachable", {
         runtimeId: "runtime-unreachable",
         runtimeControlUrl: "http://misconfigured-runtime:8080",
-        sourceAdapter: mockSourceAdapter,
+        binDefinition: mockBinDefinition,
       });
       assert.equal(claimResult.ok, false);
       if (!claimResult.ok) {

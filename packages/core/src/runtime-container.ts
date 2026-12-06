@@ -3,8 +3,8 @@ import {
   type RuntimeEnvironment,
   type RuntimeExecution,
   type RuntimeWakeError,
-  type SourceAdapterManifest,
-  sourceAdapterManifestStoredSchema,
+  type BinManifest,
+  binDefinitionManifestStoredSchema,
 } from "@binny/contracts";
 import {
   binConfigurations,
@@ -142,26 +142,24 @@ export function parseContainerWakeError(
 
 export function readEffectiveIdleTimeoutSeconds(bin: {
   readonly runtimeSleepIdleTimeoutSeconds: number | null;
-  readonly sourceAdapter?: unknown;
+  readonly binDefinition?: unknown;
 }): number | null {
   if (bin.runtimeSleepIdleTimeoutSeconds === null) return null;
-  if (bin.sourceAdapter !== undefined) {
-    const parsed = sourceAdapterManifestStoredSchema.safeParse(
-      bin.sourceAdapter,
+  if (bin.binDefinition !== undefined) {
+    const parsed = binDefinitionManifestStoredSchema.safeParse(
+      bin.binDefinition,
     );
-    if (parsed.success && !canAdapterAutoSleep(parsed.data)) {
+    if (parsed.success && !canBinDefinitionAutoSleep(parsed.data)) {
       return null;
     }
   }
   return bin.runtimeSleepIdleTimeoutSeconds;
 }
 
-export function canAdapterAutoSleep(
-  sourceAdapter: SourceAdapterManifest,
-): boolean {
+export function canBinDefinitionAutoSleep(binDefinition: BinManifest): boolean {
   return (
-    !sourceAdapter.environment.browser.required ||
-    sourceAdapter.environment.browser.profileReuseAfterRestart
+    !binDefinition.environment.browser.required ||
+    binDefinition.environment.browser.profileReuseAfterRestart
   );
 }
 
@@ -515,7 +513,7 @@ export function createRuntimeContainerCoordinator(
       const [bin] = await transaction
         .select({
           id: binConfigurations.id,
-          sourceAdapter: binConfigurations.sourceAdapter,
+          binDefinition: binConfigurations.binDefinition,
           runtimeSleepIdleTimeoutSeconds:
             binConfigurations.runtimeSleepIdleTimeoutSeconds,
         })
@@ -1310,7 +1308,7 @@ export function createRuntimeContainerCoordinator(
         if (inspected.status === "running") {
           const [bin] = await database
             .select({
-              sourceAdapter: binConfigurations.sourceAdapter,
+              binDefinition: binConfigurations.binDefinition,
               runtimeSleepIdleTimeoutSeconds:
                 binConfigurations.runtimeSleepIdleTimeoutSeconds,
             })
@@ -1399,7 +1397,7 @@ export function createRuntimeContainerCoordinator(
         const [bin] = await database
           .select({
             id: binConfigurations.id,
-            sourceAdapter: binConfigurations.sourceAdapter,
+            binDefinition: binConfigurations.binDefinition,
             runtimeSleepIdleTimeoutSeconds:
               binConfigurations.runtimeSleepIdleTimeoutSeconds,
           })
@@ -1628,7 +1626,7 @@ export function createRuntimeContainerCoordinator(
       }
       const [bin] = await database
         .select({
-          sourceAdapter: binConfigurations.sourceAdapter,
+          binDefinition: binConfigurations.binDefinition,
           runtimeSleepIdleTimeoutSeconds:
             binConfigurations.runtimeSleepIdleTimeoutSeconds,
         })
@@ -1693,7 +1691,7 @@ export function createRuntimeContainerCoordinator(
         }
         const [bin] = await database
           .select({
-            sourceAdapter: binConfigurations.sourceAdapter,
+            binDefinition: binConfigurations.binDefinition,
             runtimeSleepIdleTimeoutSeconds:
               binConfigurations.runtimeSleepIdleTimeoutSeconds,
           })

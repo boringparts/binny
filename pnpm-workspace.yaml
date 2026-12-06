@@ -15,7 +15,7 @@ allowBuilds:
 packages:
   - apps/*
   - packages/*
-  - source-adapters/*
+  - bins/*
 catalog:
   "@boringparts/cli-contract": 0.7.0
   "@changesets/cli": 3.0.3

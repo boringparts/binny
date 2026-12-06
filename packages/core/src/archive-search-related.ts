@@ -3,7 +3,7 @@ import {
   type ArchiveResourceAvailability,
   type ArchiveSearchRelatedMatch,
   type ArchiveSearchRelatedRevision,
-  type SourceAdapterSearchRelation,
+  type BinSearchRelation,
 } from "@binny/contracts";
 import {
   archiveCommits,
@@ -299,7 +299,7 @@ async function queryLatestRelationGaps(
 }
 
 /**
- * Resolve adapter-declared related item revisions for every matched view on
+ * Resolve bin-definition-declared related item revisions for every matched view on
  * the current search page at the fixed snapshot cut `asOf`, deduplicating
  * readable revisions by `revisionId` across the page.
  */
@@ -309,7 +309,7 @@ export async function resolveSearchRelatedItems(input: {
   readonly resourceStorage: ArchiveSearchResourceInspector;
   readonly signal: AbortSignal | undefined;
   readonly asOf: bigint;
-  readonly requestedRelations: ReadonlyMap<string, SourceAdapterSearchRelation>;
+  readonly requestedRelations: ReadonlyMap<string, BinSearchRelation>;
   readonly results: readonly SearchResultInput[];
 }): Promise<{
   readonly results: readonly SearchResultInput[];

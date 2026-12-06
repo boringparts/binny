@@ -280,7 +280,7 @@ export async function readCommit(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
     })
@@ -359,7 +359,7 @@ export async function readCommit(
     archiveSeq: commit.archiveSequence.toString(),
     binId: commit.binId,
     ...optionalText("runId", commit.runId),
-    ...optionalText("sourceAdapterVersion", commit.sourceAdapterVersion),
+    ...optionalText("binDefinitionVersion", commit.binDefinitionVersion),
     observedAt: isoTimestamp(commit.observedAt),
     recordedAt: isoTimestamp(commit.recordedAt),
     items: items.map((item) => ({
@@ -502,7 +502,7 @@ async function readItem(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
       revisionId: archiveObservations.revisionId,
@@ -541,7 +541,7 @@ async function readItem(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
       revisionId: archiveObservations.revisionId,
@@ -587,7 +587,7 @@ async function readItem(
         observedAt: isoTimestamp(row.observedAt),
         recordedAt: isoTimestamp(row.recordedAt),
         ...optionalText("runId", row.runId),
-        ...optionalText("sourceAdapterVersion", row.sourceAdapterVersion),
+        ...optionalText("binDefinitionVersion", row.binDefinitionVersion),
         state: row.stateData,
         ...optionalDiagnostics(row.diagnostics),
       })),
@@ -605,7 +605,7 @@ async function readItem(
         observedAt: isoTimestamp(row.observedAt),
         recordedAt: isoTimestamp(row.recordedAt),
         ...optionalText("runId", row.runId),
-        ...optionalText("sourceAdapterVersion", row.sourceAdapterVersion),
+        ...optionalText("binDefinitionVersion", row.binDefinitionVersion),
         ...optionalDiagnostics(row.diagnostics),
       })),
     }),
@@ -717,7 +717,7 @@ async function readTimelinePage(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
       itemId: nullableColumn(archiveObservations.itemId, "itemId"),
@@ -771,7 +771,7 @@ async function readTimelinePage(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
       itemId: nullColumn(archiveItems.itemId, "itemId"),
@@ -842,7 +842,7 @@ async function readTimelinePage(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
       itemId: nullableColumn(archiveItemObservationGaps.itemId, "itemId"),
@@ -892,7 +892,7 @@ async function readTimelinePage(
       archiveSequence: archiveCommits.archiveSequence,
       binId: archiveCommits.binId,
       runId: archiveCommits.runId,
-      sourceAdapterVersion: archiveCommits.sourceAdapterVersion,
+      binDefinitionVersion: archiveCommits.binDefinitionVersion,
       observedAt: archiveCommits.observedAt,
       recordedAt: archiveCommits.recordedAt,
       itemId: nullColumn(archiveItems.itemId, "itemId"),
@@ -990,7 +990,7 @@ async function readTimelinePage(
           ordinal: row.ordinal,
           binId: row.binId,
           ...optionalText("runId", row.runId),
-          ...optionalText("sourceAdapterVersion", row.sourceAdapterVersion),
+          ...optionalText("binDefinitionVersion", row.binDefinitionVersion),
           observedAt: isoTimestamp(row.observedAt),
           recordedAt: isoTimestamp(row.recordedAt),
         };
@@ -1138,9 +1138,9 @@ async function readRelationsPage(
         "relationRecordedAt",
       ),
       relationRunId: nullableColumn(gapCommit.runId, "relationRunId"),
-      relationSourceAdapterVersion: nullableColumn(
-        gapCommit.sourceAdapterVersion,
-        "relationSourceAdapterVersion",
+      relationBinDefinitionVersion: nullableColumn(
+        gapCommit.binDefinitionVersion,
+        "relationBinDefinitionVersion",
       ),
     })
     .from(gap)
@@ -1206,9 +1206,9 @@ async function readRelationsPage(
         "relationRecordedAt",
       ),
       relationRunId: nullableColumn(latest.runId, "relationRunId"),
-      relationSourceAdapterVersion: nullableColumn(
-        latest.sourceAdapterVersion,
-        "relationSourceAdapterVersion",
+      relationBinDefinitionVersion: nullableColumn(
+        latest.binDefinitionVersion,
+        "relationBinDefinitionVersion",
       ),
     })
     .from(archiveRelations)
@@ -1333,8 +1333,8 @@ async function readRelationsPage(
         recordedAt: isoTimestamp(relationRecordedAt),
         ...optionalText("runId", row.relationRunId),
         ...optionalText(
-          "sourceAdapterVersion",
-          row.relationSourceAdapterVersion,
+          "binDefinitionVersion",
+          row.relationBinDefinitionVersion,
         ),
       };
     };

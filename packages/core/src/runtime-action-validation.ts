@@ -7,9 +7,9 @@ import {
   runtimeActionParametersValidationResultSchema,
   runtimeControlUrlSchema,
   runtimeHeartbeatTimeoutMs,
-  sourceAdapterManifestStoredSchema,
+  binDefinitionManifestStoredSchema,
   type JsonObject,
-  type SourceAdapterManifest,
+  type BinManifest,
 } from "@binny/contracts";
 import {
   binConfigurations,
@@ -41,12 +41,12 @@ export type RuntimeActionValidationResult =
 type ActionInputSnapshot = {
   readonly binId: string;
   readonly identityId: string;
-  readonly sourceAdapter: unknown;
+  readonly binDefinition: unknown;
   readonly config: unknown;
   readonly configNativeValid: boolean;
   readonly status: "active" | "disabled";
   readonly runtimeId: string | null;
-  readonly runtimeSourceAdapter: unknown;
+  readonly runtimeBinDefinition: unknown;
   readonly runtimeControlUrl: string | null;
   readonly protocolVersion: number | null;
   readonly ownerState: "confirmed" | "unconfirmed" | null;
@@ -93,7 +93,7 @@ function unavailable(message: string): RuntimeActionValidationResult {
 /** Asks the current runtime to parse raw action parameters with the SDK declaration. */
 export async function validateActionParametersAtRuntime(
   controlUrl: string,
-  sourceAdapter: SourceAdapterManifest,
+  binDefinition: BinManifest,
   action: string,
   params: JsonObject,
 ): Promise<RuntimeActionValidationResult> {
@@ -102,8 +102,8 @@ export async function validateActionParametersAtRuntime(
     return unavailable("The runtime did not provide a usable control address.");
 
   const checkedInput = runtimeActionParametersValidationInputSchema.safeParse({
-    sourceAdapterId: sourceAdapter.id,
-    sourceAdapterVersion: sourceAdapter.version,
+    binDefinitionId: binDefinition.id,
+    binDefinitionVersion: binDefinition.version,
     action,
     params,
   });
@@ -145,7 +145,7 @@ export async function validateActionParametersAtRuntime(
             "The runtime returned a mismatched action parameter validation status.",
           );
     }
-    if (result.data.error.code === "source_adapter_version_mismatch") {
+    if (result.data.error.code === "bin_definition_version_mismatch") {
       return response.status === 409
         ? unavailable(result.data.error.message)
         : unavailable(
@@ -188,12 +188,12 @@ async function selectActionInputSnapshot(
     .select({
       binId: binConfigurations.id,
       identityId: binConfigurations.identityId,
-      sourceAdapter: binConfigurations.sourceAdapter,
+      binDefinition: binConfigurations.binDefinition,
       config: binConfigurations.config,
       configNativeValid: binConfigurations.configNativeValid,
       status: binConfigurations.status,
       runtimeId: runtimeConnections.runtimeId,
-      runtimeSourceAdapter: runtimeConnections.sourceAdapter,
+      runtimeBinDefinition: runtimeConnections.binDefinition,
       runtimeControlUrl: runtimeConnections.runtimeControlUrl,
       protocolVersion: runtimeConnections.protocolVersion,
       ownerState: runtimeConnections.ownerState,
@@ -309,12 +309,12 @@ export async function preflightActionInput(
     );
   }
 
-  const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-    snapshot.sourceAdapter,
+  const binDefinition = binDefinitionManifestStoredSchema.parse(
+    snapshot.binDefinition,
   );
   const native = await validateActionParametersAtRuntime(
     snapshot.runtimeControlUrl,
-    sourceAdapter,
+    binDefinition,
     action,
     jsonObjectSchema.parse(params),
   );
@@ -353,12 +353,12 @@ export async function actionInputSnapshotStillCurrent(
     {
       binId: previous.binId,
       identityId: previous.identityId,
-      sourceAdapter: previous.sourceAdapter,
+      binDefinition: previous.binDefinition,
       config: previous.config,
       configNativeValid: previous.configNativeValid,
       status: previous.status,
       runtimeId: previous.runtimeId,
-      runtimeSourceAdapter: previous.runtimeSourceAdapter,
+      runtimeBinDefinition: previous.runtimeBinDefinition,
       runtimeControlUrl: previous.runtimeControlUrl,
       protocolVersion: previous.protocolVersion,
       ownerState: previous.ownerState,
@@ -368,12 +368,12 @@ export async function actionInputSnapshotStillCurrent(
     {
       binId: current.binId,
       identityId: current.identityId,
-      sourceAdapter: current.sourceAdapter,
+      binDefinition: current.binDefinition,
       config: current.config,
       configNativeValid: current.configNativeValid,
       status: current.status,
       runtimeId: current.runtimeId,
-      runtimeSourceAdapter: current.runtimeSourceAdapter,
+      runtimeBinDefinition: current.runtimeBinDefinition,
       runtimeControlUrl: current.runtimeControlUrl,
       protocolVersion: current.protocolVersion,
       ownerState: current.ownerState,

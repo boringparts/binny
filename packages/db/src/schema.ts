@@ -67,7 +67,7 @@ export const binConfigurations = pgTable(
   "bin_configurations",
   {
     id: text("id").primaryKey(),
-    sourceAdapter: jsonb("source_adapter").notNull(),
+    binDefinition: jsonb("bin_definition").notNull(),
     identityId: text("identity_id").notNull(),
     config: jsonb("config").notNull(),
     configNativeValid: boolean("config_native_valid").notNull().default(true),
@@ -106,7 +106,7 @@ export const runtimeConnections = pgTable(
       .primaryKey()
       .references(() => binConfigurations.id, { onDelete: "cascade" }),
     runtimeId: text("runtime_id").notNull(),
-    sourceAdapter: jsonb("source_adapter").notNull(),
+    binDefinition: jsonb("bin_definition").notNull(),
     environment: jsonb("environment").notNull(),
     sourceStateSnapshot: jsonb("source_state_snapshot"),
     lastHeartbeatAt: timestamp("last_heartbeat_at", {
@@ -350,7 +350,7 @@ export const archiveCommits = pgTable(
     // Keep the bin ID in the archive after its configuration is removed.
     binId: text("bin_id").notNull(),
     runId: text("run_id"),
-    sourceAdapterVersion: text("source_adapter_version"),
+    binDefinitionVersion: text("bin_definition_version"),
     observedAt: timestamp("observed_at", {
       withTimezone: true,
       mode: "date",
@@ -630,9 +630,9 @@ export const manualRuns = pgTable(
     runId: uuid("run_id").primaryKey(),
     binId: text("bin_id").notNull(),
     identityId: text("identity_id").notNull(),
-    sourceAdapterSnapshot: jsonb("source_adapter_snapshot").notNull(),
-    sourceAdapterId: text("source_adapter_id").notNull(),
-    sourceAdapterVersion: text("source_adapter_version").notNull(),
+    binDefinitionSnapshot: jsonb("bin_definition_snapshot").notNull(),
+    binDefinitionId: text("bin_definition_id").notNull(),
+    binDefinitionVersion: text("bin_definition_version").notNull(),
     action: text("action").notNull(),
     params: jsonb("params").notNull(),
     configSnapshot: jsonb("config_snapshot").notNull(),

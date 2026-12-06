@@ -218,7 +218,7 @@ function readBinForRun(transaction: Transaction, binId: string) {
   return transaction
     .select({
       id: binConfigurations.id,
-      sourceAdapter: binConfigurations.sourceAdapter,
+      binDefinition: binConfigurations.binDefinition,
       identityId: binConfigurations.identityId,
       config: binConfigurations.config,
       configNativeValid: binConfigurations.configNativeValid,

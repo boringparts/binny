@@ -1,9 +1,6 @@
 import * as z from "zod";
 
-import {
-  binIdSchema,
-  sourceAdapterActionNameSchema,
-} from "./bin-configuration.ts";
+import { binIdSchema, binActionNameSchema } from "./bin-configuration.ts";
 import {
   manualRunSchema,
   manualRunStatusSchema,
@@ -21,7 +18,7 @@ export const manualRunListQuerySchema = withPostgresJsonSchemaProjection(
   z
     .object({
       binId: binIdSchema.optional(),
-      action: sourceAdapterActionNameSchema.optional(),
+      action: binActionNameSchema.optional(),
       status: manualRunStatusSchema.optional(),
       createdFrom: timestampSchema.optional(),
       createdBefore: timestampSchema.optional(),
@@ -128,7 +125,7 @@ export const manualRunListPageSchema = withPostgresJsonSchemaProjection(
 const manualRunListCursorFilterSchema = z
   .object({
     binId: binIdSchema.optional(),
-    action: sourceAdapterActionNameSchema.optional(),
+    action: binActionNameSchema.optional(),
     status: manualRunStatusSchema.optional(),
     createdFrom: timestampSchema.optional(),
     createdBefore: timestampSchema.optional(),

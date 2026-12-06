@@ -11,7 +11,7 @@ import {
   type BakeComposeContexts,
 } from "@binny/tooling-config/bake-compose-contexts";
 
-import { assertBinActionDeclarations } from "./binny-cli-adapter-discovery.ts";
+import { assertBinActionDeclarations } from "./binny-cli-bin-discovery.ts";
 import { copyImageBuildContext } from "./binny-image-update-context.ts";
 
 type ProcessResult = {
@@ -27,8 +27,8 @@ type CliWire<T> = {
 };
 
 type BinConfigSchemaDiscovery = {
-  readonly sourceAdapterId: string;
-  readonly sourceAdapterVersion: string;
+  readonly binDefinitionId: string;
+  readonly binDefinitionVersion: string;
   readonly configSchema: Record<string, unknown>;
 };
 
@@ -287,7 +287,7 @@ async function waitForCliStatus(
 
 async function waitForBinRegistration(
   binId: string,
-  expectedSourceAdapter: Record<string, unknown>,
+  expectedBinDefinition: Record<string, unknown>,
 ): Promise<void> {
   const deadline = Date.now() + 25_000;
   let lastResult = "No query has completed.";
@@ -296,12 +296,12 @@ async function waitForBinRegistration(
     if (result.code === 0) {
       const bin = cliData<{
         readonly id: string;
-        readonly sourceAdapterId: string;
+        readonly binDefinitionId: string;
         readonly identityId: string;
         readonly config: Record<string, unknown>;
         readonly execution: RuntimeStatus;
       }>(result, "found");
-      if (bin.sourceAdapterId === expectedSourceAdapter.id) {
+      if (bin.binDefinitionId === expectedBinDefinition.id) {
         const schemaResult = await cli(["bin", "config-schema", binId]);
         if (schemaResult.code === 0) {
           const declaration = cliData<BinConfigSchemaDiscovery>(
@@ -309,17 +309,17 @@ async function waitForBinRegistration(
             "discovered",
           );
           if (
-            declaration.sourceAdapterId === expectedSourceAdapter.id &&
-            declaration.sourceAdapterVersion === expectedSourceAdapter.version
+            declaration.binDefinitionId === expectedBinDefinition.id &&
+            declaration.binDefinitionVersion === expectedBinDefinition.version
           ) {
             assert.deepEqual(
               declaration.configSchema,
-              expectedSourceAdapter.configSchema,
+              expectedBinDefinition.configSchema,
             );
             await assertBinActionDeclarations(
               cli,
               binId,
-              expectedSourceAdapter,
+              expectedBinDefinition,
             );
             assert.equal(bin.id, binId);
             assert.equal(bin.identityId, binId);
@@ -474,21 +474,21 @@ async function buildRuntimeImages(): Promise<string> {
     path.join(tmpdir(), `${projectName}-build-context-`),
   );
   await copyImageBuildContext(repositoryRoot, imageBuildContextDirectory);
-  // Build both adapters in one Turbo graph so their shared base is built once.
+  // Build both bin definitions in one Turbo graph so their shared base is built once.
   const build = await run(
     "pnpm",
     [
       "exec",
       "turbo",
       "run",
-      "@binny/source-adapter-runtime#image:build:protocol-fixture",
-      "@binny/source-adapter-lightweight-resource-fixture#image:build",
+      "@binny/runtime#image:build:protocol-fixture",
+      "@binny/bin-lightweight-resource-fixture#image:build",
     ],
     { env: { BINNY_IMAGE_BUILD_CONTEXT: imageBuildContextDirectory } },
   );
   assert.equal(build.code, 0, build.stdout + build.stderr);
 
-  const baseImage = "binny/source-adapter-runtime:lightweight-v1";
+  const baseImage = "binny/runtime:lightweight-v1";
   const layers = await run("docker", [
     "image",
     "inspect",
@@ -499,18 +499,18 @@ async function buildRuntimeImages(): Promise<string> {
     resourceImage,
   ]);
   assert.equal(layers.code, 0, layers.stderr);
-  const [baseLayers, ...adapterLayers] = layers.stdout
+  const [baseLayers, ...binLayers] = layers.stdout
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line) as string[]);
   assert.ok(baseLayers !== undefined && baseLayers.length > 0);
-  assert.equal(adapterLayers.length, 2);
-  for (const imageLayers of adapterLayers) {
+  assert.equal(binLayers.length, 2);
+  for (const imageLayers of binLayers) {
     assert.ok(imageLayers.length > baseLayers.length);
     assert.deepEqual(
       imageLayers.slice(0, baseLayers.length),
       baseLayers,
-      "Both adapter images must extend the same lightweight runtime base.",
+      "Both bin images must extend the same lightweight runtime base.",
     );
   }
   return await dockerImageId(baseImage);
@@ -540,24 +540,24 @@ try {
   assert.deepEqual(runtimeOneManifest, runtimeTwoManifest);
   assert.equal(resourceManifest.protocolVersion, 10);
   assert.equal(runtimeOneManifest.protocolVersion, 10);
-  const sourceAdapter = runtimeOneManifest.sourceAdapter;
-  assert.ok(typeof sourceAdapter === "object" && sourceAdapter !== null);
-  const sourceAdapterRecord = sourceAdapter as Record<string, unknown>;
-  const resourceSourceAdapter = resourceManifest.sourceAdapter;
+  const binDefinition = runtimeOneManifest.binDefinition;
+  assert.ok(typeof binDefinition === "object" && binDefinition !== null);
+  const binDefinitionRecord = binDefinition as Record<string, unknown>;
+  const resourceBinDefinition = resourceManifest.binDefinition;
   assert.ok(
-    typeof resourceSourceAdapter === "object" && resourceSourceAdapter !== null,
+    typeof resourceBinDefinition === "object" && resourceBinDefinition !== null,
   );
-  const resourceSourceAdapterRecord = resourceSourceAdapter as Record<
+  const resourceBinDefinitionRecord = resourceBinDefinition as Record<
     string,
     unknown
   >;
 
   await Promise.all([
-    waitForBinRegistration("binny-runtime-one", sourceAdapterRecord),
-    waitForBinRegistration("binny-runtime-two", sourceAdapterRecord),
+    waitForBinRegistration("binny-runtime-one", binDefinitionRecord),
+    waitForBinRegistration("binny-runtime-two", binDefinitionRecord),
     waitForBinRegistration(
       "binny-runtime-resource",
-      resourceSourceAdapterRecord,
+      resourceBinDefinitionRecord,
     ),
   ]);
   await Promise.all([
@@ -630,8 +630,8 @@ try {
   assert.equal(resourceRun.status, "completed");
   assert.deepEqual(resourceRun.result?.output, {
     feedTitle: "Packaged Test Feed",
-    itemTitle: "Adapter-Owned Resource",
-    bodyText: "Parsed from the adapter-owned resource file.",
+    itemTitle: "Bin-Owned Resource",
+    bodyText: "Parsed from the bin-definition-owned resource file.",
   });
   const resourceCommit = resourceRun.result?.commits[0];
   assert.ok(resourceCommit !== undefined);
@@ -659,10 +659,10 @@ try {
     ({ binId }) => binId === "binny-runtime-resource",
   );
   assert.ok(resourceView !== undefined);
-  assert.equal(resourceView.state.title, "Adapter-Owned Resource");
+  assert.equal(resourceView.state.title, "Bin-Owned Resource");
   assert.equal(
     resourceView.state.body?.text,
-    "Parsed from the adapter-owned resource file.",
+    "Parsed from the bin-definition-owned resource file.",
   );
   const currentBin = cliData<{
     readonly execution: RuntimeStatus;
@@ -788,13 +788,13 @@ try {
   assert.deepEqual(persistedOne.config, { section: "one" });
   assert.deepEqual(persistedTwo.config, { section: "two" });
   assert.equal(
-    await dockerImageId("binny/source-adapter-runtime:lightweight-v1"),
+    await dockerImageId("binny/runtime:lightweight-v1"),
     lightweightBaseImageId,
-    "The adapter action must leave the runtime base image unchanged.",
+    "The bin action must leave the runtime base image unchanged.",
   );
 
   process.stdout.write(
-    "Official lightweight images, adapter-owned dependency and resource action, PostgreSQL, dual bins, capability errors, heartbeat reconnection, CLI state, and server restart persistence passed.\n",
+    "Official lightweight images, bin-definition-owned dependency and resource action, PostgreSQL, dual bins, capability errors, heartbeat reconnection, CLI state, and server restart persistence passed.\n",
   );
 } finally {
   await run("docker", [

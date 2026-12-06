@@ -24,8 +24,8 @@ import {
   type RuntimeContainerDriver,
 } from "./runtime-container.ts";
 
-const lightweightAdapter = {
-  id: "rss-atom",
+const lightweightBinDefinition = {
+  id: "rss",
   version: "1.0.0",
   configSchema: { type: "object", properties: {}, additionalProperties: false },
   extensionsSchema: { type: "object", additionalProperties: false },
@@ -51,7 +51,7 @@ const lightweightAdapter = {
 
 type BinRow = {
   id: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   identityId: string;
   config: Record<string, unknown>;
   configNativeValid: boolean;
@@ -67,7 +67,7 @@ type BinRow = {
 type ConnectionRow = {
   binId: string;
   runtimeId: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   environment: unknown;
   sourceStateSnapshot: unknown;
   lastHeartbeatAt: Date;
@@ -252,18 +252,18 @@ function createFakeDatabase(initial: {
             ? [bins.get(binId)!]
             : []
           : [...bins.values()];
-      if (keys.includes("configuredSourceAdapter")) {
+      if (keys.includes("configuredBinDefinition")) {
         return selectedBins.map((bin) => {
           const conn = connections.get(bin.id);
           const container = containers.get(bin.id);
           return {
             binId: bin.id,
-            configuredSourceAdapter: bin.sourceAdapter,
+            configuredBinDefinition: bin.binDefinition,
             config: bin.config,
             configNativeValid: bin.configNativeValid,
             runtimeSleepIdleTimeoutSeconds: bin.runtimeSleepIdleTimeoutSeconds,
             runtimeId: conn?.runtimeId ?? null,
-            runtimeSourceAdapter: conn?.sourceAdapter ?? null,
+            runtimeBinDefinition: conn?.binDefinition ?? null,
             environment: conn?.environment ?? null,
             lastHeartbeatAt: conn?.lastHeartbeatAt ?? null,
             disconnected: conn?.disconnected ?? null,
@@ -277,16 +277,16 @@ function createFakeDatabase(initial: {
           };
         });
       }
-      if (keys.includes("runtimeSourceAdapter")) {
+      if (keys.includes("runtimeBinDefinition")) {
         return selectedBins.map((bin) => {
           const conn = connections.get(bin.id);
           return {
             id: bin.id,
-            sourceAdapter: bin.sourceAdapter,
+            binDefinition: bin.binDefinition,
             config: bin.config,
             configNativeValid: bin.configNativeValid,
             runtimeId: conn?.runtimeId ?? null,
-            runtimeSourceAdapter: conn?.sourceAdapter ?? null,
+            runtimeBinDefinition: conn?.binDefinition ?? null,
             runtimeControlUrl: conn?.runtimeControlUrl ?? null,
             protocolVersion: conn?.protocolVersion ?? null,
             ownerGeneration: conn?.ownerGeneration ?? null,
@@ -454,7 +454,7 @@ function createFakeDatabase(initial: {
             const created: ConnectionRow = {
               binId,
               runtimeId: String(values.runtimeId),
-              sourceAdapter: values.sourceAdapter,
+              binDefinition: values.binDefinition,
               environment: values.environment,
               sourceStateSnapshot: values.sourceStateSnapshot ?? null,
               lastHeartbeatAt: new Date(),
@@ -612,7 +612,7 @@ function makeLightweightBin(
   const now = new Date();
   return {
     id: binId,
-    sourceAdapter: lightweightAdapter,
+    binDefinition: lightweightBinDefinition,
     identityId: binId,
     config: {},
     configNativeValid: true,
@@ -633,7 +633,7 @@ function makeOnlineConnection(
   return {
     binId,
     runtimeId,
-    sourceAdapter: lightweightAdapter,
+    binDefinition: lightweightBinDefinition,
     environment: {
       kind: "lightweight",
       browser: {
@@ -1990,15 +1990,15 @@ void describe("runtime container coordinator", () => {
   });
 
   void it("reads migrated runtimeSleep policies consistently for lightweight, custom/resident reusable browser, and non-reusable browser bins", async () => {
-    const reusableBrowserAdapter = {
-      ...lightweightAdapter,
+    const reusableBrowserBinDefinition = {
+      ...lightweightBinDefinition,
       id: "browser.reusable",
       environment: {
         browser: { required: true, profileReuseAfterRestart: true },
       },
     };
-    const nonReusableBrowserAdapter = {
-      ...lightweightAdapter,
+    const nonReusableBrowserBinDefinition = {
+      ...lightweightBinDefinition,
       id: "browser.ephemeral",
       environment: {
         browser: {
@@ -2014,15 +2014,15 @@ void describe("runtime container coordinator", () => {
         makeLightweightBin("bin-mig-lightweight", 300),
         {
           ...makeLightweightBin("bin-mig-browser-custom", 45),
-          sourceAdapter: reusableBrowserAdapter,
+          binDefinition: reusableBrowserBinDefinition,
         },
         {
           ...makeLightweightBin("bin-mig-browser-resident", null),
-          sourceAdapter: reusableBrowserAdapter,
+          binDefinition: reusableBrowserBinDefinition,
         },
         {
           ...makeLightweightBin("bin-mig-browser-nonreusable", 300),
-          sourceAdapter: nonReusableBrowserAdapter,
+          binDefinition: nonReusableBrowserBinDefinition,
         },
       ],
     });
@@ -2116,10 +2116,10 @@ void describe("runtime container coordinator", () => {
     }
   });
 
-  void it("flags leftover top-level and per-feed githubApiBaseUrl on rss-atom 1.0.2 -> 2.0.0 manifest-update with exact paths and preserves valid configs", async () => {
+  void it("flags leftover top-level and per-feed githubApiBaseUrl on rss 1.0.2 -> 2.0.0 manifest-update with exact paths and preserves valid configs", async () => {
     const rssV1Manifest = {
-      ...lightweightAdapter,
-      id: "rss-atom",
+      ...lightweightBinDefinition,
+      id: "rss",
       version: "1.0.2",
       configSchema: {
         type: "object",
@@ -2145,8 +2145,8 @@ void describe("runtime container coordinator", () => {
       },
     };
     const rssV2Manifest = {
-      ...lightweightAdapter,
-      id: "rss-atom",
+      ...lightweightBinDefinition,
+      id: "rss",
       version: "2.0.0",
       configSchema: {
         type: "object",
@@ -2225,7 +2225,7 @@ void describe("runtime container coordinator", () => {
         bins: [
           {
             ...makeLightweightBin("bin-rss-clean", 300),
-            sourceAdapter: rssV1Manifest,
+            binDefinition: rssV1Manifest,
             config: {
               feeds: [
                 {
@@ -2237,7 +2237,7 @@ void describe("runtime container coordinator", () => {
           },
           {
             ...makeLightweightBin("bin-rss-top-legacy", 300),
-            sourceAdapter: rssV1Manifest,
+            binDefinition: rssV1Manifest,
             config: {
               feeds: [{ id: "main", url: "https://example.org/feed.xml" }],
               githubApiBaseUrl: "https://api.github.com",
@@ -2245,7 +2245,7 @@ void describe("runtime container coordinator", () => {
           },
           {
             ...makeLightweightBin("bin-rss-feed-legacy", 300),
-            sourceAdapter: rssV1Manifest,
+            binDefinition: rssV1Manifest,
             config: {
               feeds: [
                 {
@@ -2260,17 +2260,17 @@ void describe("runtime container coordinator", () => {
         connections: [
           {
             ...makeOnlineConnection("bin-rss-clean"),
-            sourceAdapter: rssV1Manifest,
+            binDefinition: rssV1Manifest,
             runtimeControlUrl: controlUrl,
           },
           {
             ...makeOnlineConnection("bin-rss-top-legacy"),
-            sourceAdapter: rssV1Manifest,
+            binDefinition: rssV1Manifest,
             runtimeControlUrl: controlUrl,
           },
           {
             ...makeOnlineConnection("bin-rss-feed-legacy"),
-            sourceAdapter: rssV1Manifest,
+            binDefinition: rssV1Manifest,
             runtimeControlUrl: controlUrl,
           },
         ],
@@ -2288,7 +2288,7 @@ void describe("runtime container coordinator", () => {
           activeRunId: null,
           claimInFlight: false,
           runtimeControlUrl: controlUrl,
-          sourceAdapter: rssV2Manifest,
+          binDefinition: rssV2Manifest,
           environment: {
             kind: "lightweight",
             browser: {

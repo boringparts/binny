@@ -6,5 +6,5 @@
     // Drizzle's optional driver declarations rely on peers this package does not install.
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "*.config.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "*.config.ts"]
 }

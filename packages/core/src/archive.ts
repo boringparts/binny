@@ -6,7 +6,7 @@ import {
   archiveItemStateSchema,
   archiveRelationStateSchema,
   archiveSubmissionInputSchema,
-  sourceAdapterManifestStoredSchema,
+  binDefinitionManifestStoredSchema,
   type ArchiveOperations,
   type ArchiveRelationState,
   type ArchiveSubmissionInput,
@@ -53,7 +53,7 @@ import { createArchiveReadOperations, readCommit } from "./archive-read.ts";
 import { resolveArchiveResources as resolveArchiveResourcesOperation } from "./archive-resource-resolve.ts";
 import { createArchiveResourceStorage } from "./archive-resource-storage.ts";
 import { createArchiveSearchOperation } from "./archive-search.ts";
-import { validateSourceAdapterExtensions } from "./bin-configuration.ts";
+import { validateBinDefinitionExtensions } from "./bin-configuration.ts";
 import { lockManualRunForArchiveWrite } from "./manual-run-fencing.ts";
 
 // Batch IDs to stay below PostgreSQL's statement parameter limit because Drizzle's inArray binds each ID separately.
@@ -488,7 +488,7 @@ export function createArchiveStore(
           const bins = await transaction
             .select({
               id: binConfigurations.id,
-              sourceAdapter: binConfigurations.sourceAdapter,
+              binDefinition: binConfigurations.binDefinition,
             })
             .from(binConfigurations)
             .where(eq(binConfigurations.id, submission.binId));
@@ -502,12 +502,12 @@ export function createArchiveStore(
             );
           }
 
-          const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-            bin.sourceAdapter,
+          const binDefinition = binDefinitionManifestStoredSchema.parse(
+            bin.binDefinition,
           );
           for (const [itemIndex, item] of submission.items.entries()) {
-            const extensionError = validateSourceAdapterExtensions(
-              sourceAdapter,
+            const extensionError = validateBinDefinitionExtensions(
+              binDefinition,
               item.extensions,
             );
             if (extensionError !== undefined) {
@@ -773,7 +773,7 @@ export function createArchiveStore(
             archiveSequence,
             binId: submission.binId,
             runId: submission.runId ?? null,
-            sourceAdapterVersion: submission.sourceAdapterVersion ?? null,
+            binDefinitionVersion: submission.binDefinitionVersion ?? null,
             observedAt: new Date(observedAt),
             recordedAt,
           });

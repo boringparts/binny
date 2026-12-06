@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   binConfigurationSettingsSchema,
-  sourceAdapterManifestStoredSchema,
+  binDefinitionManifestStoredSchema,
   manualRunClaimInputSchema,
   manualRunCompleteInputSchema,
   manualRunReportInputSchema,
@@ -40,7 +40,7 @@ import {
 import { and, eq, exists, gt, inArray, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
-import { validateSourceAdapterActionParameters } from "./bin-configuration.ts";
+import { validateBinActionDefinitionParameters } from "./bin-configuration.ts";
 import { hasActiveHumanSession } from "./human-session.ts";
 import {
   interruptExpiredManualRuns,
@@ -62,8 +62,8 @@ import {
 const runSelection = {
   runId: manualRuns.runId,
   binId: manualRuns.binId,
-  sourceAdapterId: manualRuns.sourceAdapterId,
-  sourceAdapterVersion: manualRuns.sourceAdapterVersion,
+  binDefinitionId: manualRuns.binDefinitionId,
+  binDefinitionVersion: manualRuns.binDefinitionVersion,
   action: manualRuns.action,
   status: manualRuns.status,
   triggerType: manualRuns.triggerType,
@@ -208,7 +208,7 @@ async function readRun(
   const [row] = await database
     .select({
       ...runSelection,
-      sourceAdapterSnapshot: manualRuns.sourceAdapterSnapshot,
+      binDefinitionSnapshot: manualRuns.binDefinitionSnapshot,
       runtimeOnline: exists(
         database
           .select({ binId: runtimeConnections.binId })
@@ -312,7 +312,7 @@ async function readRun(
   });
   if (
     queueReason === null &&
-    sourceAdapterManifestStoredSchema.parse(row.sourceAdapterSnapshot)
+    binDefinitionManifestStoredSchema.parse(row.binDefinitionSnapshot)
       .environment.browser.required
   ) {
     const [owner] = await database
@@ -378,7 +378,7 @@ export async function resolveQueuedRunDetails(
     readonly runId: string;
     readonly binId: string;
     readonly createdAtIso: string;
-    readonly sourceAdapterSnapshot: unknown;
+    readonly binDefinitionSnapshot: unknown;
   }[],
 ): Promise<
   ReadonlyMap<
@@ -492,7 +492,7 @@ export async function resolveQueuedRunDetails(
     if (
       queueReason === null &&
       conn !== undefined &&
-      sourceAdapterManifestStoredSchema.parse(row.sourceAdapterSnapshot)
+      binDefinitionManifestStoredSchema.parse(row.binDefinitionSnapshot)
         .environment.browser.required
     ) {
       if (conn.protocolVersion < runtimeProtocolVersion) {
@@ -579,8 +579,8 @@ async function rowToRun(
     binId: row.binId,
     action: row.action,
     trigger: runTrigger(row),
-    sourceAdapterId: row.sourceAdapterId,
-    sourceAdapterVersion: row.sourceAdapterVersion,
+    binDefinitionId: row.binDefinitionId,
+    binDefinitionVersion: row.binDefinitionVersion,
     status: row.status,
     ...(row.queueReason === null ? {} : { queueReason: row.queueReason }),
     ...(row.lastWakeError === undefined
@@ -618,7 +618,7 @@ async function rowToRun(
 
 type RunBinSnapshot = {
   readonly id: string;
-  readonly sourceAdapter: unknown;
+  readonly binDefinition: unknown;
   readonly identityId: string;
   readonly config: unknown;
   readonly configNativeValid: boolean;
@@ -671,12 +671,12 @@ export async function createQueuedRunInTransaction(
 
   const configuredBin = binConfigurationSettingsSchema.parse({
     id: bin.id,
-    sourceAdapter: bin.sourceAdapter,
+    binDefinition: bin.binDefinition,
     identityId: bin.identityId,
     config: bin.config,
   });
-  const action = validateSourceAdapterActionParameters(
-    configuredBin.sourceAdapter,
+  const action = validateBinActionDefinitionParameters(
+    configuredBin.binDefinition,
     checkedInput.data.action,
     checkedInput.data.params,
   );
@@ -699,9 +699,9 @@ export async function createQueuedRunInTransaction(
       runId: randomUUID(),
       binId: bin.id,
       identityId: configuredBin.identityId,
-      sourceAdapterSnapshot: configuredBin.sourceAdapter,
-      sourceAdapterId: configuredBin.sourceAdapter.id,
-      sourceAdapterVersion: configuredBin.sourceAdapter.version,
+      binDefinitionSnapshot: configuredBin.binDefinition,
+      binDefinitionId: configuredBin.binDefinition.id,
+      binDefinitionVersion: configuredBin.binDefinition.version,
       action: checkedInput.data.action,
       params: checkedInput.data.params,
       configSnapshot: configuredBin.config,
@@ -762,7 +762,7 @@ export function createManualRunStore(
           const [bin] = await transaction
             .select({
               id: binConfigurations.id,
-              sourceAdapter: binConfigurations.sourceAdapter,
+              binDefinition: binConfigurations.binDefinition,
               identityId: binConfigurations.identityId,
               config: binConfigurations.config,
               configNativeValid: binConfigurations.configNativeValid,
@@ -799,7 +799,7 @@ export function createManualRunStore(
           );
           if (!created.ok) return created;
           if (
-            !sourceAdapterManifestStoredSchema.parse(bin.sourceAdapter)
+            !binDefinitionManifestStoredSchema.parse(bin.binDefinition)
               .environment.browser.required
           )
             return created;
@@ -999,7 +999,7 @@ export function createManualRunStore(
           .select({
             id: binConfigurations.id,
             status: binConfigurations.status,
-            sourceAdapter: binConfigurations.sourceAdapter,
+            binDefinition: binConfigurations.binDefinition,
           })
           .from(binConfigurations)
           .where(eq(binConfigurations.id, binId))
@@ -1034,8 +1034,8 @@ export function createManualRunStore(
           return { ok: true, value: null };
         }
 
-        const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-          bin.sourceAdapter,
+        const binDefinition = binDefinitionManifestStoredSchema.parse(
+          bin.binDefinition,
         );
         const [active] = await transaction
           .select({ runId: manualRuns.runId })
@@ -1053,7 +1053,7 @@ export function createManualRunStore(
           .select({
             ...runSelection,
             identityId: manualRuns.identityId,
-            sourceAdapterSnapshot: manualRuns.sourceAdapterSnapshot,
+            binDefinitionSnapshot: manualRuns.binDefinitionSnapshot,
             params: manualRuns.params,
             configSnapshot: manualRuns.configSnapshot,
           })
@@ -1066,18 +1066,18 @@ export function createManualRunStore(
           .limit(1);
         if (run === undefined) return { ok: true, value: null };
 
-        // Reject queued runs for the previous manifest so a new adapter version cannot execute stale actions.
+        // Reject queued runs for the previous manifest so a new bin definition version cannot execute stale actions.
         const [snapshot] = await transaction
           .select({
-            matches: eq(manualRuns.sourceAdapterSnapshot, sourceAdapter),
+            matches: eq(manualRuns.binDefinitionSnapshot, binDefinition),
           })
           .from(manualRuns)
           .where(eq(manualRuns.runId, run.runId));
         if (snapshot?.matches !== true) {
           await failOneQueuedRun(transaction, run.runId, {
-            code: "source_adapter_changed_before_execution",
+            code: "bin_definition_changed_before_execution",
             message:
-              "The source adapter manifest changed while the run was queued. The action did not execute.",
+              "The bin definition manifest changed while the run was queued. The action did not execute.",
             impact: "This run did not execute.",
             requiresHuman: false,
           });
@@ -1093,8 +1093,8 @@ export function createManualRunStore(
           return { ok: true, value: null };
         }
 
-        const runSourceAdapter = sourceAdapterManifestStoredSchema.parse(
-          run.sourceAdapterSnapshot,
+        const runBinDefinition = binDefinitionManifestStoredSchema.parse(
+          run.binDefinitionSnapshot,
         );
         const [runtimeConnection] = await transaction
           .select({
@@ -1103,7 +1103,7 @@ export function createManualRunStore(
             protocolVersion: runtimeConnections.protocolVersion,
             ownerState: runtimeConnections.ownerState,
             environment: runtimeConnections.environment,
-            matches: eq(runtimeConnections.sourceAdapter, runSourceAdapter),
+            matches: eq(runtimeConnections.binDefinition, runBinDefinition),
           })
           .from(runtimeConnections)
           .where(eq(runtimeConnections.binId, binId));
@@ -1118,7 +1118,7 @@ export function createManualRunStore(
         }
 
         if (
-          runSourceAdapter.environment.browser.required &&
+          runBinDefinition.environment.browser.required &&
           isRuntimeBrowserBusy(runtimeConnection.environment)
         ) {
           return { ok: true, value: null };
@@ -1145,8 +1145,8 @@ export function createManualRunStore(
           runId: run.runId,
           binId: run.binId,
           identityId: run.identityId,
-          sourceAdapterId: run.sourceAdapterId,
-          sourceAdapterVersion: run.sourceAdapterVersion,
+          binDefinitionId: run.binDefinitionId,
+          binDefinitionVersion: run.binDefinitionVersion,
           action: run.action,
           params: run.params,
           config: run.configSnapshot,

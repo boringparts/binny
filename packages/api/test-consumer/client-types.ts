@@ -10,11 +10,11 @@ async function checkPublicBinContract(): Promise<void> {
     const entry = entries[0];
     if (entry !== undefined) {
       void entry.id;
-      void entry.sourceAdapterId;
+      void entry.binDefinitionId;
       void entry.status;
       void entry.execution.status;
-      // @ts-expect-error Bin summaries do not inline adapter schemas.
-      void entry.sourceAdapter;
+      // @ts-expect-error Bin summaries do not inline bin definition schemas.
+      void entry.binDefinition;
     }
   }
 
@@ -24,7 +24,7 @@ async function checkPublicBinContract(): Promise<void> {
   const lookup = await client.bins[":binId"].$get({ param: { binId } });
   if (lookup.status === 200) {
     const bin = await lookup.json();
-    void bin.sourceAdapterId;
+    void bin.binDefinitionId;
     void bin.execution.status;
     void bin.sourceStateSnapshot.freshness;
     if (bin.execution.status === "online") {
@@ -33,8 +33,8 @@ async function checkPublicBinContract(): Promise<void> {
     }
     // @ts-expect-error Runtime state uses the public discriminated union.
     void bin.execution.isOnline;
-    // @ts-expect-error bin detail does not inline the adapter declaration.
-    void bin.sourceAdapter;
+    // @ts-expect-error bin detail does not inline the bin definition declaration.
+    void bin.binDefinition;
     // @ts-expect-error Bin detail does not inline the source-state payload.
     void bin.sourceStateSnapshot.sync;
     // @ts-expect-error The bin ID must be a string.
@@ -90,9 +90,9 @@ async function checkPublicBinContract(): Promise<void> {
   });
   if (configSchema.status === 200) {
     const declaration = await configSchema.json();
-    const adapterId: string = declaration.sourceAdapterId;
+    const binDefinitionId: string = declaration.binDefinitionId;
     const schemaType = declaration.configSchema.type;
-    void adapterId;
+    void binDefinitionId;
     void schemaType;
   } else if (configSchema.status === 400 || configSchema.status === 404) {
     void (await configSchema.json()).error.code;
@@ -124,8 +124,8 @@ async function checkPublicBinContract(): Promise<void> {
 
   void client.bins[":binId"].$patch({
     param: { binId },
-    // @ts-expect-error Public callers cannot replace the adapter manifest registered by a runtime.
-    json: { sourceAdapter: {} },
+    // @ts-expect-error Public callers cannot replace the bin definition manifest registered by a runtime.
+    json: { binDefinition: {} },
   });
   // @ts-expect-error The client rejects unknown routes.
   void client.unknown.$get();
@@ -713,8 +713,8 @@ async function checkPublicArchiveContract(): Promise<void> {
       void failure.diagnostic?.allowedItemValues;
       void failure.diagnostic?.allowedOperations;
       void failure.diagnostic?.protocolOperations;
-      void failure.diagnostic?.discovery?.sourceAdapterId;
-      void failure.diagnostic?.discovery?.sourceAdapterVersion;
+      void failure.diagnostic?.discovery?.binDefinitionId;
+      void failure.diagnostic?.discovery?.binDefinitionVersion;
       void failure.diagnostic?.discovery?.binId;
       // @ts-expect-error Search diagnostics do not accept arbitrary evidence keys.
       void failure.diagnostic?.observedValues;
@@ -727,7 +727,7 @@ async function checkPublicArchiveContract(): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "rss-atom",
+        binDefinitionId: "rss",
         field: "categories",
         order: "count",
         limit: 10,
@@ -769,7 +769,7 @@ async function checkPublicArchiveContract(): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "rss-atom",
+        binDefinitionId: "rss",
         field: "categories",
       },
     },
@@ -789,7 +789,7 @@ async function checkPublicArchiveContract(): Promise<void> {
     json: {
       bins: ["rss-main"],
       extensions: {
-        sourceAdapterId: "rss-atom",
+        binDefinitionId: "rss",
         filters: { category: { op: "eq", value: "post" } },
       },
     },
@@ -799,7 +799,7 @@ async function checkPublicArchiveContract(): Promise<void> {
     // @ts-expect-error Extension filters require a non-empty explicit bin scope.
     json: {
       extensions: {
-        sourceAdapterId: "rss-atom",
+        binDefinitionId: "rss",
         filters: { category: { op: "eq", value: "post" } },
       },
     },
@@ -865,7 +865,7 @@ async function checkPublicArchiveContract(): Promise<void> {
       bins: ["linuxdo-main"],
       text: { in: "body", groups: [["reply"]] },
       related: {
-        sourceAdapterId: "binny.source-adapter-linuxdo",
+        binDefinitionId: "linuxdo",
         include: ["topicRoot"],
       },
     },
@@ -886,7 +886,7 @@ async function checkPublicArchiveContract(): Promise<void> {
     json: {
       bins: ["linuxdo-main"],
       related: {
-        sourceAdapterId: "binny.source-adapter-linuxdo",
+        binDefinitionId: "linuxdo",
         include: ["topicRoot"],
         // @ts-expect-error Related search requests reject undeclared fields.
         extra: true,

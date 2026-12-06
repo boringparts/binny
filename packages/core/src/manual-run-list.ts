@@ -158,7 +158,7 @@ export function createManualRunListStore(
           action: manualRuns.action,
           triggerType: manualRuns.triggerType,
           status: manualRuns.status,
-          sourceAdapterSnapshot: manualRuns.sourceAdapterSnapshot,
+          binDefinitionSnapshot: manualRuns.binDefinitionSnapshot,
           startedAt: manualRuns.startedAt,
           finishedAt: manualRuns.finishedAt,
           failure: manualRuns.failure,
@@ -182,7 +182,7 @@ export function createManualRunListStore(
           runId: row.runId,
           binId: row.binId,
           createdAtIso: row.createdAt,
-          sourceAdapterSnapshot: row.sourceAdapterSnapshot,
+          binDefinitionSnapshot: row.binDefinitionSnapshot,
         }));
       const queuedDetails = await resolveQueuedRunDetails(database, queuedRows);
       const runs = pageRows.map((row) => {

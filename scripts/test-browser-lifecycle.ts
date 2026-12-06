@@ -17,10 +17,10 @@ import {
   type VncViewerHandle,
 } from "@binny/tooling-config/vnc-viewer-fixture";
 
-import { assertBinActionDeclarations } from "./binny-cli-adapter-discovery.ts";
+import { assertBinActionDeclarations } from "./binny-cli-bin-discovery.ts";
 import {
   copyImageBuildContext,
-  setBuildContextSourceAdapterVersion,
+  setBuildContextBinDefinitionVersion,
 } from "./binny-image-update-context.ts";
 
 type ProcessResult = {
@@ -99,7 +99,7 @@ type HumanOpenReadyRecord = {
 type Run = {
   readonly runId: string;
   readonly action: string;
-  readonly sourceAdapterVersion: string;
+  readonly binDefinitionVersion: string;
   readonly status: string;
   readonly trigger:
     | { readonly kind: "manual" }
@@ -132,7 +132,7 @@ type BrowserPower = {
 
 type Bin = {
   readonly id: string;
-  readonly sourceAdapterId: string;
+  readonly binDefinitionId: string;
   readonly identityId: string;
   readonly config: Record<string, unknown>;
   readonly runtimeSleep: { readonly idleTimeoutSeconds: number | null };
@@ -152,8 +152,8 @@ type Bin = {
 };
 
 type BinConfigSchemaDiscovery = {
-  readonly sourceAdapterId: string;
-  readonly sourceAdapterVersion: string;
+  readonly binDefinitionId: string;
+  readonly binDefinitionVersion: string;
   readonly configSchema: Record<string, unknown>;
 };
 
@@ -189,7 +189,7 @@ const serverImage = `binny-browser-server-${suffix}:local`;
 const browserImage = `binny-browser-browser-${suffix}:local`;
 const browserBaselineImage = `binny-browser-browser-${suffix}-image-a:local`;
 const browserNonReusableImage = `binny-browser-browser-${suffix}-non-reusable:local`;
-const browserFixturePackage = "@binny/source-adapter-browser-session-fixture";
+const browserFixturePackage = "@binny/bin-browser-session-fixture";
 const vncViewerImage = `binny-browser-vnc-viewer-${suffix}:local`;
 const processObserver = `${projectName}-process-observer`;
 const password = `binny-browser${randomUUID().replaceAll("-", "")}`;
@@ -534,10 +534,10 @@ async function runtimeManifest(
     ]);
     if (result.code === 0) {
       const payload = JSON.parse(result.stdout) as {
-        readonly sourceAdapter?: Record<string, unknown>;
+        readonly binDefinition?: Record<string, unknown>;
       };
-      assert.ok(payload.sourceAdapter !== undefined);
-      return payload.sourceAdapter;
+      assert.ok(payload.binDefinition !== undefined);
+      return payload.binDefinition;
     }
     lastError = result.stderr;
     await delay(250);
@@ -547,13 +547,13 @@ async function runtimeManifest(
   );
 }
 
-function sourceAdapterVersion(manifest: Record<string, unknown>): string {
+function binDefinitionVersion(manifest: Record<string, unknown>): string {
   const version = manifest.version;
   assert.ok(typeof version === "string" && version.length > 0);
   return version;
 }
 
-function sourceAdapterManifestWithVersion(
+function binDefinitionManifestWithVersion(
   manifest: Record<string, unknown>,
   version: string,
 ): Record<string, unknown> {
@@ -658,16 +658,16 @@ async function buildBrowserImageUpdate(
   candidateManifest: Record<string, unknown>,
   buildContextDirectory: string,
 ): Promise<BrowserImageUpdate> {
-  const candidateVersion = sourceAdapterVersion(candidateManifest);
+  const candidateVersion = binDefinitionVersion(candidateManifest);
   const baselineVersion = candidateVersion + "-image-a";
-  const baselineManifest = sourceAdapterManifestWithVersion(
+  const baselineManifest = binDefinitionManifestWithVersion(
     candidateManifest,
     baselineVersion,
   );
   await copyImageBuildContext(repositoryRoot, buildContextDirectory);
-  await setBuildContextSourceAdapterVersion(
+  await setBuildContextBinDefinitionVersion(
     buildContextDirectory,
-    "source-adapters/browser-session-fixture/src/index.ts",
+    "bins/browser-session-fixture/src/index.ts",
     "binny-browser.browser-session-fixture",
     baselineVersion,
   );
@@ -715,11 +715,11 @@ async function buildNonReusableBrowserImage(
   buildContextDirectory: string,
 ): Promise<string> {
   await copyImageBuildContext(repositoryRoot, buildContextDirectory);
-  const adapterPath = path.join(
+  const binDefinitionPath = path.join(
     buildContextDirectory,
-    "source-adapters/browser-session-fixture/src/index.ts",
+    "bins/browser-session-fixture/src/index.ts",
   );
-  const original = await readFile(adapterPath, "utf8");
+  const original = await readFile(binDefinitionPath, "utf8");
   const updated = original.replace(
     "profileReuseAfterRestart: true",
     'profileReuseAfterRestart: false, profileReuseUnavailableReason: "Test fixture marks profile non-reusable across restarts."',
@@ -727,9 +727,9 @@ async function buildNonReusableBrowserImage(
   assert.notEqual(
     updated,
     original,
-    "Failed to rewrite browser fixture adapter to profileReuseAfterRestart: false.",
+    "Failed to rewrite browser fixture bin definition to profileReuseAfterRestart: false.",
   );
-  await writeFile(adapterPath, updated, "utf8");
+  await writeFile(binDefinitionPath, updated, "utf8");
 
   const previousBrowserImage = activeBrowserImage;
   try {
@@ -782,7 +782,7 @@ async function buildVncViewerImage(): Promise<void> {
     "exec",
     "turbo",
     "run",
-    "@binny/source-adapter-runtime#image:build:vnc-viewer-fixture",
+    "@binny/runtime#image:build:vnc-viewer-fixture",
   ]);
   assert.equal(
     viewerImageBuild.code,
@@ -910,7 +910,7 @@ async function waitForBinRegistration(
     if (result.code === 0) {
       const bin = cliData<Bin>(result, "found");
       if (
-        bin.sourceAdapterId === expectedManifest.id &&
+        bin.binDefinitionId === expectedManifest.id &&
         bin.execution.status === "incompatible"
       ) {
         const schemaResult = await cli(["bin", "config-schema", binId]);
@@ -920,8 +920,8 @@ async function waitForBinRegistration(
             "discovered",
           );
           if (
-            declaration.sourceAdapterId === expectedManifest.id &&
-            declaration.sourceAdapterVersion === expectedManifest.version
+            declaration.binDefinitionId === expectedManifest.id &&
+            declaration.binDefinitionVersion === expectedManifest.version
           ) {
             assert.deepEqual(
               declaration.configSchema,
@@ -954,14 +954,14 @@ async function waitForBinRegistration(
   );
 }
 
-async function waitForSourceAdapterVersion(
+async function waitForBinDefinitionVersion(
   binId: string,
   expectedManifest: Record<string, unknown>,
 ): Promise<{
   readonly bin: Bin;
   readonly declaration: BinConfigSchemaDiscovery;
 }> {
-  const version = sourceAdapterVersion(expectedManifest);
+  const version = binDefinitionVersion(expectedManifest);
   const deadline = Date.now() + 60_000;
   let lastState = "No query has completed.";
   while (Date.now() < deadline) {
@@ -972,8 +972,8 @@ async function waitForSourceAdapterVersion(
         "discovered",
       );
       if (
-        declaration.sourceAdapterId === expectedManifest.id &&
-        declaration.sourceAdapterVersion === version
+        declaration.binDefinitionId === expectedManifest.id &&
+        declaration.binDefinitionVersion === version
       ) {
         assert.deepEqual(
           declaration.configSchema,
@@ -989,7 +989,7 @@ async function waitForSourceAdapterVersion(
     await delay(250);
   }
   throw new Error(
-    `Timed out waiting for bin ${binId} to report source adapter version ${version}. ${lastState}`,
+    `Timed out waiting for bin ${binId} to report bin definition version ${version}. ${lastState}`,
   );
 }
 
@@ -1465,7 +1465,7 @@ async function verifyPatchrightDeploys(service: string): Promise<void> {
     service,
     "node",
     "-e",
-    'const fs = require("node:fs"); const path = require("node:path"); for (const root of ["/app/browser-session-fixture", "/app/binny-runtime"]) console.log(JSON.parse(fs.readFileSync(path.join(root, "node_modules/patchright-core/package.json"), "utf8")).version);',
+    'const fs = require("node:fs"); const path = require("node:path"); for (const root of ["/app/bin", "/app/binny-runtime"]) console.log(JSON.parse(fs.readFileSync(path.join(root, "node_modules/patchright-core/package.json"), "utf8")).version);',
   ]);
   assert.deepEqual(result.stdout.trim().split(/\s+/u), ["1.64.2", "1.64.2"]);
 }
@@ -2398,8 +2398,8 @@ async function main(): Promise<void> {
   assert.equal(queuedOldVersionRun.status, "queued");
   assert.equal(queuedOldVersionRun.queueReason, "human_session_active");
   assert.equal(
-    queuedOldVersionRun.sourceAdapterVersion,
-    sourceAdapterVersion(browserImageUpdate.baselineManifest),
+    queuedOldVersionRun.binDefinitionVersion,
+    binDefinitionVersion(browserImageUpdate.baselineManifest),
   );
   const queuedOldVersionRunBeforeUpdate = await readRun(
     "binny-browser-one",
@@ -2433,7 +2433,7 @@ async function main(): Promise<void> {
     await runtimeManifest("browser-one"),
     browserImageUpdate.candidateManifest,
   );
-  const updatedBrowserBin = await waitForSourceAdapterVersion(
+  const updatedBrowserBin = await waitForBinDefinitionVersion(
     "binny-browser-one",
     browserImageUpdate.candidateManifest,
   );
@@ -2451,7 +2451,7 @@ async function main(): Promise<void> {
   );
   assert.equal(
     failedOldVersionRun.result?.error?.code,
-    "source_adapter_changed_before_execution",
+    "bin_definition_changed_before_execution",
   );
   await refreshGate(oldVersionRunGateId, oldVersionRunGate);
   assert.equal(oldVersionRunGate.started, false);
@@ -2471,8 +2471,8 @@ async function main(): Promise<void> {
   );
   assert.equal(imageUpdateCheckResult.status, "completed");
   assert.equal(
-    imageUpdateCheckResult.sourceAdapterVersion,
-    sourceAdapterVersion(browserImageUpdate.candidateManifest),
+    imageUpdateCheckResult.binDefinitionVersion,
+    binDefinitionVersion(browserImageUpdate.candidateManifest),
   );
   assert.equal(
     imageUpdateCheckResult.result?.output?.availability,
@@ -2491,13 +2491,13 @@ async function main(): Promise<void> {
   process.stdout.write(
     `Browser image upgrade: ${JSON.stringify({
       binId: updatedBrowserBin.bin.id,
-      baselineVersion: sourceAdapterVersion(
+      baselineVersion: binDefinitionVersion(
         browserImageUpdate.baselineManifest,
       ),
-      candidateVersion: updatedBrowserBin.declaration.sourceAdapterVersion,
+      candidateVersion: updatedBrowserBin.declaration.binDefinitionVersion,
       queuedOldVersionRun: {
         runId: failedOldVersionRun.runId,
-        sourceAdapterVersion: failedOldVersionRun.sourceAdapterVersion,
+        binDefinitionVersion: failedOldVersionRun.binDefinitionVersion,
         status: failedOldVersionRun.status,
         errorCode: failedOldVersionRun.result?.error?.code,
         queueReason: queuedOldVersionRun.queueReason,

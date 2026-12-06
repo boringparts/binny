@@ -42,18 +42,18 @@ export async function copyImageBuildContext(
   });
 }
 
-/** Change the source adapter version in the disposable build context for the image upgrade test. */
-export async function setBuildContextSourceAdapterVersion(
+/** Change the bin definition version in the disposable build context for the image upgrade test. */
+export async function setBuildContextBinDefinitionVersion(
   buildContextDirectory: string,
   sourceFile: string,
-  sourceAdapterId: string,
+  binDefinitionId: string,
   version: string,
 ): Promise<void> {
-  assert.ok(sourceAdapterId.length > 0);
+  assert.ok(binDefinitionId.length > 0);
   assert.ok(version.length > 0);
   const sourcePath = path.join(buildContextDirectory, sourceFile);
   const source = await readFile(sourcePath, "utf8");
-  const escapedId = sourceAdapterId.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const escapedId = binDefinitionId.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const versionPattern = new RegExp(
     `(id: "${escapedId}",\\n  version: ")[^"]+("[,])`,
     "u",
@@ -61,13 +61,13 @@ export async function setBuildContextSourceAdapterVersion(
   assert.match(
     source,
     versionPattern,
-    "The build context must contain the target source adapter manifest.",
+    "The build context must contain the target bin definition manifest.",
   );
   const updated = source.replace(versionPattern, `$1${version}$2`);
   assert.notEqual(
     updated,
     source,
-    "The source adapter version must change in the disposable manifest.",
+    "The bin definition version must change in the disposable manifest.",
   );
   await writeFile(sourcePath, updated);
 }

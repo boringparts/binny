@@ -1,9 +1,6 @@
 import * as z from "zod";
 
-import {
-  binIdSchema,
-  sourceAdapterActionNameSchema,
-} from "./bin-configuration.ts";
+import { binIdSchema, binActionNameSchema } from "./bin-configuration.ts";
 import { withPostgresJsonSchemaProjection } from "./postgres-text.ts";
 import type { ScheduleApiError } from "./schedule.ts";
 
@@ -13,7 +10,7 @@ export const scheduleListQuerySchema = withPostgresJsonSchemaProjection(
   z
     .object({
       binId: binIdSchema.optional(),
-      action: sourceAdapterActionNameSchema.optional(),
+      action: binActionNameSchema.optional(),
       enabled: z.enum(["true", "false"]).optional(),
       limit: z
         .string()
@@ -29,7 +26,7 @@ export const scheduleListSummarySchema = z
   .object({
     scheduleId: z.string().uuid(),
     binId: binIdSchema,
-    action: sourceAdapterActionNameSchema,
+    action: binActionNameSchema,
     enabled: z.boolean(),
     nextDueAt: z.iso.datetime(),
     createdAt: z.iso.datetime(),
@@ -48,7 +45,7 @@ export const scheduleListPageSchema = withPostgresJsonSchemaProjection(
 const scheduleListCursorFilterSchema = z
   .object({
     binId: binIdSchema.optional(),
-    action: sourceAdapterActionNameSchema.optional(),
+    action: binActionNameSchema.optional(),
     enabled: z.boolean().optional(),
     limit: z.int().min(1).max(100),
   })

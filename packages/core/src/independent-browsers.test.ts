@@ -19,7 +19,7 @@ import { createHumanSessionStore } from "./human-session.ts";
 import { createManualRunStore } from "./manual-run.ts";
 import { createRuntimeConnectionStore } from "./runtime-connection.ts";
 
-const browserAdapter = {
+const browserBinDefinition = {
   id: "test.browser",
   version: "1.0.0",
   configSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -46,7 +46,7 @@ const browserAdapter = {
 
 type BinRow = {
   id: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   identityId: string;
   config: Record<string, unknown>;
   configNativeValid: boolean;
@@ -75,7 +75,7 @@ type ContainerRow = {
 type ConnectionRow = {
   binId: string;
   runtimeId: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   environment: unknown;
   sourceStateSnapshot: unknown;
   lastHeartbeatAt: Date;
@@ -90,9 +90,9 @@ type RunRow = {
   runId: string;
   binId: string;
   identityId: string;
-  sourceAdapterSnapshot: unknown;
-  sourceAdapterId: string;
-  sourceAdapterVersion: string;
+  binDefinitionSnapshot: unknown;
+  binDefinitionId: string;
+  binDefinitionVersion: string;
   action: string;
   params: Record<string, unknown>;
   configSnapshot: Record<string, unknown>;
@@ -225,17 +225,17 @@ function createInMemoryDatabase(initial: {
       const bin = binId === undefined ? undefined : bins.get(binId);
       if (bin === undefined) return [];
       const conn = connections.get(bin.id);
-      if (keys.includes("configuredSourceAdapter")) {
+      if (keys.includes("configuredBinDefinition")) {
         const container = containers.get(bin.id);
         return [
           {
             binId: bin.id,
-            configuredSourceAdapter: bin.sourceAdapter,
+            configuredBinDefinition: bin.binDefinition,
             config: bin.config,
             configNativeValid: bin.configNativeValid,
             runtimeSleepIdleTimeoutSeconds: bin.runtimeSleepIdleTimeoutSeconds,
             runtimeId: conn?.runtimeId ?? null,
-            runtimeSourceAdapter: conn?.sourceAdapter ?? null,
+            runtimeBinDefinition: conn?.binDefinition ?? null,
             environment: conn?.environment ?? null,
             lastHeartbeatAt: conn?.lastHeartbeatAt ?? null,
             disconnected: conn?.disconnected ?? null,
@@ -546,7 +546,7 @@ function createInMemoryDatabase(initial: {
       const next: ConnectionRow = {
         binId,
         runtimeId: values.runtimeId as string,
-        sourceAdapter: values.sourceAdapter,
+        binDefinition: values.binDefinition,
         environment: values.environment,
         sourceStateSnapshot: values.sourceStateSnapshot ?? null,
         lastHeartbeatAt: new Date(),
@@ -659,7 +659,7 @@ function makeBin(id: string): BinRow {
   const now = new Date();
   return {
     id,
-    sourceAdapter: browserAdapter,
+    binDefinition: browserBinDefinition,
     identityId: id,
     config: {},
     configNativeValid: true,
@@ -687,7 +687,7 @@ function makeConnection(
   return {
     binId,
     runtimeId,
-    sourceAdapter: browserAdapter,
+    binDefinition: browserBinDefinition,
     environment: {
       kind: "browser",
       browser: {
@@ -721,9 +721,9 @@ function makeQueuedRun(
     runId,
     binId,
     identityId: binId,
-    sourceAdapterSnapshot: browserAdapter,
-    sourceAdapterId: browserAdapter.id,
-    sourceAdapterVersion: browserAdapter.version,
+    binDefinitionSnapshot: browserBinDefinition,
+    binDefinitionId: browserBinDefinition.id,
+    binDefinitionVersion: browserBinDefinition.version,
     action: "check",
     params: {},
     configSnapshot: {},
@@ -809,7 +809,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
       activeRunId: null,
       claimInFlight: false,
       runtimeControlUrl: `http://${binId}:8080`,
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser" as const,
         browser: {
@@ -902,7 +902,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
       activeRunId: null,
       claimInFlight: false,
       runtimeControlUrl: "http://bin-a:8080",
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser",
         browser: {
@@ -959,8 +959,8 @@ void describe("independent browser bins without cross-bin capacity", () => {
   });
 
   void it("enforces resident policy for non-reusable browser profiles and rejects enabling sleep", async () => {
-    const nonReusableAdapter = {
-      ...browserAdapter,
+    const nonReusableBinDefinition = {
+      ...browserBinDefinition,
       id: "test.browser-ephemeral",
       environment: {
         browser: {
@@ -975,12 +975,12 @@ void describe("independent browser bins without cross-bin capacity", () => {
       bins: [
         {
           ...makeBin("bin-ephemeral"),
-          sourceAdapter: nonReusableAdapter,
+          binDefinition: nonReusableBinDefinition,
           runtimeSleepIdleTimeoutSeconds: null,
         },
         {
           ...makeBin("bin-upgraded"),
-          sourceAdapter: nonReusableAdapter,
+          binDefinition: nonReusableBinDefinition,
           runtimeSleepIdleTimeoutSeconds: 300,
         },
       ],
@@ -1119,7 +1119,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
       claimInFlight: false,
       activeHumanSession: null,
       runtimeControlUrl: "http://bin-human:8080",
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser",
         browser: {
@@ -1148,7 +1148,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
       claimInFlight: false,
       activeHumanSession: null,
       runtimeControlUrl: "http://bin-human:8080",
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser",
         browser: {
@@ -1185,7 +1185,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
         event: "ready",
       },
       runtimeControlUrl: "http://bin-human:8080",
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser",
         browser: {
@@ -1246,7 +1246,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
         event: "closed",
       },
       runtimeControlUrl: "http://bin-human:8080",
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser",
         browser: {
@@ -1316,7 +1316,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
       activeRunId: null,
       claimInFlight: false,
       runtimeControlUrl: "http://bin-reconcile:8080",
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser" as const,
         browser: {
@@ -1599,7 +1599,7 @@ void describe("independent browser bins without cross-bin capacity", () => {
       activeRunId: null,
       claimInFlight: false,
       runtimeControlUrl: `http://${binId}:8080`,
-      sourceAdapter: browserAdapter,
+      binDefinition: browserBinDefinition,
       environment: {
         kind: "browser" as const,
         browser: {

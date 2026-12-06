@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 
 import {
-  sourceAdapterManifestStoredSchema,
+  binDefinitionManifestStoredSchema,
   humanSessionFailureSchema,
   humanSessionSchema,
   runtimeHeartbeatTimeoutMs,
@@ -520,7 +520,7 @@ export function createHumanSessionStore(
         const [bin] = await transaction
           .select({
             id: binConfigurations.id,
-            sourceAdapter: binConfigurations.sourceAdapter,
+            binDefinition: binConfigurations.binDefinition,
           })
           .from(binConfigurations)
           .where(eq(binConfigurations.id, binId))
@@ -528,14 +528,14 @@ export function createHumanSessionStore(
         if (bin === undefined)
           return failure(404, "bin_not_found", "Bin not found.", ["binId"]);
 
-        const manifest = sourceAdapterManifestStoredSchema.parse(
-          bin.sourceAdapter,
+        const manifest = binDefinitionManifestStoredSchema.parse(
+          bin.binDefinition,
         );
         if (!manifest.environment.browser.required)
           return failure(
             409,
             "browser_not_required",
-            "Source adapter does not require a browser environment.",
+            "Bin definition does not require a browser environment.",
             ["binId"],
           );
 

@@ -2,7 +2,7 @@ import * as z from "zod";
 
 import {
   binIdSchema,
-  sourceAdapterActionNameSchema,
+  binActionNameSchema,
   jsonObjectSchema,
 } from "./bin-configuration.ts";
 import {
@@ -41,7 +41,7 @@ export const scheduleCreateInputSchema = withPostgresJsonSchemaProjection(
     .object({
       expression: postgresTextSchema.min(1).max(256),
       timeZone: postgresTextSchema.min(1).max(128),
-      action: sourceAdapterActionNameSchema,
+      action: binActionNameSchema,
       params: jsonObjectSchema,
       overlapPolicy: scheduleOverlapPolicySchema.default("queue"),
       enabled: z.boolean().optional(),
@@ -54,7 +54,7 @@ export const scheduleUpdateInputSchema = withPostgresJsonSchemaProjection(
     .object({
       expression: postgresTextSchema.min(1).max(256).optional(),
       timeZone: postgresTextSchema.min(1).max(128).optional(),
-      action: sourceAdapterActionNameSchema.optional(),
+      action: binActionNameSchema.optional(),
       params: jsonObjectSchema.optional(),
       overlapPolicy: scheduleOverlapPolicySchema.optional(),
     })
@@ -81,7 +81,7 @@ export const scheduleSchema = withPostgresJsonSchemaProjection(
       binId: binIdSchema,
       expression: postgresTextSchema.min(1).max(256),
       timeZone: postgresTextSchema.min(1).max(128),
-      action: sourceAdapterActionNameSchema,
+      action: binActionNameSchema,
       params: jsonObjectSchema,
       overlapPolicy: scheduleOverlapPolicySchema,
       enabled: z.boolean(),

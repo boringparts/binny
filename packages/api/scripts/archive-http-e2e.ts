@@ -17,7 +17,7 @@ import {
   runtimeProtocolVersion,
   serviceCapabilities,
   serviceMetadataSchema,
-  sourceAdapterManifestSchema,
+  binDefinitionManifestSchema,
   archiveSubmissionInputSchema,
 } from "@binny/contracts";
 import type { ArchiveSearchRequest } from "@binny/contracts";
@@ -2096,7 +2096,7 @@ async function verifyArchiveABA(
     requestId: "e2e:archive:aba:first",
     binId: "binny-runs-one",
     runId: "run-a1",
-    sourceAdapterVersion: "rss@1.0.0",
+    binDefinitionVersion: "rss@1.0.0",
     observedAt: "2026-10-28T04:01:00.000Z",
     items: [
       {
@@ -2112,7 +2112,7 @@ async function verifyArchiveABA(
     requestId: "e2e:archive:aba:second",
     binId: "binny-runs-one",
     runId: "run-a2",
-    sourceAdapterVersion: "rss@1.1.0",
+    binDefinitionVersion: "rss@1.1.0",
     observedAt: "2026-10-28T04:01:00.000Z",
     items: [
       {
@@ -2138,7 +2138,7 @@ async function verifyArchiveABA(
     requestId: "e2e:archive:aba:third",
     binId: "binny-runs-one",
     runId: "run-a3",
-    sourceAdapterVersion: "rss@2.0.0",
+    binDefinitionVersion: "rss@2.0.0",
     observedAt: "2026-10-28T04:03:00.000Z",
     items: [
       {
@@ -2266,7 +2266,7 @@ async function verifyArchiveABA(
   }
   assert.equal(
     firstHistoricalItemEvent?.kind === "item"
-      ? firstHistoricalItemEvent.sourceAdapterVersion
+      ? firstHistoricalItemEvent.binDefinitionVersion
       : undefined,
     "rss@1.0.0",
   );
@@ -2307,7 +2307,7 @@ async function verifyArchiveABA(
     submitArchive(client, {
       requestId: "e2e:archive:aba:late-repeat",
       binId: "binny-runs-one",
-      sourceAdapterVersion: "rss@2.1.0",
+      binDefinitionVersion: "rss@2.1.0",
       observedAt: "2026-10-28T03:59:00.000Z",
       items: [abaA],
     }),
@@ -2371,7 +2371,7 @@ async function verifyArchiveABA(
   assert.equal(lateCommit.items[0]?.revisionId, abaFirstItem.revisionId);
   const firstCommitRead = await readArchiveCommit(client, abaFirst.commitId);
   assert.equal(firstCommitRead.runId, "run-a1");
-  assert.equal(firstCommitRead.sourceAdapterVersion, "rss@1.0.0");
+  assert.equal(firstCommitRead.binDefinitionVersion, "rss@1.0.0");
   assert.equal(firstCommitRead.items[0]?.itemId, abaFirstItem.itemId);
   assert.equal(
     firstHistoricalItemEvent?.kind === "item"
@@ -2382,7 +2382,7 @@ async function verifyArchiveABA(
   const lateCommitRead = await readArchiveCommit(client, lateCommit.commitId);
   assert.deepEqual(lateCommitRead, lateCommit);
   assert.equal(lateCommitRead.runId, undefined);
-  assert.equal(lateCommitRead.sourceAdapterVersion, "rss@2.1.0");
+  assert.equal(lateCommitRead.binDefinitionVersion, "rss@2.1.0");
 
   const currentAfterLateArrival = await readArchiveItem(
     client,
@@ -2625,12 +2625,12 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
     assert.equal(schemaVariantResponse.status, 200);
     if (schemaVariantResponse.status === 200) {
       const schemaVariant = (await schemaVariantResponse.json()) as {
-        readonly sourceAdapterVersion: string;
+        readonly binDefinitionVersion: string;
         readonly fields: Readonly<
           Record<string, { readonly allowedValues?: readonly string[] }>
         >;
       };
-      assert.equal(schemaVariant.sourceAdapterVersion, "2.0.0");
+      assert.equal(schemaVariant.binDefinitionVersion, "2.0.0");
       assert.deepEqual(schemaVariant.fields.category?.allowedValues, [
         "comment",
       ]);
@@ -2642,7 +2642,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
   assert.equal(extensionFieldsResponse.status, 200);
   if (extensionFieldsResponse.status === 200) {
     const extensionFields = (await extensionFieldsResponse.json()) as {
-      readonly sourceAdapterId: string;
+      readonly binDefinitionId: string;
       readonly summaryFields: readonly unknown[];
       readonly fields: Readonly<
         Record<
@@ -2657,7 +2657,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
     };
     assert.deepEqual(extensionFields.summaryFields, []);
     assert.equal(
-      extensionFields.sourceAdapterId,
+      extensionFields.binDefinitionId,
       "binny-runs.manual-run-fixture",
     );
     assert.deepEqual(extensionFields.fields.section, {
@@ -2762,7 +2762,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       body: {
         bins: ["binny-runs-one"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: {
             section: { op: "eq", value: "archive-model-extension-change" },
           },
@@ -2772,7 +2772,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       diagnostic: {
         allowedValues: ["bin", "date", "extension"],
         discovery: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           binId: "binny-runs-one",
         },
       },
@@ -2804,18 +2804,18 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       body: {
         bins: ["rss-main"],
         extensions: {
-          sourceAdapterId: "",
+          binDefinitionId: "",
           filters: { category: { op: "eq", value: "news" } },
         },
       },
-      path: ["extensions", "sourceAdapterId"],
+      path: ["extensions", "binDefinitionId"],
       diagnostic: undefined,
     },
     {
       body: {
         bins: ["rss-main"],
         extensions: {
-          sourceAdapterId: "",
+          binDefinitionId: "",
           filters: { kind: { op: "contains", value: "news" } },
         },
       },
@@ -2828,14 +2828,14 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       body: {
         bins: ["invalid bin"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: { kind: { op: "contains", value: "news" } },
         },
       },
       path: ["extensions", "filters", "kind", "op"],
       diagnostic: {
         protocolOperations: ["eq", "in", "has", "hasAny"],
-        discovery: { sourceAdapterId: "binny-runs.manual-run-fixture" },
+        discovery: { binDefinitionId: "binny-runs.manual-run-fixture" },
       },
     },
   ] as const;
@@ -2863,7 +2863,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
   assert.equal(
     searchInput({
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters: {
           section: { op: "eq", value: "archive-model-extension-change" },
         },
@@ -2875,7 +2875,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
   const extensionScalarQuery = {
     bins: ["binny-runs-one"],
     extensions: {
-      sourceAdapterId: "binny-runs.manual-run-fixture",
+      binDefinitionId: "binny-runs.manual-run-fixture",
       filters: {
         section: { op: "eq", value: "archive-model-extension-change" },
       },
@@ -2973,7 +2973,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       body: JSON.stringify({
         bins: ["binny-runs-one"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: {
             section: { op: "gt", value: "archive-model" },
           },
@@ -3005,7 +3005,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       body: JSON.stringify({
         bins: ["binny-runs-one"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: [],
         },
       }),
@@ -3036,7 +3036,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "category",
         },
       }),
@@ -3068,7 +3068,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
         includeCandidates: false,
         distribution: {
           by: "extension",
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           field: "sourceDetails",
         },
       }),
@@ -3099,7 +3099,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
     const scopedExtensionQuery = (filters: Record<string, unknown>) => ({
       bins: multiBinScope,
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters,
       },
       limit: 20,
@@ -3155,7 +3155,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
     const labelDistribution = await extensionSearch({
       bins: multiBinScope,
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters: {
           labels: { op: "hasAny", values: ["release", "reply"] },
         },
@@ -3163,7 +3163,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         limit: 1,
       },
@@ -3184,7 +3184,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
     const labelDistributionNext = await extensionSearch({
       bins: multiBinScope,
       extensions: {
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         filters: {
           labels: { op: "hasAny", values: ["release", "reply"] },
         },
@@ -3193,7 +3193,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       limit: 1,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         limit: 5,
         cursor: labelDistribution.distribution.nextCursor,
@@ -3220,7 +3220,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "category",
         limit: 10,
       },
@@ -3242,7 +3242,7 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         limit: 10,
       },
@@ -3286,8 +3286,8 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
     }
 
     const extensionDiscovery = {
-      sourceAdapterId: "binny-runs.manual-run-fixture",
-      sourceAdapterVersion: "1.0.0",
+      binDefinitionId: "binny-runs.manual-run-fixture",
+      binDefinitionVersion: "1.0.0",
       binId: "binny-runs-one",
     };
     const invalidExtensionQueries = [
@@ -3368,28 +3368,28 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
       assert.deepEqual(error.diagnostic, diagnostic);
     }
 
-    const mixedAdapterRange = await client.archives.search.$post({
+    const mixedBinDefinitionRange = await client.archives.search.$post({
       json: {
         bins: ["binny-runs-one", "binny-rss-one"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: { category: { op: "eq", value: "post" } },
         },
       } as never,
     });
-    assert.equal(mixedAdapterRange.status, 400);
-    if (mixedAdapterRange.status === 400) {
-      const error = (await mixedAdapterRange.json()).error;
+    assert.equal(mixedBinDefinitionRange.status, 400);
+    if (mixedBinDefinitionRange.status === 400) {
+      const error = (await mixedBinDefinitionRange.json()).error;
       assert.equal(error.code, "invalid_input");
       assert.deepEqual(error.path, ["bins"]);
-      assert.match(error.message, /declared source adapter only/u);
+      assert.match(error.message, /declared bin definition only/u);
     }
 
     const schemaMismatchRange = await client.archives.search.$post({
       json: {
         bins: ["binny-runs-one", "binny-runs-schema-two"],
         extensions: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
+          binDefinitionId: "binny-runs.manual-run-fixture",
           filters: { category: { op: "eq", value: "post" } },
         },
       } as never,
@@ -3409,8 +3409,8 @@ async function verifyFixedSearch(baseUrl: string): Promise<void> {
         allowedValues: ["comment"],
         allowedOperations: ["eq", "in"],
         discovery: {
-          sourceAdapterId: "binny-runs.manual-run-fixture",
-          sourceAdapterVersion: "2.0.0",
+          binDefinitionId: "binny-runs.manual-run-fixture",
+          binDefinitionVersion: "2.0.0",
           binId: "binny-runs-schema-two",
         },
       });
@@ -5211,7 +5211,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         limit: 2,
       },
@@ -5236,7 +5236,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         limit: 2,
         cursor: keyPage1.distribution.nextCursor,
@@ -5261,7 +5261,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         order: "count",
         limit: 1,
@@ -5309,7 +5309,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         order: "key",
         limit: 2,
@@ -5330,7 +5330,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         order: "count",
         limit: 2,
@@ -5353,7 +5353,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         order: "count",
         limit: 2,
@@ -5381,7 +5381,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       includeCandidates: false,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "floor",
         order: "count",
         limit: 2,
@@ -5411,7 +5411,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       limit: 2,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         order: "count",
         limit: 2,
@@ -5442,7 +5442,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       limit: 2,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         order: "count",
         limit: 2,
@@ -5475,7 +5475,7 @@ async function verifyCountOrderedDistribution(baseUrl: string): Promise<void> {
       cursor: labelWithCandidates.nextCursor,
       distribution: {
         by: "extension",
-        sourceAdapterId: "binny-runs.manual-run-fixture",
+        binDefinitionId: "binny-runs.manual-run-fixture",
         field: "labels",
         order: "count",
         limit: 2,
@@ -6865,7 +6865,7 @@ async function verifyArchivePersistence(
         (await sdkResourceResponse.text()),
     );
   }
-  const sdkBytes = new TextEncoder().encode("sourceAdapter sdk image v1");
+  const sdkBytes = new TextEncoder().encode("binDefinition sdk image v1");
   assert.deepEqual(
     new Uint8Array(await sdkResourceResponse.arrayBuffer()),
     sdkBytes,
@@ -7010,7 +7010,7 @@ async function verifySearchSummaryFields(
   }
 
   const buildManifest = (includeSummaryFields: boolean) =>
-    sourceAdapterManifestSchema.parse({
+    binDefinitionManifestSchema.parse({
       id: "e2e.search-summary-fixture",
       version: includeSummaryFields ? "1.1.0" : "1.0.0",
       environment: {
@@ -7072,7 +7072,7 @@ async function verifySearchSummaryFields(
         activeRunId: null,
         claimInFlight: false,
         runtimeControlUrl: controlUrl,
-        sourceAdapter: manifest,
+        binDefinition: manifest,
         environment: {
           kind: "lightweight",
           browser: {
@@ -7215,7 +7215,7 @@ async function verifySearchSummaryFields(
       bins: [binA, binB],
       text: { in: "body" as const, groups: [[token]] },
       extensions: {
-        sourceAdapterId: "e2e.search-summary-fixture",
+        binDefinitionId: "e2e.search-summary-fixture",
         filters: { category: { op: "eq" as const, value: "reply" } },
       },
       limit: 1,
@@ -7251,7 +7251,7 @@ async function verifySearchSummaryFields(
       undefined,
     );
 
-    // Upgrade binA's adapter manifest in-place to declare searchSummaryFields.
+    // Upgrade binA's bin definition manifest in-place to declare searchSummaryFields.
     await registerBin(binA, runtimeA, summaryManifest);
 
     const afterPage1 = archiveSearchPageSchema.parse(
@@ -7329,9 +7329,9 @@ async function verifySearchRelatedItems(
     controlUrl = `http://127.0.0.1:${String(address.port)}`;
   }
 
-  const adapterId = "e2e.search-related-fixture";
-  const manifest = sourceAdapterManifestSchema.parse({
-    id: adapterId,
+  const binDefinitionId = "e2e.search-related-fixture";
+  const manifest = binDefinitionManifestSchema.parse({
+    id: binDefinitionId,
     version: "1.0.0",
     environment: {
       browser: { required: false, profileReuseAfterRestart: false },
@@ -7393,7 +7393,7 @@ async function verifySearchRelatedItems(
         activeRunId: null,
         claimInFlight: false,
         runtimeControlUrl: controlUrl,
-        sourceAdapter: manifest,
+        binDefinition: manifest,
         environment: {
           kind: "lightweight",
           browser: {
@@ -7685,7 +7685,7 @@ async function verifySearchRelatedItems(
     const relatedPage1 = archiveSearchPageSchema.parse(
       await postDiscoveredSearch(baseUrl, searchContract, {
         ...baseQuery,
-        related: { sourceAdapterId: adapterId, include: ["topicRoot"] },
+        related: { binDefinitionId: binDefinitionId, include: ["topicRoot"] },
       }),
     );
     assert.equal(relatedPage1.nextCursor, defaultPage1.nextCursor);
@@ -7700,7 +7700,7 @@ async function verifySearchRelatedItems(
         bins: [binMain],
         text: { in: "body" as const, groups: [[token]] },
         limit: 20,
-        related: { sourceAdapterId: adapterId, include: ["topicRoot"] },
+        related: { binDefinitionId: binDefinitionId, include: ["topicRoot"] },
       }),
     );
     assert.equal(relatedFullPage.results.length, 5);
@@ -7747,7 +7747,7 @@ async function verifySearchRelatedItems(
         text: { in: "body" as const, groups: [[token]] },
         asOf: commitV1.archiveSeq,
         limit: 20,
-        related: { sourceAdapterId: adapterId, include: ["topicRoot"] },
+        related: { binDefinitionId: binDefinitionId, include: ["topicRoot"] },
       }),
     );
     assert.deepEqual(Object.keys(historicalPage.relatedRevisions ?? {}), [
@@ -7766,7 +7766,10 @@ async function verifySearchRelatedItems(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           bins: [binMain],
-          related: { sourceAdapterId: adapterId, include: ["unknownRole"] },
+          related: {
+            binDefinitionId: binDefinitionId,
+            include: ["unknownRole"],
+          },
         }),
       },
     );

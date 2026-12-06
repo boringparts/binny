@@ -270,16 +270,16 @@ async function verifyInstalledSdkPackage(
   );
 }
 
-function externalAdapterSource(): string {
+function externalBinSource(): string {
   return `import {
   archiveBodyWithResources,
   archivedMedia,
   cleanContent,
-  defineSourceAdapter,
-  defineSourceAdapterAction,
+  defineBin,
+  defineBinAction,
   requirePlaywrightBrowserConnection,
   searchSummaryField,
-  SourceAdapterActionError,
+  BinActionError,
   sourceTimeFrom,
 } from "@boringparts/binny-sdk";
 import { z } from "zod";
@@ -295,7 +295,7 @@ const configSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["feedTitle"],
-        message: "The feedTitle 'forbidden' is rejected by native adapter validation.",
+        message: "The feedTitle 'forbidden' is rejected by native bin definition validation.",
       });
     }
   });
@@ -311,7 +311,7 @@ export function verifyBrowserGuard(): void {
   try {
     requirePlaywrightBrowserConnection(undefined, "1.64.2");
   } catch (error) {
-    if (!(error instanceof SourceAdapterActionError)) {
+    if (!(error instanceof BinActionError)) {
       throw error;
     }
     return;
@@ -319,18 +319,18 @@ export function verifyBrowserGuard(): void {
   throw new Error("Expected requirePlaywrightBrowserConnection to reject.");
 }
 
-export default defineSourceAdapter({
+export default defineBin({
   id: "external-demo-feed",
   version: "0.1.0",
-  description: "External standalone lightweight source adapter for SDK acceptance.",
+  description: "External standalone lightweight bin definition for SDK acceptance.",
   environment: {
     browser: { required: false, profileReuseAfterRestart: false },
   },
   configSchema,
   extensionsSchema,
   actions: {
-    check: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "Verify configuration and availability of the external demo adapter.",
+    check: defineBinAction(configSchema, extensionsSchema, {
+      description: "Verify configuration and availability of the external demo bin definition.",
       params: z.object({}),
       output: z.object({
         available: z.literal(true),
@@ -343,8 +343,8 @@ export default defineSourceAdapter({
         };
       },
     }),
-    collect: defineSourceAdapterAction(configSchema, extensionsSchema, {
-      description: "Archive a synthetic item and media resource from the external demo adapter.",
+    collect: defineBinAction(configSchema, extensionsSchema, {
+      description: "Archive a synthetic item and media resource from the external demo bin definition.",
       params: z.object({}),
       output: z.object({
         archivedTitle: z.string(),
@@ -352,7 +352,7 @@ export default defineSourceAdapter({
       }),
       async execute(context) {
         const cleaned = cleanContent(
-          "<article><p>External adapter <strong>demo</strong> body for " +
+          "<article><p>External bin definition <strong>demo</strong> body for " +
             context.config.feedTitle +
             ".</p></article>",
           { format: "html" },
@@ -365,7 +365,7 @@ export default defineSourceAdapter({
           "image/svg+xml",
         );
         if (!uploaded.ok) {
-          throw new SourceAdapterActionError({
+          throw new BinActionError({
             code: "resource_upload_failed",
             message: uploaded.error.message,
             impact: "Could not upload external demo attachment.",
@@ -511,7 +511,7 @@ async function ensureLightweightBaseImage(
   );
   await runChecked(
     "docker",
-    ["tag", "binny/source-adapter-runtime:lightweight-v1", temporaryRuntimeTag],
+    ["tag", "binny/runtime:lightweight-v1", temporaryRuntimeTag],
     artifactRoot,
   );
   return { image: temporaryRuntimeTag, owned: true };
@@ -548,20 +548,20 @@ async function resolveServerImage(
   return { image: temporaryServerTag, owned: true };
 }
 
-export async function runIsolatedSdkAndExternalAdapterAcceptance({
+export async function runIsolatedSdkAndExternalBinAcceptance({
   artifactRoot,
 }: AcceptanceOptions): Promise<void> {
   const tempRoot = await mkdtemp(
     path.join(tmpdir(), "binny-isolated-sdk-consumer-"),
   );
   const artifactDir = path.join(tempRoot, "artifacts");
-  const externalProjectDir = path.join(tempRoot, "external-adapter-project");
+  const externalProjectDir = path.join(tempRoot, "external-bin-project");
   const cliConsumerDir = path.join(tempRoot, "cli-consumer");
   const projectName = `binny-ext-sdk-${process.pid.toString(10)}`;
-  const externalAdapterImage = `${projectName}:external-adapter`;
+  const externalBinImage = `${projectName}:external-bin`;
   const tempRuntimeTag = `${projectName}:runtime-lightweight`;
   const tempServerTag = `${projectName}:server`;
-  const subnet = process.env.BINNY_EXTERNAL_ADAPTER_SUBNET ?? defaultSubnet;
+  const subnet = process.env.BINNY_EXTERNAL_BIN_SUBNET ?? defaultSubnet;
   validateSubnet(subnet);
 
   let runtimeImageOwned = false;
@@ -569,7 +569,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
   let serverImageOwned = false;
   let serverImage = tempServerTag;
   let composeStarted = false;
-  let adapterImageBuilt = false;
+  let binImageBuilt = false;
 
   try {
     await mkdir(artifactDir, { recursive: true });
@@ -581,7 +581,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
       configuredSdkTarball !== undefined && configuredSdkTarball.trim() !== ""
         ? path.resolve(configuredSdkTarball.trim())
         : await packPackage(
-            path.join(artifactRoot, "packages/source-adapter-sdk"),
+            path.join(artifactRoot, "packages/sdk"),
             artifactDir,
           );
     const localSdkTarball = path.join(
@@ -592,10 +592,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
 
     const zodManifest = JSON.parse(
       await readFile(
-        path.join(
-          artifactRoot,
-          "packages/source-adapter-sdk/node_modules/zod/package.json",
-        ),
+        path.join(artifactRoot, "packages/sdk/node_modules/zod/package.json"),
         "utf8",
       ),
     ) as { readonly version: string };
@@ -604,7 +601,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
       path.join(externalProjectDir, "package.json"),
       JSON.stringify(
         {
-          name: "external-binny-adapter-demo",
+          name: "external-binny-bin-demo",
           version: "1.0.0",
           private: true,
           type: "module",
@@ -627,7 +624,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
 
     await writeFile(
       path.join(externalProjectDir, "src", "index.ts"),
-      externalAdapterSource(),
+      externalBinSource(),
     );
     await writeFile(
       path.join(externalProjectDir, "tsconfig.json"),
@@ -675,10 +672,10 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
         "-e",
         [
           'import assert from "node:assert/strict";',
-          'import { sourceAdapterManifest } from "@boringparts/binny-sdk";',
-          'import adapter, { verifyBrowserGuard } from "./dist/index.js";',
+          'import { binManifest } from "@boringparts/binny-sdk";',
+          'import binDefinition, { verifyBrowserGuard } from "./dist/index.js";',
           "verifyBrowserGuard();",
-          "const manifest = sourceAdapterManifest(adapter);",
+          "const manifest = binManifest(binDefinition);",
           'assert.equal(manifest.id, "external-demo-feed");',
           'assert.deepEqual(manifest.searchSummaryFields, ["topic"]);',
         ].join("\n"),
@@ -695,8 +692,8 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
         "-e",
         [
           'import assert from "node:assert/strict";',
-          'import { defineSourceAdapter } from "@boringparts/binny-sdk";',
-          'assert.equal(typeof defineSourceAdapter, "function");',
+          'import { defineBin } from "@boringparts/binny-sdk";',
+          'assert.equal(typeof defineBin, "function");',
         ].join("\n"),
       ],
       externalProjectDir,
@@ -749,11 +746,11 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
       path.join(externalProjectDir, "Dockerfile"),
       [
         `FROM ${lightweightBaseImage}`,
-        "ENV BINNY_SOURCE_ADAPTER_ENTRY=/app/adapter/dist/index.js",
+        "ENV BINNY_BIN_ENTRY=/app/bin/dist/index.js",
         "WORKDIR /app",
-        "COPY --chown=node:node package.json /app/adapter/package.json",
-        "COPY --chown=node:node dist /app/adapter/dist",
-        "COPY --chown=node:node node_modules /app/adapter/node_modules",
+        "COPY --chown=node:node package.json /app/bin/package.json",
+        "COPY --chown=node:node dist /app/bin/dist",
+        "COPY --chown=node:node node_modules /app/bin/node_modules",
         "USER node",
         "",
       ].join("\n"),
@@ -761,10 +758,10 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
 
     await runChecked(
       "docker",
-      ["build", "--tag", externalAdapterImage, "."],
+      ["build", "--tag", externalBinImage, "."],
       externalProjectDir,
     );
-    adapterImageBuilt = true;
+    binImageBuilt = true;
 
     await writeFile(
       path.join(externalProjectDir, "compose.yaml"),
@@ -803,14 +800,14 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
         "      - /var/run/docker.sock:/var/run/docker.sock",
         "    restart: unless-stopped",
         "",
-        "  external-adapter:",
-        `    image: ${externalAdapterImage}`,
+        "  external-bin:",
+        `    image: ${externalBinImage}`,
         "    depends_on:",
         "      server:",
         "        condition: service_started",
         "    environment:",
         "      BINNY_API_URL: http://server:3000",
-        "      BINNY_RUNTIME_CONTROL_URL: http://external-adapter:8080",
+        "      BINNY_RUNTIME_CONTROL_URL: http://external-bin:8080",
         "      BINNY_BIN_ID: external-demo-bin",
         "      BINNY_RUNTIME_PORT: 8080",
         "      BINNY_RUNTIME_ENVIRONMENT: lightweight",
@@ -818,8 +815,8 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
         '      io.binny.managed-runtime: "true"',
         "    restart: unless-stopped",
         "",
-        "  external-adapter-bad-control:",
-        `    image: ${externalAdapterImage}`,
+        "  external-bin-bad-control:",
+        `    image: ${externalBinImage}`,
         "    profiles: [bad-control]",
         "    depends_on:",
         "      server:",
@@ -877,7 +874,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
 
     type BinDetails = {
       readonly id: string;
-      readonly sourceAdapterId: string;
+      readonly binDefinitionId: string;
       readonly config: Readonly<Record<string, unknown>>;
       readonly execution: {
         readonly status: string;
@@ -888,8 +885,8 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
     };
 
     type BinConfigSchemaDiscovery = {
-      readonly sourceAdapterId: string;
-      readonly sourceAdapterVersion: string;
+      readonly binDefinitionId: string;
+      readonly binDefinitionVersion: string;
       readonly configSchema: Readonly<Record<string, unknown>>;
     };
 
@@ -943,15 +940,15 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
     };
 
     const registeredBin = await waitForBinRegistration("external-demo-bin");
-    assert.equal(registeredBin.sourceAdapterId, "external-demo-feed");
+    assert.equal(registeredBin.binDefinitionId, "external-demo-feed");
     assert.equal(registeredBin.execution.status, "incompatible");
 
     const configSchemaDiscovery = cliData<BinConfigSchemaDiscovery>(
       await cli(["bin", "config-schema", "external-demo-bin"]),
       "discovered",
     );
-    assert.equal(configSchemaDiscovery.sourceAdapterId, "external-demo-feed");
-    assert.equal(configSchemaDiscovery.sourceAdapterVersion, "0.1.0");
+    assert.equal(configSchemaDiscovery.binDefinitionId, "external-demo-feed");
+    assert.equal(configSchemaDiscovery.binDefinitionVersion, "0.1.0");
 
     // Verify invalid persistent configuration is rejected with locatable path.
     const invalidConfigResult = await cli([
@@ -1087,7 +1084,7 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
           bins: ["external-demo-bin"],
           text: { in: "both", groups: [["External"]] },
           extensions: {
-            sourceAdapterId: "external-demo-feed",
+            binDefinitionId: "external-demo-feed",
             filters: { topic: { op: "eq", value: "sdk-acceptance" } },
           },
         }),
@@ -1165,19 +1162,19 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
     );
     assert.equal(sleepingBin.execution.phase, "sleeping");
 
-    const adapterContainerId = (
+    const binContainerId = (
       await runChecked(
         "docker",
-        [...composeArgs, "ps", "--all", "--quiet", "external-adapter"],
+        [...composeArgs, "ps", "--all", "--quiet", "external-bin"],
         externalProjectDir,
       )
     ).stdout.trim();
-    assert.ok(adapterContainerId.length > 0);
+    assert.ok(binContainerId.length > 0);
     const inspectedState = JSON.parse(
       (
         await runChecked(
           "docker",
-          ["inspect", "--format", "{{json .State}}", adapterContainerId],
+          ["inspect", "--format", "{{json .State}}", binContainerId],
           externalProjectDir,
         )
       ).stdout,
@@ -1226,20 +1223,14 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
         "bad-control",
         "up",
         "--detach",
-        "external-adapter-bad-control",
+        "external-bin-bad-control",
       ],
       externalProjectDir,
     );
     const badContainerId = (
       await runChecked(
         "docker",
-        [
-          ...composeArgs,
-          "ps",
-          "--all",
-          "--quiet",
-          "external-adapter-bad-control",
-        ],
+        [...composeArgs, "ps", "--all", "--quiet", "external-bin-bad-control"],
         externalProjectDir,
       )
     ).stdout.trim();
@@ -1305,10 +1296,10 @@ export async function runIsolatedSdkAndExternalAdapterAcceptance({
         externalProjectDir,
       ).catch(() => undefined);
     }
-    if (adapterImageBuilt) {
+    if (binImageBuilt) {
       await run(
         "docker",
-        ["image", "rm", "--force", externalAdapterImage],
+        ["image", "rm", "--force", externalBinImage],
         tempRoot,
       ).catch(() => undefined);
     }

@@ -4,18 +4,20 @@ import { postgresTextSchema } from "./postgres-text.ts";
 
 /**
  * Public HTTP route compatibility version, independent of the runtime protocol.
- * Version 12 adds adapter-declared `searchRelations`, on-demand `related` search
+ * Version 12 adds bin-definition-declared `searchRelations`, on-demand `related` search
  * requests, and deduplicated `relatedRevisions` to archive query and discovery.
  * Version 13 replaces the noVNC web viewer and WebSocket reverse tunnel with
  * direct native VNC access (one-time password on create, host port when ready).
  * Version 14 removes `suggestion` from public manual-run/archive diagnostics,
  * adds structured `sessionState` and `humanSession` facts on runs, and exposes
  * structured batch-read limit/reference diagnostics.
+ * Version 15 introduces `binDefinition*` fields and the `bins` naming across
+ * the public API and CLI.
  */
-export const publicApiProtocolVersion = 14;
+export const publicApiProtocolVersion = 15;
 
 /** Archive search and batch-read contract version. */
-export const archiveQueryContractVersion = 7;
+export const archiveQueryContractVersion = 8;
 export const archiveQueryContractPath = "/meta/query";
 
 export const serviceCapabilities = {

@@ -2,7 +2,7 @@
   "name": "@binny/contracts",
   "version": "0.0.0",
   "private": true,
-  "description": "Shared contracts for archives, queries, runs, and source adapters, independent of HTTP and business implementations.",
+  "description": "Shared contracts for archives, queries, runs, and bin definitions, independent of HTTP and business implementations.",
   "files": [
     "dist"
   ],

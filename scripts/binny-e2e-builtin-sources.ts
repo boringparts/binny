@@ -94,7 +94,7 @@ function pdf(title: string, lines: readonly string[]): BuiltinSourceResponse {
 }
 
 /**
- * Resolves controlled fixture HTTP responses for the public example adapters
+ * Resolves controlled fixture HTTP responses for the public example bin definitions
  * (`arxiv`, `github-releases`).
  */
 export function builtinSourceResponse(

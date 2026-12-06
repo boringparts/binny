@@ -1,7 +1,7 @@
 import * as z from "zod";
 
+import { binDefinitionIdSchema } from "./bin-definition-id.ts";
 import { postgresTextSchema } from "./postgres-text.ts";
-import { sourceAdapterIdSchema } from "./source-adapter-id.ts";
 
 /** Scalar JSON values that can be compared with a declared extension field. */
 export const archiveExtensionScalarSchema = z.union([
@@ -41,10 +41,10 @@ export const archiveExtensionFieldFilterSchema = z.discriminatedUnion("op", [
 
 const archiveExtensionFieldNameSchema = postgresTextSchema.min(1).max(128);
 
-/** An explicit adapter scope and one controlled condition per extension field. */
+/** An explicit bin definition scope and one controlled condition per extension field. */
 export const archiveSearchExtensionsSchema = z
   .object({
-    sourceAdapterId: sourceAdapterIdSchema,
+    binDefinitionId: binDefinitionIdSchema,
     filters: z
       .record(
         archiveExtensionFieldNameSchema,
@@ -80,7 +80,7 @@ export const archiveExtensionSummaryValueSchema = z.union([
 
 /**
  * Queryable field operations are derived from the property type in the saved
- * adapter extension schema. Optional or nullable fields do not match when the
+ * bin definition extension schema. Optional or nullable fields do not match when the
  * archived value is absent or null.
  */
 export const archiveExtensionFieldDiscoverySchema = z
@@ -121,7 +121,7 @@ export const archiveSearchRelationRoleSchema = postgresTextSchema.regex(
   /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u,
 );
 
-export const sourceAdapterSearchRelationSchema = z
+export const binSearchRelationSchema = z
   .object({
     relationName: postgresTextSchema.min(1).max(128),
     direction: z.enum(["incoming", "outgoing"]),
@@ -129,22 +129,22 @@ export const sourceAdapterSearchRelationSchema = z
   })
   .strict();
 
-export const sourceAdapterSearchRelationsMapSchema = z.record(
+export const binSearchRelationsMapSchema = z.record(
   archiveSearchRelationRoleSchema,
-  sourceAdapterSearchRelationSchema,
+  binSearchRelationSchema,
 );
 
-/** Return the selected adapter's declared extension fields, summary fields, and search relations. */
-export const sourceAdapterExtensionFieldsDiscoverySchema = z
+/** Return the selected bin definition's declared extension fields, summary fields, and search relations. */
+export const binExtensionFieldsDiscoverySchema = z
   .object({
-    sourceAdapterId: sourceAdapterIdSchema,
-    sourceAdapterVersion: postgresTextSchema.min(1),
+    binDefinitionId: binDefinitionIdSchema,
+    binDefinitionVersion: postgresTextSchema.min(1),
     fields: z.record(
       archiveExtensionFieldNameSchema,
       archiveExtensionFieldDiscoverySchema,
     ),
     summaryFields: z.array(archiveExtensionSummaryFieldDiscoverySchema),
-    searchRelations: sourceAdapterSearchRelationsMapSchema,
+    searchRelations: binSearchRelationsMapSchema,
   })
   .strict();
 
@@ -451,7 +451,7 @@ function resolveSummaryFieldInSchema(
   if (currentObject === undefined) {
     return {
       ok: false,
-      message: "Adapter extensionsSchema must describe a JSON object.",
+      message: "Bin definition extensionsSchema must describe a JSON object.",
     };
   }
   let allRequired = true;
@@ -528,8 +528,8 @@ function resolveSummaryFieldInSchema(
   };
 }
 
-/** Validate declared summary field paths against an adapter's JSON Schema. */
-export function validateSourceAdapterSummaryFields(
+/** Validate declared summary field paths against an bin definition's JSON Schema. */
+export function validateBinSummaryFields(
   extensionsSchema: Readonly<Record<string, unknown>>,
   searchSummaryFields: readonly string[],
 ): readonly { readonly index: number; readonly message: string }[] {
@@ -552,8 +552,8 @@ export function validateSourceAdapterSummaryFields(
   return issues;
 }
 
-/** Resolve declared summary fields from a stored or live adapter manifest. */
-export function resolveSourceAdapterSummaryFields(manifest: {
+/** Resolve declared summary fields from a stored or live bin definition manifest. */
+export function resolveBinSummaryFields(manifest: {
   readonly extensionsSchema: Readonly<Record<string, unknown>>;
   readonly searchSummaryFields?: readonly string[] | undefined;
 }): ArchiveExtensionSummaryFieldDiscovery[] {
@@ -589,7 +589,7 @@ function isArchiveExtensionScalar(value: unknown): value is ExtensionScalar {
 }
 
 /**
- * Extract adapter-declared summary values from a matched revision's stored
+ * Extract bin-definition-declared summary values from a matched revision's stored
  * extensions object. Absent and null values are omitted rather than guessed.
  */
 export function extractArchiveSummaryExtensions(
@@ -626,16 +626,16 @@ export function extractArchiveSummaryExtensions(
 }
 
 /**
- * Project an adapter's authoritative JSON Schema into a concise field catalog.
+ * Project an bin definition's authoritative JSON Schema into a concise field catalog.
  * Nested object members stay discoverable as an object field but have no query
  * operations.
  */
-export function discoverSourceAdapterExtensionFields(input: {
-  readonly sourceAdapterId: string;
-  readonly sourceAdapterVersion: string;
+export function discoverBinExtensionFields(input: {
+  readonly binDefinitionId: string;
+  readonly binDefinitionVersion: string;
   readonly extensionsSchema: Readonly<Record<string, unknown>>;
   readonly searchSummaryFields?: readonly string[] | undefined;
-  readonly searchRelations?: SourceAdapterSearchRelationsMap | undefined;
+  readonly searchRelations?: BinSearchRelationsMap | undefined;
 }) {
   const properties = input.extensionsSchema.properties;
   const required = Array.isArray(input.extensionsSchema.required)
@@ -663,27 +663,23 @@ export function discoverSourceAdapterExtensionFields(input: {
         ),
       )
     : {};
-  const summaryFields = resolveSourceAdapterSummaryFields({
+  const summaryFields = resolveBinSummaryFields({
     extensionsSchema: input.extensionsSchema,
     ...(input.searchSummaryFields === undefined
       ? {}
       : { searchSummaryFields: input.searchSummaryFields }),
   });
-  return sourceAdapterExtensionFieldsDiscoverySchema.parse({
-    sourceAdapterId: input.sourceAdapterId,
-    sourceAdapterVersion: input.sourceAdapterVersion,
+  return binExtensionFieldsDiscoverySchema.parse({
+    binDefinitionId: input.binDefinitionId,
+    binDefinitionVersion: input.binDefinitionVersion,
     fields,
     summaryFields,
     searchRelations: input.searchRelations ?? {},
   });
 }
 
-export type SourceAdapterSearchRelation = z.infer<
-  typeof sourceAdapterSearchRelationSchema
->;
-export type SourceAdapterSearchRelationsMap = z.infer<
-  typeof sourceAdapterSearchRelationsMapSchema
->;
+export type BinSearchRelation = z.infer<typeof binSearchRelationSchema>;
+export type BinSearchRelationsMap = z.infer<typeof binSearchRelationsMapSchema>;
 export type ArchiveExtensionScalar = z.infer<
   typeof archiveExtensionScalarSchema
 >;
@@ -702,6 +698,6 @@ export type ArchiveExtensionFieldFilter = z.infer<
 export type ArchiveSearchExtensions = z.infer<
   typeof archiveSearchExtensionsSchema
 >;
-export type SourceAdapterExtensionFieldsDiscovery = z.infer<
-  typeof sourceAdapterExtensionFieldsDiscoverySchema
+export type BinExtensionFieldsDiscovery = z.infer<
+  typeof binExtensionFieldsDiscoverySchema
 >;

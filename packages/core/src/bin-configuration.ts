@@ -6,12 +6,12 @@ import {
   binUpdateInputSchema,
   runtimeHeartbeatTimeoutMs,
   runtimeProtocolVersion,
-  sourceAdapterManifestStoredSchema,
+  binDefinitionManifestStoredSchema,
   type BinConfiguration,
   type BinConfigurationOperations,
   type BinError,
   type BinOperation,
-  type SourceAdapterManifest,
+  type BinManifest,
   type JsonObject,
 } from "@binny/contracts";
 import {
@@ -31,14 +31,14 @@ import { and, eq, sql } from "drizzle-orm";
 
 import { validateConfigurationAtRuntime } from "./runtime-configuration-validation.ts";
 import {
-  canAdapterAutoSleep,
+  canBinDefinitionAutoSleep,
   readEffectiveIdleTimeoutSeconds,
   type RuntimeContainerCoordinator,
 } from "./runtime-container.ts";
 
 const binSelection = {
   id: binConfigurations.id,
-  sourceAdapter: binConfigurations.sourceAdapter,
+  binDefinition: binConfigurations.binDefinition,
   identityId: binConfigurations.identityId,
   config: binConfigurations.config,
   configNativeValid: binConfigurations.configNativeValid,
@@ -50,11 +50,11 @@ const binSelection = {
 };
 const configValidationSelection = {
   id: binConfigurations.id,
-  sourceAdapter: binConfigurations.sourceAdapter,
+  binDefinition: binConfigurations.binDefinition,
   config: binConfigurations.config,
   configNativeValid: binConfigurations.configNativeValid,
   runtimeId: runtimeConnections.runtimeId,
-  runtimeSourceAdapter: runtimeConnections.sourceAdapter,
+  runtimeBinDefinition: runtimeConnections.binDefinition,
   runtimeControlUrl: runtimeConnections.runtimeControlUrl,
   protocolVersion: runtimeConnections.protocolVersion,
   ownerGeneration: runtimeConnections.ownerGeneration,
@@ -62,9 +62,9 @@ const configValidationSelection = {
   lastHeartbeatAt: runtimeConnections.lastHeartbeatAt,
 };
 const addFormats = formats.default.default;
-const sourceAdapterValidatorCacheLimit = 32;
+const binDefinitionValidatorCacheLimit = 32;
 
-type CompiledSourceAdapterValidators = {
+type CompiledBinDefinitionValidators = {
   readonly configuration: ValidateFunction;
   readonly extensions: ValidateFunction;
   readonly actions: Readonly<Record<string, ValidateFunction>>;
@@ -72,9 +72,9 @@ type CompiledSourceAdapterValidators = {
   readonly compiler: Ajv2020;
 };
 
-const sourceAdapterValidatorCache = new Map<
+const binDefinitionValidatorCache = new Map<
   string,
-  CompiledSourceAdapterValidators
+  CompiledBinDefinitionValidators
 >();
 
 function dynamicSchemaPath(issue: ErrorObject): (string | number)[] {
@@ -143,66 +143,66 @@ function createDynamicSchema(
       error: {
         code: "invalid_manifest",
         message:
-          "The source adapter JSON Schema is invalid or uses an unsupported keyword.",
+          "The bin definition JSON Schema is invalid or uses an unsupported keyword.",
         path: [...path],
       },
     };
   }
 }
 
-function dynamicSchemaCacheKey(sourceAdapter: SourceAdapterManifest): string {
-  const actions = Object.entries(sourceAdapter.actions)
+function dynamicSchemaCacheKey(binDefinition: BinManifest): string {
+  const actions = Object.entries(binDefinition.actions)
     .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([name, action]) => [name, action.params, action.output]);
   return JSON.stringify({
-    config: sourceAdapter.configSchema,
-    extensions: sourceAdapter.extensionsSchema,
+    config: binDefinition.configSchema,
+    extensions: binDefinition.extensionsSchema,
     actions,
   });
 }
 
-function compileSourceAdapterValidators(sourceAdapter: SourceAdapterManifest): {
-  readonly validators: CompiledSourceAdapterValidators | undefined;
+function compileBinDefinitionValidators(binDefinition: BinManifest): {
+  readonly validators: CompiledBinDefinitionValidators | undefined;
   readonly error: BinError | undefined;
 } {
-  const cacheKey = dynamicSchemaCacheKey(sourceAdapter);
-  const cached = sourceAdapterValidatorCache.get(cacheKey);
+  const cacheKey = dynamicSchemaCacheKey(binDefinition);
+  const cached = binDefinitionValidatorCache.get(cacheKey);
   if (cached !== undefined) {
-    sourceAdapterValidatorCache.delete(cacheKey);
-    sourceAdapterValidatorCache.set(cacheKey, cached);
+    binDefinitionValidatorCache.delete(cacheKey);
+    binDefinitionValidatorCache.set(cacheKey, cached);
     return { validators: cached, error: undefined };
   }
 
   const compiler = new Ajv2020({ strictTypes: false });
   addFormats(compiler);
   const config = createDynamicSchema(
-    sourceAdapter.configSchema,
-    ["sourceAdapter", "configSchema"],
+    binDefinition.configSchema,
+    ["binDefinition", "configSchema"],
     compiler,
   );
   if (config.error !== undefined)
     return { validators: undefined, error: config.error };
 
   const extensions = createDynamicSchema(
-    sourceAdapter.extensionsSchema,
-    ["sourceAdapter", "extensionsSchema"],
+    binDefinition.extensionsSchema,
+    ["binDefinition", "extensionsSchema"],
     compiler,
   );
   if (extensions.error !== undefined)
     return { validators: undefined, error: extensions.error };
 
   const actions: Record<string, ValidateFunction> = {};
-  for (const [name, action] of Object.entries(sourceAdapter.actions)) {
+  for (const [name, action] of Object.entries(binDefinition.actions)) {
     const result = createDynamicSchema(
       action.params,
-      ["sourceAdapter", "actions", name, "params"],
+      ["binDefinition", "actions", name, "params"],
       compiler,
     );
     if (result.error !== undefined)
       return { validators: undefined, error: result.error };
     const output = createDynamicSchema(
       action.output,
-      ["sourceAdapter", "actions", name, "output"],
+      ["binDefinition", "actions", name, "output"],
       compiler,
     );
     if (output.error !== undefined)
@@ -216,73 +216,73 @@ function compileSourceAdapterValidators(sourceAdapter: SourceAdapterManifest): {
     actions,
     compiler,
   };
-  sourceAdapterValidatorCache.set(cacheKey, validators);
-  if (sourceAdapterValidatorCache.size > sourceAdapterValidatorCacheLimit) {
-    const oldestKey = sourceAdapterValidatorCache.keys().next();
-    if (!oldestKey.done) sourceAdapterValidatorCache.delete(oldestKey.value);
+  binDefinitionValidatorCache.set(cacheKey, validators);
+  if (binDefinitionValidatorCache.size > binDefinitionValidatorCacheLimit) {
+    const oldestKey = binDefinitionValidatorCache.keys().next();
+    if (!oldestKey.done) binDefinitionValidatorCache.delete(oldestKey.value);
   }
   return { validators, error: undefined };
 }
 
-/** Validate an archive extension object against the schema registered by its source adapter. */
-export function validateSourceAdapterExtensions(
-  sourceAdapter: SourceAdapterManifest,
+/** Validate an archive extension object against the schema registered by its bin definition. */
+export function validateBinDefinitionExtensions(
+  binDefinition: BinManifest,
   extensions: JsonObject,
 ): BinError | undefined {
-  const checked = sourceAdapterManifestStoredSchema.safeParse(sourceAdapter);
+  const checked = binDefinitionManifestStoredSchema.safeParse(binDefinition);
   if (!checked.success) {
     const issue = checked.error.issues[0];
     return {
       code: "invalid_manifest",
       message:
         issue?.message ??
-        "The source adapter declaration has an invalid format.",
+        "The bin definition declaration has an invalid format.",
       ...(issue === undefined
         ? {}
-        : { path: schemaIssuePath(["sourceAdapter"], issue.path) }),
+        : { path: schemaIssuePath(["binDefinition"], issue.path) }),
     };
   }
 
-  const built = compileSourceAdapterValidators(checked.data);
+  const built = compileBinDefinitionValidators(checked.data);
   if (built.error !== undefined) return built.error;
   if (built.validators!.extensions(extensions)) return undefined;
 
   const issue = built.validators!.extensions.errors?.[0];
   return {
     code: "invalid_input",
-    message: "Archive extensions do not match the source adapter schema.",
+    message: "Archive extensions do not match the bin definition schema.",
     ...(issue === undefined
       ? {}
       : { path: ["extensions", ...dynamicSchemaPath(issue)] }),
   };
 }
 
-export function validateSourceAdapterConfiguration(
-  sourceAdapter: SourceAdapterManifest,
+export function validateBinDefinitionConfiguration(
+  binDefinition: BinManifest,
   config: JsonObject,
 ): BinError | undefined {
-  const checked = sourceAdapterManifestStoredSchema.safeParse(sourceAdapter);
+  const checked = binDefinitionManifestStoredSchema.safeParse(binDefinition);
   if (!checked.success) {
     const issue = checked.error.issues[0];
     return {
       code: "invalid_manifest",
       message:
         issue?.message ??
-        "The source adapter declaration has an invalid format.",
+        "The bin definition declaration has an invalid format.",
       ...(issue === undefined
         ? {}
-        : { path: schemaIssuePath(["sourceAdapter"], issue.path) }),
+        : { path: schemaIssuePath(["binDefinition"], issue.path) }),
     };
   }
 
-  const built = compileSourceAdapterValidators(sourceAdapter);
+  const built = compileBinDefinitionValidators(binDefinition);
   if (built.error !== undefined) return built.error;
   if (built.validators!.configuration(config)) return undefined;
 
   const issue = built.validators!.configuration.errors?.[0];
   return {
     code: "invalid_configuration",
-    message: "The configuration does not match the source adapter's schema.",
+    message: "The configuration does not match the bin definition's schema.",
     ...(issue === undefined
       ? {}
       : { path: ["config", ...dynamicSchemaPath(issue)] }),
@@ -290,26 +290,26 @@ export function validateSourceAdapterConfiguration(
 }
 
 function validateRuntimeSleepIdlePolicy(
-  sourceAdapter: SourceAdapterManifest,
+  binDefinition: BinManifest,
   idleTimeoutSeconds: number | null,
   errorPath: (string | number)[],
 ): BinError | undefined {
-  if (idleTimeoutSeconds === null || canAdapterAutoSleep(sourceAdapter))
+  if (idleTimeoutSeconds === null || canBinDefinitionAutoSleep(binDefinition))
     return undefined;
 
   const reason =
-    sourceAdapter.environment.browser.profileReuseUnavailableReason;
+    binDefinition.environment.browser.profileReuseUnavailableReason;
   return {
     code: "invalid_configuration",
     message:
       reason === undefined
-        ? "The source adapter cannot reuse its browser profile after shutdown."
-        : `The source adapter cannot reuse its browser profile after shutdown: ${reason}`,
+        ? "The bin definition cannot reuse its browser profile after shutdown."
+        : `The bin definition cannot reuse its browser profile after shutdown: ${reason}`,
     path: errorPath,
   };
 }
 
-export type SourceAdapterActionValidation =
+export type BinActionValidation =
   | { readonly ok: true }
   | {
       readonly ok: false;
@@ -322,12 +322,12 @@ export type SourceAdapterActionValidation =
     };
 
 /** Validates the requested action and parameters against the registered manifest when creating a run. */
-export function validateSourceAdapterActionParameters(
-  sourceAdapter: SourceAdapterManifest,
+export function validateBinActionDefinitionParameters(
+  binDefinition: BinManifest,
   actionName: string,
   params: JsonObject,
-): SourceAdapterActionValidation {
-  const checked = sourceAdapterManifestStoredSchema.safeParse(sourceAdapter);
+): BinActionValidation {
+  const checked = binDefinitionManifestStoredSchema.safeParse(binDefinition);
   if (!checked.success) {
     const issue = checked.error.issues[0];
     return {
@@ -335,10 +335,10 @@ export function validateSourceAdapterActionParameters(
       code: "invalid_manifest",
       message:
         issue?.message ??
-        "The source adapter declaration has an invalid format.",
+        "The bin definition declaration has an invalid format.",
       ...(issue === undefined
         ? {}
-        : { path: schemaIssuePath(["sourceAdapter"], issue.path) }),
+        : { path: schemaIssuePath(["binDefinition"], issue.path) }),
     };
   }
 
@@ -346,12 +346,12 @@ export function validateSourceAdapterActionParameters(
     return {
       ok: false,
       code: "action_not_found",
-      message: "The source adapter does not declare this action.",
+      message: "The bin definition does not declare this action.",
       path: ["action"],
     };
   }
 
-  const built = compileSourceAdapterValidators(checked.data);
+  const built = compileBinDefinitionValidators(checked.data);
   if (built.error !== undefined) {
     return {
       ok: false,
@@ -367,7 +367,7 @@ export function validateSourceAdapterActionParameters(
   return {
     ok: false,
     code: "invalid_action_parameters",
-    message: "The action parameters do not match the source adapter's schema.",
+    message: "The action parameters do not match the bin definition's schema.",
     ...(issue === undefined
       ? {}
       : { path: ["params", ...dynamicSchemaPath(issue)] }),
@@ -403,7 +403,7 @@ function rowToConfiguration(row: BinRow): BinConfiguration {
   const idleTimeoutSeconds = readEffectiveIdleTimeoutSeconds(row);
   return binConfigurationSchema.parse({
     id: row.id,
-    sourceAdapter: row.sourceAdapter,
+    binDefinition: row.binDefinition,
     identityId: row.identityId,
     config: row.config,
     runtimeSleep: { idleTimeoutSeconds },
@@ -483,8 +483,8 @@ export function createBinConfigurationStore(
             Date.now() - validationSnapshot.lastHeartbeatAt.getTime() <=
               runtimeHeartbeatTimeoutMs &&
             isDeepStrictEqual(
-              validationSnapshot.sourceAdapter,
-              validationSnapshot.runtimeSourceAdapter,
+              validationSnapshot.binDefinition,
+              validationSnapshot.runtimeBinDefinition,
             );
           if (!available) {
             return failure(
@@ -494,12 +494,12 @@ export function createBinConfigurationStore(
               ["config"],
             );
           }
-          const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-            validationSnapshot.sourceAdapter,
+          const binDefinition = binDefinitionManifestStoredSchema.parse(
+            validationSnapshot.binDefinition,
           );
           const validation = await validateConfigurationAtRuntime(
             validationSnapshot.runtimeControlUrl!,
-            sourceAdapter,
+            binDefinition,
             checked.data.config!,
           );
           if (!validation.ok) {
@@ -521,18 +521,18 @@ export function createBinConfigurationStore(
 
           const existing = binConfigurationSettingsSchema.parse({
             id: previous.id,
-            sourceAdapter: previous.sourceAdapter,
+            binDefinition: previous.binDefinition,
             identityId: previous.identityId,
             config: previous.config,
           });
-          const sourceAdapter = existing.sourceAdapter;
+          const binDefinition = existing.binDefinition;
           const config = checked.data.config ?? existing.config;
           const idleTimeoutSeconds =
             requestedIdleTimeout === undefined
               ? readEffectiveIdleTimeoutSeconds(previous)
               : requestedIdleTimeout;
-          const invalid = validateSourceAdapterConfiguration(
-            sourceAdapter,
+          const invalid = validateBinDefinitionConfiguration(
+            binDefinition,
             config,
           );
           if (invalid !== undefined && checked.data.config === undefined)
@@ -554,8 +554,8 @@ export function createBinConfigurationStore(
                 validationSnapshot.config,
               ) ||
               !isDeepStrictEqual(
-                currentRuntime.sourceAdapter,
-                validationSnapshot.sourceAdapter,
+                currentRuntime.binDefinition,
+                validationSnapshot.binDefinition,
               ) ||
               currentRuntime.runtimeId !== validationSnapshot.runtimeId ||
               currentRuntime.ownerGeneration !==
@@ -565,8 +565,8 @@ export function createBinConfigurationStore(
               currentRuntime.runtimeControlUrl !==
                 validationSnapshot.runtimeControlUrl ||
               !isDeepStrictEqual(
-                currentRuntime.runtimeSourceAdapter,
-                validationSnapshot.runtimeSourceAdapter,
+                currentRuntime.runtimeBinDefinition,
+                validationSnapshot.runtimeBinDefinition,
               ) ||
               currentRuntime.disconnected ||
               currentRuntime.lastHeartbeatAt === null ||
@@ -582,7 +582,7 @@ export function createBinConfigurationStore(
             }
           }
           const invalidIdlePolicy = validateRuntimeSleepIdlePolicy(
-            sourceAdapter,
+            binDefinition,
             idleTimeoutSeconds,
             idlePolicyPath,
           );

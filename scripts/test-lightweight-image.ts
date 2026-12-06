@@ -70,7 +70,7 @@ try {
       "exec",
       "turbo",
       "run",
-      "@binny/source-adapter-runtime#image:build:configuration-fixture",
+      "@binny/runtime#image:build:configuration-fixture",
     ],
     {
       env: {
@@ -120,7 +120,7 @@ try {
   }
   assert.deepStrictEqual(manifest, {
     protocolVersion: 10,
-    sourceAdapter: {
+    binDefinition: {
       id: "binny-runtime.configuration-validation-fixture",
       version: "1.0.0",
       environment: {
@@ -178,8 +178,8 @@ try {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        sourceAdapterId: "binny-runtime.configuration-validation-fixture",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "binny-runtime.configuration-validation-fixture",
+        binDefinitionVersion: "1.0.0",
         config: {},
       }),
     },
@@ -197,8 +197,8 @@ try {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        sourceAdapterId: "binny-runtime.configuration-validation-fixture",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "binny-runtime.configuration-validation-fixture",
+        binDefinitionVersion: "1.0.0",
         config: { section: "forbidden" },
       }),
     },
@@ -219,8 +219,8 @@ try {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        sourceAdapterId: "binny-runtime.configuration-validation-fixture",
-        sourceAdapterVersion: "0.9.0",
+        binDefinitionId: "binny-runtime.configuration-validation-fixture",
+        binDefinitionVersion: "0.9.0",
         config: {},
       }),
     },
@@ -229,9 +229,9 @@ try {
   assert.deepEqual(await wrongVersion.json(), {
     valid: false,
     error: {
-      code: "source_adapter_version_mismatch",
+      code: "bin_definition_version_mismatch",
       message:
-        "The configuration validation request does not match this runtime's source adapter version.",
+        "The configuration validation request does not match this runtime's bin definition version.",
     },
   });
 } finally {

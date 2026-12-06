@@ -22,20 +22,20 @@ const expectedDefaultTargets = [
   "runtime-manual-runs-fixture",
   "runtime-schema-fixture",
   "runtime-vnc-viewer-fixture",
-  "adapter-lightweight-resource-fixture",
-  "adapter-browser-session-fixture",
-  "adapter-rss",
-  "adapter-arxiv",
-  "adapter-github-releases",
+  "bin-lightweight-resource-fixture",
+  "bin-browser-session-fixture",
+  "bin-rss",
+  "bin-arxiv",
+  "bin-github-releases",
 ] as const;
 
 const expectedPublicTargets = [
   "public-server",
   "public-runtime-lightweight",
   "public-runtime-browser",
-  "public-adapter-rss",
-  "public-adapter-github-releases",
-  "public-adapter-arxiv",
+  "public-bin-rss",
+  "public-bin-github-releases",
+  "public-bin-arxiv",
 ] as const;
 
 const expectedAllTargets = [
@@ -145,13 +145,13 @@ void describe("Buildx Bake base image contexts", () => {
         const target: unknown = targets[targetName];
         assert.ok(isRecord(target));
         const extraContexts: Record<string, string> =
-          targetName === "adapter-rss" ||
-          targetName === "adapter-arxiv" ||
-          targetName === "adapter-github-releases"
+          targetName === "bin-rss" ||
+          targetName === "bin-arxiv" ||
+          targetName === "bin-github-releases"
             ? { "runtime-lightweight": "target:runtime-lightweight" }
-            : targetName === "public-adapter-rss" ||
-                targetName === "public-adapter-arxiv" ||
-                targetName === "public-adapter-github-releases"
+            : targetName === "public-bin-rss" ||
+                targetName === "public-bin-arxiv" ||
+                targetName === "public-bin-github-releases"
               ? { "runtime-lightweight": "target:public-runtime-lightweight" }
               : {};
         assert.deepEqual(
@@ -166,7 +166,7 @@ void describe("Buildx Bake base image contexts", () => {
 
       for (const amd64Target of [
         "runtime-browser",
-        "adapter-browser-session-fixture",
+        "bin-browser-session-fixture",
         ...expectedPublicTargets,
       ]) {
         const target: unknown = targets[amd64Target];
@@ -208,9 +208,9 @@ void describe("Buildx Bake base image contexts", () => {
         "public-server": "binny-server",
         "public-runtime-lightweight": "binny-runtime-lightweight",
         "public-runtime-browser": "binny-runtime-browser",
-        "public-adapter-rss": "binny-adapter-rss",
-        "public-adapter-github-releases": "binny-adapter-github-releases",
-        "public-adapter-arxiv": "binny-adapter-arxiv",
+        "public-bin-rss": "binny-bin-rss",
+        "public-bin-github-releases": "binny-bin-github-releases",
+        "public-bin-arxiv": "binny-bin-arxiv",
       } as const;
       for (const [targetName, imageName] of Object.entries(
         expectedPublicImageNames,

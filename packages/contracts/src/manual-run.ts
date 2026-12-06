@@ -3,7 +3,7 @@ import * as z from "zod";
 import { archiveJsonValueSchema } from "./archive.ts";
 import {
   binIdSchema,
-  sourceAdapterActionNameSchema,
+  binActionNameSchema,
   identityIdSchema,
   jsonObjectSchema,
   runtimeWakeErrorSchema,
@@ -53,7 +53,7 @@ export const manualRunQueueReasonSchema = z.enum([
 export const manualRunTriggerInputSchema = withPostgresJsonSchemaProjection(
   z
     .object({
-      action: sourceAdapterActionNameSchema,
+      action: binActionNameSchema,
       params: jsonObjectSchema,
     })
     .strict(),
@@ -171,9 +171,9 @@ export const manualRunSchema = withPostgresJsonSchemaProjection(
     .object({
       runId: runIdSchema,
       binId: binIdSchema,
-      action: sourceAdapterActionNameSchema,
-      sourceAdapterId: postgresTextSchema.min(1),
-      sourceAdapterVersion: postgresTextSchema.min(1),
+      action: binActionNameSchema,
+      binDefinitionId: postgresTextSchema.min(1),
+      binDefinitionVersion: postgresTextSchema.min(1),
       status: manualRunStatusSchema,
       trigger: manualRunTriggerSchema,
       queueReason: manualRunQueueReasonSchema.optional(),
@@ -197,9 +197,9 @@ export const manualRunExecutionSchema = withPostgresJsonSchemaProjection(
       runId: runIdSchema,
       binId: binIdSchema,
       identityId: identityIdSchema,
-      sourceAdapterId: postgresTextSchema.min(1),
-      sourceAdapterVersion: postgresTextSchema.min(1),
-      action: sourceAdapterActionNameSchema,
+      binDefinitionId: postgresTextSchema.min(1),
+      binDefinitionVersion: postgresTextSchema.min(1),
+      action: binActionNameSchema,
       params: jsonObjectSchema,
       config: jsonObjectSchema,
       referenceTime: z.iso.datetime(),

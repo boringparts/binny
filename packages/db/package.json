@@ -29,7 +29,8 @@
     "lint:fix": "oxlint --format=unix . --fix",
     "typecheck": "tsc -p tsconfig.node.json --noEmit --pretty false",
     "db:generate": "drizzle-kit generate --output json --config drizzle.config.ts",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json --pretty false"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json --pretty false",
+    "test:migrations": "node --conditions=source --test --test-reporter=spec 'test/**/*.test.ts'"
   },
   "dependencies": {
     "drizzle-orm": "1.0.0-rc.6",

@@ -114,7 +114,7 @@ function fakeService(options: {
           {
             error: {
               code: "action_not_found",
-              message: "The source adapter does not declare this action.",
+              message: "The bin definition does not declare this action.",
               path: ["action"],
             },
           },
@@ -140,14 +140,14 @@ function fakeService(options: {
     }
     if (url.pathname === "/bins/rss-main/config-schema")
       return Response.json({
-        sourceAdapterId: "rss",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "rss",
+        binDefinitionVersion: "1.0.0",
         configSchema: { type: "object", properties: {} },
       });
     if (url.pathname === "/bins/rss-main/extension-fields")
       return Response.json({
-        sourceAdapterId: "rss",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "rss",
+        binDefinitionVersion: "1.0.0",
         fields: {
           category: {
             type: "string",
@@ -196,8 +196,8 @@ function fakeService(options: {
       });
     if (url.pathname === "/bins/plain-main/extension-fields")
       return Response.json({
-        sourceAdapterId: "plain",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "plain",
+        binDefinitionVersion: "1.0.0",
         fields: {},
         summaryFields: [],
         searchRelations: {},
@@ -291,7 +291,7 @@ void describe("archive query and service discovery", () => {
     assert.doesNotMatch(result.output, /"kind"\s*:/u);
   });
 
-  void it("reads one adapter's declared extension fields as structured data", async () => {
+  void it("reads one bin definition's declared extension fields as structured data", async () => {
     const service = fakeService({});
     const result = await run(
       ["bin", "extension-fields", "rss-main"],
@@ -301,7 +301,7 @@ void describe("archive query and service discovery", () => {
     assert.equal(result.exitCode, 0, result.output);
     const wire = JSON.parse(result.output) as {
       readonly data: {
-        readonly sourceAdapterId: string;
+        readonly binDefinitionId: string;
         readonly fields: Readonly<
           Record<
             string,
@@ -313,7 +313,7 @@ void describe("archive query and service discovery", () => {
         >;
       };
     };
-    assert.equal(wire.data.sourceAdapterId, "rss");
+    assert.equal(wire.data.binDefinitionId, "rss");
     assert.deepEqual(wire.data.fields.labels?.operations, ["has", "hasAny"]);
     assert.deepEqual(wire.data.fields.labels?.allowedItemValues, [
       "news",
@@ -336,7 +336,7 @@ void describe("archive query and service discovery", () => {
     );
 
     assert.equal(result.exitCode, 0, result.output);
-    assert.match(result.output, /Source adapter: rss@1\.0\.0/u);
+    assert.match(result.output, /Bin definition: rss@1\.0\.0/u);
     assert.match(result.output, /- category: string/u);
     assert.match(result.output, /Allowed values: \["post","reply"\]/u);
     assert.match(result.output, /- labels: array \(nullable\)/u);
@@ -501,7 +501,7 @@ void describe("archive query and service discovery", () => {
     const query = JSON.stringify({
       bins: ["linuxdo-main"],
       related: {
-        sourceAdapterId: "binny.source-adapter-linuxdo",
+        binDefinitionId: "linuxdo",
         include: ["topicRoot"],
       },
     });
@@ -750,7 +750,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["kimi"],
           extensions: {
-            sourceAdapterId: "kimi",
+            binDefinitionId: "kimi",
             filters: { section: { op: "eq", value: "changelog" } },
           },
           distribution: { by: "foo" },
@@ -767,7 +767,7 @@ void describe("archive query and service discovery", () => {
       path: ["distribution", "by"],
       diagnostic: {
         allowedValues: ["bin", "date", "extension"],
-        discovery: { sourceAdapterId: "kimi", binId: "kimi" },
+        discovery: { binDefinitionId: "kimi", binId: "kimi" },
       },
     });
     assert.deepEqual(service.requests, []);
@@ -932,7 +932,7 @@ void describe("archive query and service discovery", () => {
         "--query",
         JSON.stringify({
           related: {
-            sourceAdapterId: "binny.source-adapter-linuxdo",
+            binDefinitionId: "linuxdo",
             include: ["topicRoot"],
           },
         }),
@@ -954,13 +954,13 @@ void describe("archive query and service discovery", () => {
           error: {
             code: "invalid_input",
             message:
-              'Source adapter "binny.source-adapter-linuxdo" does not declare search relation "unknownRole".',
+              'Bin definition "linuxdo" does not declare search relation "unknownRole".',
             path: ["related", "include", 0],
             diagnostic: {
               allowedItemValues: ["topicRoot"],
               discovery: {
-                sourceAdapterId: "binny.source-adapter-linuxdo",
-                sourceAdapterVersion: "1.0.1",
+                binDefinitionId: "linuxdo",
+                binDefinitionVersion: "1.0.1",
                 binId: "linuxdo-main",
               },
             },
@@ -976,7 +976,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["linuxdo-main"],
           related: {
-            sourceAdapterId: "binny.source-adapter-linuxdo",
+            binDefinitionId: "linuxdo",
             include: ["unknownRole"],
           },
         }),
@@ -988,10 +988,7 @@ void describe("archive query and service discovery", () => {
     assert.equal(invalidRole.exitCode, 1, invalidRole.output);
     assert.match(invalidRole.output, /Path: related\.include\[0\]/u);
     assert.match(invalidRole.output, /Allowed item values: "topicRoot"/u);
-    assert.match(
-      invalidRole.output,
-      /Source adapter: binny\.source-adapter-linuxdo@1\.0\.1/u,
-    );
+    assert.match(invalidRole.output, /Bin definition: linuxdo@1\.0\.1/u);
     assert.match(invalidRole.output, /Bin: linuxdo-main/u);
     assert.doesNotMatch(invalidRole.output, /binny bin extension-fields/u);
   });
@@ -1006,7 +1003,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["kimi"],
           extensions: {
-            sourceAdapterId: "kimi",
+            binDefinitionId: "kimi",
             filters: { kind: { op: "contains", value: "changelog" } },
           },
         }),
@@ -1022,7 +1019,7 @@ void describe("archive query and service discovery", () => {
       path: ["extensions", "filters", "kind", "op"],
       diagnostic: {
         protocolOperations: ["eq", "in", "has", "hasAny"],
-        discovery: { sourceAdapterId: "kimi", binId: "kimi" },
+        discovery: { binDefinitionId: "kimi", binId: "kimi" },
       },
     });
     assert.deepEqual(service.requests, []);
@@ -1035,7 +1032,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["kimi"],
           extensions: {
-            sourceAdapterId: "kimi",
+            binDefinitionId: "kimi",
             filters: { kind: { op: "contains", value: "changelog" } },
           },
         }),
@@ -1050,7 +1047,7 @@ void describe("archive query and service discovery", () => {
       text.output,
       /Protocol operations: "eq", "in", "has", "hasAny"/u,
     );
-    assert.match(text.output, /Source adapter: kimi/u);
+    assert.match(text.output, /Bin definition: kimi/u);
     assert.match(text.output, /Bin: kimi/u);
     assert.doesNotMatch(text.output, /binny bin extension-fields/u);
     assert.doesNotMatch(text.output, /Allowed operations:/u);
@@ -1061,8 +1058,8 @@ void describe("archive query and service discovery", () => {
       allowedItemValues: ["basic", "pro"],
       allowedOperations: ["has", "hasAny"],
       discovery: {
-        sourceAdapterId: "kimi",
-        sourceAdapterVersion: "0.1.0",
+        binDefinitionId: "kimi",
+        binDefinitionVersion: "0.1.0",
         binId: "kimi-main",
       },
     };
@@ -1083,7 +1080,7 @@ void describe("archive query and service discovery", () => {
     const query = JSON.stringify({
       bins: ["kimi-main"],
       extensions: {
-        sourceAdapterId: "kimi",
+        binDefinitionId: "kimi",
         filters: { tiers: { op: "hasAny", values: ["enterprise"] } },
       },
     });
@@ -1109,7 +1106,7 @@ void describe("archive query and service discovery", () => {
     assert.match(text.output, /Path: extensions\.filters\.tiers\.values\[0\]/u);
     assert.match(text.output, /Allowed item values: "basic", "pro"/u);
     assert.match(text.output, /Allowed operations: "has", "hasAny"/u);
-    assert.match(text.output, /Source adapter: kimi@0\.1\.0/u);
+    assert.match(text.output, /Bin definition: kimi@0\.1\.0/u);
     assert.match(text.output, /Bin: kimi-main/u);
     assert.doesNotMatch(text.output, /binny bin extension-fields/u);
     assert.doesNotMatch(text.output, /Allowed values:/u);
@@ -1128,8 +1125,8 @@ void describe("archive query and service discovery", () => {
             diagnostic: {
               allowedOperations: ["eq", "in"],
               discovery: {
-                sourceAdapterId: "kimi",
-                sourceAdapterVersion: "0.1.0",
+                binDefinitionId: "kimi",
+                binDefinitionVersion: "0.1.0",
                 binId: "kimi-main",
               },
             },
@@ -1145,7 +1142,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["kimi-main"],
           extensions: {
-            sourceAdapterId: "kimi",
+            binDefinitionId: "kimi",
             filters: { section: { op: "eq", value: 7 } },
           },
         }),
@@ -1158,7 +1155,7 @@ void describe("archive query and service discovery", () => {
     assert.equal(text.exitCode, 1, text.output);
     assert.match(text.output, /Path: extensions\.filters\.section\.value/u);
     assert.match(text.output, /Allowed operations: "eq", "in"/u);
-    assert.match(text.output, /Source adapter: kimi@0\.1\.0/u);
+    assert.match(text.output, /Bin definition: kimi@0\.1\.0/u);
     assert.match(text.output, /Bin: kimi-main/u);
     assert.doesNotMatch(text.output, /binny bin extension-fields/u);
     assert.doesNotMatch(text.output, /Allowed values:|Allowed item values:/u);
@@ -1174,7 +1171,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["rss-main"],
           extensions: {
-            sourceAdapterId: "",
+            binDefinitionId: "",
             filters: { category: { op: "eq", value: "news" } },
           },
         }),
@@ -1185,8 +1182,8 @@ void describe("archive query and service discovery", () => {
     assert.equal(result.exitCode, 1, result.output);
     assert.deepEqual(failureData(result.output), {
       code: "invalid_input",
-      message: "Source adapter ID must not be empty.",
-      path: ["extensions", "sourceAdapterId"],
+      message: "Bin definition ID must not be empty.",
+      path: ["extensions", "binDefinitionId"],
     });
     assert.deepEqual(service.requests, []);
 
@@ -1198,7 +1195,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["rss-main"],
           extensions: {
-            sourceAdapterId: "",
+            binDefinitionId: "",
             filters: { category: { op: "eq", value: "news" } },
           },
         }),
@@ -1210,18 +1207,18 @@ void describe("archive query and service discovery", () => {
     assert.equal(text.exitCode, 1, text.output);
     assert.match(
       text.output,
-      /Request failed: Source adapter ID must not be empty\./u,
+      /Request failed: Bin definition ID must not be empty\./u,
     );
-    assert.match(text.output, /Path: extensions\.sourceAdapterId/u);
+    assert.match(text.output, /Path: extensions\.binDefinitionId/u);
     assert.doesNotMatch(
       text.output,
-      /Allowed values:|Allowed item values:|Protocol operations:|Source adapter:|Bin:/u,
+      /Allowed values:|Allowed item values:|Protocol operations:|Bin definition:|Bin:/u,
     );
   });
 
   void it("omits invalid identities from extension discovery hints", async () => {
     const service = fakeService({});
-    const emptyAdapter = await run(
+    const emptyBinDefinition = await run(
       [
         "archive",
         "search",
@@ -1229,15 +1226,15 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: ["rss-main"],
           extensions: {
-            sourceAdapterId: "",
+            binDefinitionId: "",
             filters: { kind: { op: "contains", value: "changelog" } },
           },
         }),
       ],
       service.fetch,
     );
-    assert.equal(emptyAdapter.exitCode, 1, emptyAdapter.output);
-    assert.deepEqual(failureData(emptyAdapter.output), {
+    assert.equal(emptyBinDefinition.exitCode, 1, emptyBinDefinition.output);
+    assert.deepEqual(failureData(emptyBinDefinition.output), {
       code: "invalid_input",
       message:
         "Invalid discriminator value. Expected 'eq' | 'in' | 'has' | 'hasAny'",
@@ -1255,7 +1252,7 @@ void describe("archive query and service discovery", () => {
         JSON.stringify({
           bins: [""],
           extensions: {
-            sourceAdapterId: "kimi",
+            binDefinitionId: "kimi",
             filters: { kind: { op: "contains", value: "changelog" } },
           },
         }),
@@ -1270,7 +1267,7 @@ void describe("archive query and service discovery", () => {
       path: ["extensions", "filters", "kind", "op"],
       diagnostic: {
         protocolOperations: ["eq", "in", "has", "hasAny"],
-        discovery: { sourceAdapterId: "kimi" },
+        discovery: { binDefinitionId: "kimi" },
       },
     });
     assert.deepEqual(service.requests, []);
@@ -1630,13 +1627,13 @@ void describe("archive query and service discovery", () => {
     assert.equal(result.exitCode, 0, result.output);
     const wire = JSON.parse(result.output) as {
       readonly data: {
-        readonly sourceAdapterId: string;
-        readonly sourceAdapterVersion: string;
+        readonly binDefinitionId: string;
+        readonly binDefinitionVersion: string;
         readonly configSchema: { readonly type?: string };
       };
     };
-    assert.equal(wire.data.sourceAdapterId, "rss");
-    assert.equal(wire.data.sourceAdapterVersion, "1.0.0");
+    assert.equal(wire.data.binDefinitionId, "rss");
+    assert.equal(wire.data.binDefinitionVersion, "1.0.0");
     assert.equal(wire.data.configSchema.type, "object");
     assert.deepEqual(
       service.requests.map(({ method, path }) => [method, path]),
@@ -1651,7 +1648,7 @@ void describe("archive query and service discovery", () => {
       service.fetch,
     );
     assert.equal(textResult.exitCode, 0, textResult.output);
-    assert.match(textResult.output, /Source adapter: rss@1\.0\.0/u);
+    assert.match(textResult.output, /Bin definition: rss@1\.0\.0/u);
     assert.match(textResult.output, /Configuration schema:/u);
     assert.doesNotMatch(textResult.output, /"kind"\s*:/u);
   });

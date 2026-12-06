@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  sourceAdapterManifestStoredSchema,
+  binDefinitionManifestStoredSchema,
   jsonObjectSchema,
   runtimeDisconnectInputSchema,
   runtimeEnvironmentSchema,
@@ -16,7 +16,7 @@ import {
   type SourceStateSnapshot,
   type BinError,
   type BinOperation,
-  type SourceAdapterManifest,
+  type BinManifest,
   type JsonObject,
   type RuntimeConnectionOperations,
   type RuntimeEnvironment,
@@ -34,7 +34,7 @@ import {
 } from "@binny/db";
 import { and, eq, sql } from "drizzle-orm";
 
-import { validateSourceAdapterConfiguration } from "./bin-configuration.ts";
+import { validateBinDefinitionConfiguration } from "./bin-configuration.ts";
 import { applyRuntimeHumanSessionHeartbeat } from "./human-session.ts";
 import {
   confirmManualRunOwnerStopped,
@@ -43,7 +43,7 @@ import {
 } from "./manual-run-fencing.ts";
 import { validateConfigurationAtRuntime } from "./runtime-configuration-validation.ts";
 import {
-  canAdapterAutoSleep,
+  canBinDefinitionAutoSleep,
   parseContainerWakeError,
   readEffectiveIdleTimeoutSeconds,
   type RuntimeContainerCoordinator,
@@ -51,13 +51,13 @@ import {
 
 const runtimeSelection = {
   binId: binConfigurations.id,
-  configuredSourceAdapter: binConfigurations.sourceAdapter,
+  configuredBinDefinition: binConfigurations.binDefinition,
   config: binConfigurations.config,
   configNativeValid: binConfigurations.configNativeValid,
   runtimeSleepIdleTimeoutSeconds:
     binConfigurations.runtimeSleepIdleTimeoutSeconds,
   runtimeId: runtimeConnections.runtimeId,
-  runtimeSourceAdapter: runtimeConnections.sourceAdapter,
+  runtimeBinDefinition: runtimeConnections.binDefinition,
   environment: runtimeConnections.environment,
   lastHeartbeatAt: runtimeConnections.lastHeartbeatAt,
   disconnected: runtimeConnections.disconnected,
@@ -132,25 +132,25 @@ function differencePath(
 }
 
 function compatibilityError(
-  configuredSourceAdapter: SourceAdapterManifest,
+  configuredBinDefinition: BinManifest,
   config: JsonObject,
   configNativeValid: boolean,
-  runtimeSourceAdapter: SourceAdapterManifest,
+  runtimeBinDefinition: BinManifest,
   environment: RuntimeEnvironment,
 ): RuntimeCompatibilityError | undefined {
   const checkedRuntimeManifest =
-    sourceAdapterManifestStoredSchema.safeParse(runtimeSourceAdapter);
+    binDefinitionManifestStoredSchema.safeParse(runtimeBinDefinition);
   if (!checkedRuntimeManifest.success) {
     const issue = checkedRuntimeManifest.error.issues[0];
     return {
       code: "runtime_manifest_mismatch",
-      message: "The runtime provided an invalid source adapter manifest.",
-      path: ["sourceAdapter", ...pathParts(issue?.path ?? [])],
+      message: "The runtime provided an invalid bin definition manifest.",
+      path: ["binDefinition", ...pathParts(issue?.path ?? [])],
     };
   }
 
-  const configValidation = validateSourceAdapterConfiguration(
-    runtimeSourceAdapter,
+  const configValidation = validateBinDefinitionConfiguration(
+    runtimeBinDefinition,
     config,
   );
   if (configValidation?.code === "invalid_manifest") {
@@ -158,14 +158,14 @@ function compatibilityError(
       code: "runtime_manifest_mismatch",
       message:
         "Could not validate the configuration schema provided by the runtime.",
-      path: configValidation.path ?? ["sourceAdapter", "configSchema"],
+      path: configValidation.path ?? ["binDefinition", "configSchema"],
     };
   }
   if (configValidation !== undefined) {
     return {
       code: "runtime_configuration_incompatible",
       message:
-        "The stored configuration does not match the runtime's current source adapter schema.",
+        "The stored configuration does not match the runtime's current bin definition schema.",
       path: configValidation.path ?? ["config"],
     };
   }
@@ -180,26 +180,26 @@ function compatibilityError(
   }
 
   if (
-    configuredSourceAdapter.environment.browser.required &&
+    configuredBinDefinition.environment.browser.required &&
     !environment.browser.available
   ) {
     return {
       code: "runtime_environment_incompatible",
       message:
-        "The source adapter requires a browser, which is unavailable in this runtime.",
-      path: ["sourceAdapter", "environment", "browser", "required"],
+        "The bin definition requires a browser, which is unavailable in this runtime.",
+      path: ["binDefinition", "environment", "browser", "required"],
     };
   }
   if (
-    configuredSourceAdapter.environment.browser.profileReuseAfterRestart &&
+    configuredBinDefinition.environment.browser.profileReuseAfterRestart &&
     !environment.browser.profileReuseAfterRestart
   ) {
     return {
       code: "runtime_environment_incompatible",
       message:
-        "The source adapter requires browser profile reuse after restart, which this runtime does not support.",
+        "The bin definition requires browser profile reuse after restart, which this runtime does not support.",
       path: [
-        "sourceAdapter",
+        "binDefinition",
         "environment",
         "browser",
         "profileReuseAfterRestart",
@@ -208,15 +208,15 @@ function compatibilityError(
   }
 
   const manifestDifference = differencePath(
-    configuredSourceAdapter,
-    runtimeSourceAdapter,
+    configuredBinDefinition,
+    runtimeBinDefinition,
   );
   if (manifestDifference !== undefined) {
     return {
       code: "runtime_manifest_mismatch",
       message:
-        "The runtime's source adapter manifest does not match the configured version.",
-      path: ["sourceAdapter", ...manifestDifference],
+        "The runtime's bin definition manifest does not match the configured version.",
+      path: ["binDefinition", ...manifestDifference],
     };
   }
   return undefined;
@@ -307,16 +307,16 @@ function projectSourceStateSnapshot(
   };
 }
 
-function defaultIdleTimeoutSecondsForAdapter(
-  sourceAdapter: SourceAdapterManifest,
+function defaultIdleTimeoutSecondsForBinDefinition(
+  binDefinition: BinManifest,
 ): number | null {
-  return canAdapterAutoSleep(sourceAdapter) ? 300 : null;
+  return canBinDefinitionAutoSleep(binDefinition) ? 300 : null;
 }
 
 function rowExecution(row: RuntimeConnectionRow): RuntimeExecution {
   if (
     row.runtimeId === null ||
-    row.runtimeSourceAdapter === null ||
+    row.runtimeBinDefinition === null ||
     row.environment === null ||
     row.lastHeartbeatAt === null
   ) {
@@ -327,11 +327,11 @@ function rowExecution(row: RuntimeConnectionRow): RuntimeExecution {
     return offline("runtime_protocol_outdated", row);
   }
 
-  const configuredSourceAdapter = sourceAdapterManifestStoredSchema.parse(
-    row.configuredSourceAdapter,
+  const configuredBinDefinition = binDefinitionManifestStoredSchema.parse(
+    row.configuredBinDefinition,
   );
-  const runtimeSourceAdapter = sourceAdapterManifestStoredSchema.parse(
-    row.runtimeSourceAdapter,
+  const runtimeBinDefinition = binDefinitionManifestStoredSchema.parse(
+    row.runtimeBinDefinition,
   );
   const config = jsonObjectSchema.parse(row.config);
   const storedEnvironment = runtimeEnvironmentStoredSchema.parse(
@@ -346,10 +346,10 @@ function rowExecution(row: RuntimeConnectionRow): RuntimeExecution {
 
   const environment = runtimeEnvironmentSchema.parse(storedEnvironment);
   const error = compatibilityError(
-    configuredSourceAdapter,
+    configuredBinDefinition,
     config,
     row.configNativeValid,
-    runtimeSourceAdapter,
+    runtimeBinDefinition,
     environment,
   );
   if (error !== undefined) {
@@ -467,14 +467,14 @@ export function createRuntimeConnectionStore(
           }
         | {
             readonly kind: "manifest-update";
-            readonly sourceAdapter: SourceAdapterManifest;
+            readonly binDefinition: BinManifest;
             readonly config: JsonObject;
             readonly configNativeValid: boolean;
             readonly runtimeId: string | null;
             readonly ownerGeneration: bigint | null;
             readonly protocolVersion: number | null;
             readonly runtimeControlUrl: string | null;
-            readonly runtimeSourceAdapter: unknown;
+            readonly runtimeBinDefinition: unknown;
           }
         | undefined;
 
@@ -487,12 +487,12 @@ export function createRuntimeConnectionStore(
             path: ["protocolVersion"],
           });
         }
-        const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-          incoming.sourceAdapter,
+        const binDefinition = binDefinitionManifestStoredSchema.parse(
+          incoming.binDefinition,
         );
         const validation = await validateConfigurationAtRuntime(
           incoming.runtimeControlUrl,
-          sourceAdapter,
+          binDefinition,
           jsonObjectSchema.parse({}),
         );
         if (!validation.ok && validation.kind === "unavailable") {
@@ -505,25 +505,25 @@ export function createRuntimeConnectionStore(
         };
       } else if (
         !isDeepStrictEqual(
-          before.configuredSourceAdapter,
-          incoming.sourceAdapter,
+          before.configuredBinDefinition,
+          incoming.binDefinition,
         )
       ) {
         if (incoming.protocolVersion !== runtimeProtocolVersion) {
           return failure(409, {
             code: "runtime_configuration_validation_unavailable",
             message:
-              "Runtimes using older protocols cannot update the registered source adapter manifest.",
+              "Runtimes using older protocols cannot update the registered bin definition manifest.",
             path: ["protocolVersion"],
           });
         }
-        const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-          incoming.sourceAdapter,
+        const binDefinition = binDefinitionManifestStoredSchema.parse(
+          incoming.binDefinition,
         );
         const config = jsonObjectSchema.parse(before.config);
         const validation = await validateConfigurationAtRuntime(
           incoming.runtimeControlUrl,
-          sourceAdapter,
+          binDefinition,
           config,
         );
         if (!validation.ok && validation.kind === "unavailable") {
@@ -531,14 +531,14 @@ export function createRuntimeConnectionStore(
         }
         registration = {
           kind: "manifest-update",
-          sourceAdapter,
+          binDefinition,
           config,
           configNativeValid: validation.ok,
           runtimeId: before.runtimeId,
           ownerGeneration: before.ownerGeneration,
           protocolVersion: before.protocolVersion,
           runtimeControlUrl: before.runtimeControlUrl,
-          runtimeSourceAdapter: before.runtimeSourceAdapter,
+          runtimeBinDefinition: before.runtimeBinDefinition,
         };
       }
 
@@ -570,7 +570,7 @@ export function createRuntimeConnectionStore(
           let [bin] = await transaction
             .select({
               id: binConfigurations.id,
-              sourceAdapter: binConfigurations.sourceAdapter,
+              binDefinition: binConfigurations.binDefinition,
               config: binConfigurations.config,
               lastIssuedOwnerGeneration:
                 binConfigurations.lastIssuedOwnerGeneration,
@@ -587,14 +587,15 @@ export function createRuntimeConnectionStore(
                 path: ["binId"],
               });
             }
-            const defaultIdleTimeout = defaultIdleTimeoutSecondsForAdapter(
-              sourceAdapterManifestStoredSchema.parse(incoming.sourceAdapter),
-            );
+            const defaultIdleTimeout =
+              defaultIdleTimeoutSecondsForBinDefinition(
+                binDefinitionManifestStoredSchema.parse(incoming.binDefinition),
+              );
             const [created] = await transaction
               .insert(binConfigurations)
               .values({
                 id: binId,
-                sourceAdapter: incoming.sourceAdapter,
+                binDefinition: incoming.binDefinition,
                 identityId: binId,
                 config: registration.config,
                 configNativeValid: registration.nativeValid,
@@ -605,7 +606,7 @@ export function createRuntimeConnectionStore(
               .onConflictDoNothing({ target: binConfigurations.id })
               .returning({
                 id: binConfigurations.id,
-                sourceAdapter: binConfigurations.sourceAdapter,
+                binDefinition: binConfigurations.binDefinition,
                 config: binConfigurations.config,
                 lastIssuedOwnerGeneration:
                   binConfigurations.lastIssuedOwnerGeneration,
@@ -615,7 +616,7 @@ export function createRuntimeConnectionStore(
                 ? await transaction
                     .select({
                       id: binConfigurations.id,
-                      sourceAdapter: binConfigurations.sourceAdapter,
+                      binDefinition: binConfigurations.binDefinition,
                       config: binConfigurations.config,
                       lastIssuedOwnerGeneration:
                         binConfigurations.lastIssuedOwnerGeneration,
@@ -627,7 +628,7 @@ export function createRuntimeConnectionStore(
             if (bin === undefined)
               throw new Error("The bin was not found after self-registration.");
             if (
-              !isDeepStrictEqual(bin.sourceAdapter, incoming.sourceAdapter) ||
+              !isDeepStrictEqual(bin.binDefinition, incoming.binDefinition) ||
               !isDeepStrictEqual(bin.config, registration.config)
             ) {
               return failure(409, {
@@ -639,7 +640,7 @@ export function createRuntimeConnectionStore(
             }
           } else if (registration?.kind === "create") {
             if (
-              !isDeepStrictEqual(bin.sourceAdapter, incoming.sourceAdapter) ||
+              !isDeepStrictEqual(bin.binDefinition, incoming.binDefinition) ||
               !isDeepStrictEqual(bin.config, registration.config)
             ) {
               return failure(409, {
@@ -652,32 +653,32 @@ export function createRuntimeConnectionStore(
           } else if (registration?.kind === "manifest-update") {
             if (
               !isDeepStrictEqual(
-                bin.sourceAdapter,
-                registration.sourceAdapter,
+                bin.binDefinition,
+                registration.binDefinition,
               ) &&
               !isDeepStrictEqual(
-                bin.sourceAdapter,
-                before?.configuredSourceAdapter,
+                bin.binDefinition,
+                before?.configuredBinDefinition,
               )
             ) {
               return failure(409, {
                 code: "configuration_changed",
                 message:
-                  "Source adapter declaration changed during native validation; heartbeat was not applied.",
-                path: ["sourceAdapter"],
+                  "Bin definition declaration changed during native validation; heartbeat was not applied.",
+                path: ["binDefinition"],
               });
             }
             if (
               !isDeepStrictEqual(bin.config, registration.config) ||
               !isDeepStrictEqual(
-                bin.sourceAdapter,
-                before?.configuredSourceAdapter,
+                bin.binDefinition,
+                before?.configuredBinDefinition,
               )
             ) {
               return failure(409, {
                 code: "configuration_changed",
                 message:
-                  "Configuration or source adapter declaration changed during native validation; heartbeat was not applied.",
+                  "Configuration or bin definition declaration changed during native validation; heartbeat was not applied.",
                 path: ["config"],
               });
             }
@@ -689,7 +690,7 @@ export function createRuntimeConnectionStore(
               ownerState: runtimeConnections.ownerState,
               ownerGeneration: runtimeConnections.ownerGeneration,
               environment: runtimeConnections.environment,
-              sourceAdapter: runtimeConnections.sourceAdapter,
+              binDefinition: runtimeConnections.binDefinition,
               runtimeControlUrl: runtimeConnections.runtimeControlUrl,
               protocolVersion: runtimeConnections.protocolVersion,
             })
@@ -785,8 +786,8 @@ export function createRuntimeConnectionStore(
               current?.protocolVersion === registration.protocolVersion &&
               current?.runtimeControlUrl === registration.runtimeControlUrl &&
               isDeepStrictEqual(
-                current?.sourceAdapter,
-                registration.runtimeSourceAdapter,
+                current?.binDefinition,
+                registration.runtimeBinDefinition,
               );
             if (!runtimeUnchanged) {
               return failure(409, {
@@ -804,16 +805,16 @@ export function createRuntimeConnectionStore(
               return failure(409, {
                 code: "runtime_owner_mismatch",
                 message:
-                  "Confirm that the old action stopped before updating the source adapter manifest.",
+                  "Confirm that the old action stopped before updating the bin definition manifest.",
                 path: ["activeRunId"],
               });
             }
             await transaction
               .update(binConfigurations)
               .set({
-                sourceAdapter: registration.sourceAdapter,
+                binDefinition: registration.binDefinition,
                 configNativeValid: registration.configNativeValid,
-                ...(canAdapterAutoSleep(registration.sourceAdapter)
+                ...(canBinDefinitionAutoSleep(registration.binDefinition)
                   ? {}
                   : { runtimeSleepIdleTimeoutSeconds: null }),
                 updatedAt: sql`now()`,
@@ -826,7 +827,7 @@ export function createRuntimeConnectionStore(
             .values({
               binId,
               runtimeId: checked.data.runtimeId,
-              sourceAdapter: checked.data.sourceAdapter,
+              binDefinition: checked.data.binDefinition,
               environment: checked.data.environment,
               sourceStateSnapshot: checked.data.sourceStateSnapshot ?? null,
               protocolVersion: checked.data.protocolVersion,
@@ -839,7 +840,7 @@ export function createRuntimeConnectionStore(
               target: runtimeConnections.binId,
               set: {
                 runtimeId: checked.data.runtimeId,
-                sourceAdapter: checked.data.sourceAdapter,
+                binDefinition: checked.data.binDefinition,
                 environment: checked.data.environment,
                 ...(checked.data.sourceStateSnapshot === undefined
                   ? {}
@@ -891,12 +892,13 @@ export function createRuntimeConnectionStore(
                 : { event: checked.data.humanSessionEvent }),
             },
           );
-          const configuredAdapter = sourceAdapterManifestStoredSchema.parse(
-            row.configuredSourceAdapter,
-          );
+          const configuredBinDefinition =
+            binDefinitionManifestStoredSchema.parse(
+              row.configuredBinDefinition,
+            );
           const idleTimeoutSeconds = readEffectiveIdleTimeoutSeconds({
             runtimeSleepIdleTimeoutSeconds: row.runtimeSleepIdleTimeoutSeconds,
-            sourceAdapter: configuredAdapter,
+            binDefinition: configuredBinDefinition,
           });
           return execution.status === "incompatible"
             ? {
@@ -1016,7 +1018,7 @@ export function createRuntimeConnectionStore(
         let [bin] = await transaction
           .select({
             id: binConfigurations.id,
-            sourceAdapter: binConfigurations.sourceAdapter,
+            binDefinition: binConfigurations.binDefinition,
             config: binConfigurations.config,
             lastIssuedOwnerGeneration:
               binConfigurations.lastIssuedOwnerGeneration,
@@ -1026,24 +1028,24 @@ export function createRuntimeConnectionStore(
           .for("update");
 
         if (bin === undefined) {
-          const sourceAdapter = sourceAdapterManifestStoredSchema.parse(
-            checked.data.sourceAdapter,
+          const binDefinition = binDefinitionManifestStoredSchema.parse(
+            checked.data.binDefinition,
           );
           const validation = await validateConfigurationAtRuntime(
             checked.data.runtimeControlUrl,
-            sourceAdapter,
+            binDefinition,
             jsonObjectSchema.parse({}),
           );
           if (!validation.ok && validation.kind === "unavailable") {
             return failure(409, validation.error);
           }
           const defaultIdleTimeout =
-            defaultIdleTimeoutSecondsForAdapter(sourceAdapter);
+            defaultIdleTimeoutSecondsForBinDefinition(binDefinition);
           const [created] = await transaction
             .insert(binConfigurations)
             .values({
               id: binId,
-              sourceAdapter: checked.data.sourceAdapter,
+              binDefinition: checked.data.binDefinition,
               identityId: binId,
               config: jsonObjectSchema.parse({}),
               configNativeValid: validation.ok,
@@ -1054,7 +1056,7 @@ export function createRuntimeConnectionStore(
             .onConflictDoNothing({ target: binConfigurations.id })
             .returning({
               id: binConfigurations.id,
-              sourceAdapter: binConfigurations.sourceAdapter,
+              binDefinition: binConfigurations.binDefinition,
               config: binConfigurations.config,
               lastIssuedOwnerGeneration:
                 binConfigurations.lastIssuedOwnerGeneration,
@@ -1064,7 +1066,7 @@ export function createRuntimeConnectionStore(
               ? await transaction
                   .select({
                     id: binConfigurations.id,
-                    sourceAdapter: binConfigurations.sourceAdapter,
+                    binDefinition: binConfigurations.binDefinition,
                     config: binConfigurations.config,
                     lastIssuedOwnerGeneration:
                       binConfigurations.lastIssuedOwnerGeneration,

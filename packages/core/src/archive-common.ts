@@ -60,9 +60,9 @@ export function isoTimestamp(value: Date): string {
 }
 
 export function optionalText(
-  name: "runId" | "sourceAdapterVersion",
+  name: "runId" | "binDefinitionVersion",
   value: string | null,
-): { readonly runId?: string; readonly sourceAdapterVersion?: string } {
+): { readonly runId?: string; readonly binDefinitionVersion?: string } {
   if (value === null) return {};
-  return name === "runId" ? { runId: value } : { sourceAdapterVersion: value };
+  return name === "runId" ? { runId: value } : { binDefinitionVersion: value };
 }

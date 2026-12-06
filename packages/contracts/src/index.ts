@@ -1,4 +1,4 @@
-// Shared contracts for archives, queries, runs, and source adapters, independent of HTTP and business implementations.
+// Shared contracts for archives, queries, runs, and bin definitions, independent of HTTP and business implementations.
 export * from "./archive.ts";
 export * from "./archive-batch-read.ts";
 export * from "./archive-extensions.ts";

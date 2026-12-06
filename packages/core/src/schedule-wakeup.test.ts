@@ -24,8 +24,8 @@ import {
 } from "./runtime-container.ts";
 import { createScheduleStore } from "./schedule.ts";
 
-const adapterManifest = {
-  id: "rss-atom",
+const binDefinitionManifest = {
+  id: "rss",
   version: "1.0.0",
   configSchema: { type: "object", properties: {}, additionalProperties: false },
   extensionsSchema: { type: "object", additionalProperties: false },
@@ -59,7 +59,7 @@ const adapterManifest = {
 
 type BinRow = {
   id: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   identityId: string;
   config: Record<string, unknown>;
   configNativeValid: boolean;
@@ -75,7 +75,7 @@ type BinRow = {
 type ConnectionRow = {
   binId: string;
   runtimeId: string;
-  sourceAdapter: unknown;
+  binDefinition: unknown;
   environment: unknown;
   sourceStateSnapshot: unknown;
   lastHeartbeatAt: Date;
@@ -119,9 +119,9 @@ type RunRow = {
   runId: string;
   binId: string;
   identityId: string;
-  sourceAdapterSnapshot: unknown;
-  sourceAdapterId: string;
-  sourceAdapterVersion: string;
+  binDefinitionSnapshot: unknown;
+  binDefinitionId: string;
+  binDefinitionVersion: string;
   action: string;
   params: unknown;
   configSnapshot: unknown;
@@ -234,15 +234,15 @@ function createSliceFakeDatabase(initial: {
       return list.map((b) => {
         const conn = connections.get(b.id);
         const container = containers.get(b.id);
-        if (keys.includes("configuredSourceAdapter")) {
+        if (keys.includes("configuredBinDefinition")) {
           return {
             binId: b.id,
-            configuredSourceAdapter: b.sourceAdapter,
+            configuredBinDefinition: b.binDefinition,
             config: b.config,
             configNativeValid: b.configNativeValid,
             runtimeSleepIdleTimeoutSeconds: b.runtimeSleepIdleTimeoutSeconds,
             runtimeId: conn?.runtimeId ?? null,
-            runtimeSourceAdapter: conn?.sourceAdapter ?? null,
+            runtimeBinDefinition: conn?.binDefinition ?? null,
             environment: conn?.environment ?? null,
             lastHeartbeatAt: conn?.lastHeartbeatAt ?? null,
             disconnected: conn?.disconnected ?? null,
@@ -362,7 +362,7 @@ function createSliceFakeDatabase(initial: {
 
       if (
         keys.includes("triggerType") &&
-        keys.includes("sourceAdapterSnapshot") &&
+        keys.includes("binDefinitionSnapshot") &&
         !keys.includes("params")
       ) {
         return rows
@@ -378,7 +378,7 @@ function createSliceFakeDatabase(initial: {
             action: r.action,
             triggerType: r.triggerType,
             status: r.status,
-            sourceAdapterSnapshot: r.sourceAdapterSnapshot,
+            binDefinitionSnapshot: r.binDefinitionSnapshot,
             startedAt: r.startedAt,
             finishedAt: r.finishedAt,
             failure: r.failure,
@@ -462,11 +462,11 @@ function createSliceFakeDatabase(initial: {
               runId: String(values.runId),
               binId: String(values.binId),
               identityId: String(values.identityId),
-              sourceAdapterSnapshot: structuredClone(
-                values.sourceAdapterSnapshot,
+              binDefinitionSnapshot: structuredClone(
+                values.binDefinitionSnapshot,
               ),
-              sourceAdapterId: String(values.sourceAdapterId),
-              sourceAdapterVersion: String(values.sourceAdapterVersion),
+              binDefinitionId: String(values.binDefinitionId),
+              binDefinitionVersion: String(values.binDefinitionVersion),
               action: String(values.action),
               params: structuredClone(values.params),
               configSnapshot: structuredClone(values.configSnapshot),
@@ -731,7 +731,7 @@ function makeBin(binId: string, overrides: Partial<BinRow> = {}): BinRow {
   const now = new Date();
   return {
     id: binId,
-    sourceAdapter: adapterManifest,
+    binDefinition: binDefinitionManifest,
     identityId: binId,
     config: {},
     configNativeValid: true,
@@ -796,7 +796,7 @@ void describe("scheduled wakeup vertical slice", () => {
         {
           binId: "bin-active",
           runtimeId: "rt-active",
-          sourceAdapter: adapterManifest,
+          binDefinition: binDefinitionManifest,
           environment: {
             kind: "lightweight",
             browser: {
@@ -1026,7 +1026,7 @@ void describe("scheduled wakeup vertical slice", () => {
         {
           binId: "bin-one",
           runtimeId: "rt-one",
-          sourceAdapter: adapterManifest,
+          binDefinition: binDefinitionManifest,
           environment: {
             kind: "lightweight",
             browser: {

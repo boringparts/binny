@@ -49,7 +49,7 @@ const itemPath = `/archives/items/${itemId}`;
 
 const bin = {
   id: binId,
-  sourceAdapterId: "rss",
+  binDefinitionId: "rss",
   identityId: "feed-reader",
   config: {},
   runtimeSleep: { idleTimeoutSeconds: null },
@@ -63,8 +63,8 @@ const run = {
   runId,
   binId,
   action: "collect",
-  sourceAdapterId: "rss",
-  sourceAdapterVersion: "1.0.0",
+  binDefinitionId: "rss",
+  binDefinitionVersion: "1.0.0",
   status: "queued",
   trigger: { kind: "manual" },
   createdAt: at,
@@ -180,8 +180,8 @@ void describe("compiled CLI command scenarios", () => {
       ["bin", "extension-fields", binId],
       `GET ${binPath}/extension-fields`,
       {
-        sourceAdapterId: "rss",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "rss",
+        binDefinitionVersion: "1.0.0",
         fields: {},
         summaryFields: [],
         searchRelations: {},
@@ -191,8 +191,8 @@ void describe("compiled CLI command scenarios", () => {
       ["bin", "config-schema", binId],
       `GET ${binPath}/config-schema`,
       {
-        sourceAdapterId: "rss",
-        sourceAdapterVersion: "1.0.0",
+        binDefinitionId: "rss",
+        binDefinitionVersion: "1.0.0",
         configSchema: { type: "object" },
       },
     ),

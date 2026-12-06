@@ -43,7 +43,7 @@ const archiveTimelineMetadata = {
   ordinal: z.int().nonnegative(),
   binId: binIdSchema,
   runId: nonEmptyText.max(128).optional(),
-  sourceAdapterVersion: nonEmptyText.max(256).optional(),
+  binDefinitionVersion: nonEmptyText.max(256).optional(),
   observedAt: timestampSchema,
   recordedAt: timestampSchema,
 };

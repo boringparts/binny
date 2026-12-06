@@ -6,9 +6,9 @@ import {
   archiveSearchInputIssue,
   archiveSearchInputSchema,
   archiveSearchPageSchema,
-  discoverSourceAdapterExtensionFields,
-  sourceAdapterManifestSchema,
-  sourceAdapterManifestStoredSchema,
+  discoverBinExtensionFields,
+  binDefinitionManifestSchema,
+  binDefinitionManifestStoredSchema,
   toArchiveJsonSchema,
 } from "@binny/contracts";
 import { connectDatabase, type CancellableQueryExecutor } from "@binny/db";
@@ -29,7 +29,7 @@ function parseIssue(input: unknown) {
 }
 
 const baseManifest = {
-  id: "test.related-adapter",
+  id: "test.related-definition",
   version: "1.0.0",
   environment: {
     browser: { required: false, profileReuseAfterRestart: false },
@@ -80,26 +80,26 @@ function querySqlText(query: unknown): string {
 
 void describe("archive search related item contract and core resolution", () => {
   void it("validates searchRelations on manifests, discovery, and search input contracts", () => {
-    const manifest = sourceAdapterManifestSchema.parse(baseManifest);
+    const manifest = binDefinitionManifestSchema.parse(baseManifest);
     assert.deepEqual(manifest.searchRelations, baseManifest.searchRelations);
 
-    const legacyStored = sourceAdapterManifestStoredSchema.parse({
+    const legacyStored = binDefinitionManifestStoredSchema.parse({
       ...baseManifest,
       searchRelations: undefined,
     });
     assert.equal(legacyStored.searchRelations, undefined);
 
-    const discovery = discoverSourceAdapterExtensionFields({
-      sourceAdapterId: manifest.id,
-      sourceAdapterVersion: manifest.version,
+    const discovery = discoverBinExtensionFields({
+      binDefinitionId: manifest.id,
+      binDefinitionVersion: manifest.version,
       extensionsSchema: manifest.extensionsSchema,
       searchRelations: manifest.searchRelations,
     });
     assert.deepEqual(discovery.searchRelations, baseManifest.searchRelations);
 
-    const emptyDiscovery = discoverSourceAdapterExtensionFields({
-      sourceAdapterId: manifest.id,
-      sourceAdapterVersion: manifest.version,
+    const emptyDiscovery = discoverBinExtensionFields({
+      binDefinitionId: manifest.id,
+      binDefinitionVersion: manifest.version,
       extensionsSchema: manifest.extensionsSchema,
     });
     assert.deepEqual(emptyDiscovery.searchRelations, {});
@@ -109,18 +109,18 @@ void describe("archive search related item contract and core resolution", () => 
       includeCandidates: false,
       distribution: { by: "bin" },
       related: {
-        sourceAdapterId: "test.related-adapter",
+        binDefinitionId: "test.related-definition",
         include: ["topicRoot"],
       },
     });
     assert.deepEqual(omittedCandidates.path, ["related"]);
     assert.deepEqual(omittedCandidates.diagnostic, {
-      discovery: { sourceAdapterId: "test.related-adapter", binId: "bin-a" },
+      discovery: { binDefinitionId: "test.related-definition", binId: "bin-a" },
     });
 
     const missingBins = parseIssue({
       related: {
-        sourceAdapterId: "test.related-adapter",
+        binDefinitionId: "test.related-definition",
         include: ["topicRoot"],
       },
     });
@@ -129,31 +129,31 @@ void describe("archive search related item contract and core resolution", () => 
     const mismatchedExtensions = parseIssue({
       bins: ["bin-a"],
       extensions: {
-        sourceAdapterId: "adapter-a",
+        binDefinitionId: "definition-a",
         filters: { postNumber: { op: "eq", value: 2 } },
       },
-      related: { sourceAdapterId: "adapter-b", include: ["topicRoot"] },
+      related: { binDefinitionId: "definition-b", include: ["topicRoot"] },
     });
-    assert.deepEqual(mismatchedExtensions.path, ["related", "sourceAdapterId"]);
+    assert.deepEqual(mismatchedExtensions.path, ["related", "binDefinitionId"]);
 
     const mismatchedDistribution = parseIssue({
       bins: ["bin-a"],
       distribution: {
         by: "extension",
-        sourceAdapterId: "adapter-a",
+        binDefinitionId: "definition-a",
         field: "postNumber",
       },
-      related: { sourceAdapterId: "adapter-b", include: ["topicRoot"] },
+      related: { binDefinitionId: "definition-b", include: ["topicRoot"] },
     });
     assert.deepEqual(mismatchedDistribution.path, [
       "related",
-      "sourceAdapterId",
+      "binDefinitionId",
     ]);
 
     const duplicateRole = parseIssue({
       bins: ["bin-a"],
       related: {
-        sourceAdapterId: "test.related-adapter",
+        binDefinitionId: "test.related-definition",
         include: ["topicRoot", "topicRoot"],
       },
     });
@@ -177,13 +177,13 @@ void describe("archive search related item contract and core resolution", () => 
     );
     try {
       const manifestWithRelations =
-        sourceAdapterManifestSchema.parse(baseManifest);
-      const manifestWithoutRelations = sourceAdapterManifestSchema.parse({
+        binDefinitionManifestSchema.parse(baseManifest);
+      const manifestWithoutRelations = binDefinitionManifestSchema.parse({
         ...baseManifest,
-        id: "test.plain-adapter",
+        id: "test.plain-definition",
         searchRelations: undefined,
       });
-      const manifestIncompatible = sourceAdapterManifestSchema.parse({
+      const manifestIncompatible = binDefinitionManifestSchema.parse({
         ...baseManifest,
         searchRelations: {
           topicRoot: {
@@ -195,8 +195,8 @@ void describe("archive search related item contract and core resolution", () => 
 
       let scopeBins: readonly {
         readonly binId: string;
-        readonly sourceAdapter: unknown;
-      }[] = [{ binId: "bin-a", sourceAdapter: manifestWithRelations }];
+        readonly binDefinition: unknown;
+      }[] = [{ binId: "bin-a", binDefinition: manifestWithRelations }];
       const executeQuery: CancellableQueryExecutor = () => ({
         rows: Promise.resolve([
           {
@@ -204,7 +204,7 @@ void describe("archive search related item contract and core resolution", () => 
             snapshotMode: "current",
             invalidSnapshot: false,
             results: [],
-            matchedBinAdapters: {},
+            matchedBinDefinitions: {},
             extensionBins: scopeBins,
             distributionTotalItems: null,
             distributionGroups: [],
@@ -222,7 +222,7 @@ void describe("archive search related item contract and core resolution", () => 
       const unknownRole = await searchArchive({
         bins: ["bin-a"],
         related: {
-          sourceAdapterId: "test.related-adapter",
+          binDefinitionId: "test.related-definition",
           include: ["unknownRole"],
         },
       });
@@ -233,19 +233,19 @@ void describe("archive search related item contract and core resolution", () => 
       assert.deepEqual(unknownRole.error.diagnostic, {
         allowedItemValues: ["childReply", "topicRoot"],
         discovery: {
-          sourceAdapterId: "test.related-adapter",
-          sourceAdapterVersion: "1.0.0",
+          binDefinitionId: "test.related-definition",
+          binDefinitionVersion: "1.0.0",
           binId: "bin-a",
         },
       });
 
       scopeBins = [
-        { binId: "bin-plain", sourceAdapter: manifestWithoutRelations },
+        { binId: "bin-plain", binDefinition: manifestWithoutRelations },
       ];
       const emptyRoles = await searchArchive({
         bins: ["bin-plain"],
         related: {
-          sourceAdapterId: "test.plain-adapter",
+          binDefinitionId: "test.plain-definition",
           include: ["topicRoot"],
         },
       });
@@ -255,20 +255,20 @@ void describe("archive search related item contract and core resolution", () => 
       assert.deepEqual(emptyRoles.error.path, ["related", "include", 0]);
       assert.deepEqual(emptyRoles.error.diagnostic, {
         discovery: {
-          sourceAdapterId: "test.plain-adapter",
-          sourceAdapterVersion: "1.0.0",
+          binDefinitionId: "test.plain-definition",
+          binDefinitionVersion: "1.0.0",
           binId: "bin-plain",
         },
       });
 
       scopeBins = [
-        { binId: "bin-a", sourceAdapter: manifestWithRelations },
-        { binId: "bin-b", sourceAdapter: manifestIncompatible },
+        { binId: "bin-a", binDefinition: manifestWithRelations },
+        { binId: "bin-b", binDefinition: manifestIncompatible },
       ];
       const incompatibleBins = await searchArchive({
         bins: ["bin-a", "bin-b"],
         related: {
-          sourceAdapterId: "test.related-adapter",
+          binDefinitionId: "test.related-definition",
           include: ["topicRoot"],
         },
       });
@@ -287,7 +287,7 @@ void describe("archive search related item contract and core resolution", () => 
       "postgres://binny:binny@127.0.0.1:1/binny",
     );
     try {
-      const manifest = sourceAdapterManifestSchema.parse(baseManifest);
+      const manifest = binDefinitionManifestSchema.parse(baseManifest);
       const reply1ItemId = "11111111-1111-4111-8111-111111111111";
       const reply2ItemId = "22222222-2222-4222-8222-222222222222";
       const rootItemId = "33333333-3333-4333-8333-333333333333";
@@ -400,8 +400,8 @@ void describe("archive search related item contract and core resolution", () => 
                 snapshotMode: "current",
                 invalidSnapshot: false,
                 results: pageResults,
-                matchedBinAdapters: { "bin-a": manifest },
-                extensionBins: [{ binId: "bin-a", sourceAdapter: manifest }],
+                matchedBinDefinitions: { "bin-a": manifest },
+                extensionBins: [{ binId: "bin-a", binDefinition: manifest }],
                 distributionTotalItems: null,
                 distributionGroups: [],
               },
@@ -602,7 +602,7 @@ void describe("archive search related item contract and core resolution", () => 
         bins: ["bin-a"],
         limit: 5,
         related: {
-          sourceAdapterId: "test.related-adapter",
+          binDefinitionId: "test.related-definition",
           include: ["topicRoot"],
         },
       });
@@ -624,7 +624,7 @@ void describe("archive search related item contract and core resolution", () => 
         bins: ["bin-a"],
         limit: 10,
         related: {
-          sourceAdapterId: "test.related-adapter",
+          binDefinitionId: "test.related-definition",
           include: ["topicRoot"],
         },
       });

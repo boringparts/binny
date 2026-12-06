@@ -8,11 +8,11 @@ import {
   archiveSearchPageSchema,
   archiveSearchDistributionPageSchema,
   archiveSnapshotSchema,
-  discoverSourceAdapterExtensionFields,
+  discoverBinExtensionFields,
   extractArchiveSummaryExtensions,
   postgresTextSchema,
-  resolveSourceAdapterSummaryFields,
-  sourceAdapterManifestStoredSchema,
+  resolveBinSummaryFields,
+  binDefinitionManifestStoredSchema,
   type ArchiveExtensionSummaryFieldDiscovery,
   type ArchiveOperationContext,
   type ArchiveOperations,
@@ -20,8 +20,8 @@ import {
   type ArchiveSearchDiagnostic,
   type ArchiveSearchOperation,
   type ArchiveSearchRequest,
-  type SourceAdapterManifest,
-  type SourceAdapterSearchRelation,
+  type BinManifest,
+  type BinSearchRelation,
 } from "@binny/contracts";
 import {
   archiveCommits,
@@ -90,7 +90,7 @@ type SearchPageRow = {
   readonly snapshotMode: string;
   readonly invalidSnapshot: boolean;
   readonly results: unknown;
-  readonly matchedBinAdapters?: unknown;
+  readonly matchedBinDefinitions?: unknown;
   readonly extensionBins: unknown;
   readonly certainItems?: string;
   readonly undeterminedItems?: string;
@@ -100,7 +100,7 @@ type SearchPageRow = {
 
 type ExtensionScopeBin = {
   readonly binId: string;
-  readonly sourceAdapter: SourceAdapterManifest;
+  readonly binDefinition: BinManifest;
 };
 
 type SearchZoneRow = {
@@ -975,14 +975,14 @@ function extensionScopeBins(value: unknown): ExtensionScopeBin[] {
       entry === null ||
       !("binId" in entry) ||
       typeof entry.binId !== "string" ||
-      !("sourceAdapter" in entry)
+      !("binDefinition" in entry)
     ) {
       throw new Error("Search query returned an invalid extension scope bin.");
     }
     return {
       binId: entry.binId,
-      sourceAdapter: sourceAdapterManifestStoredSchema.parse(
-        entry.sourceAdapter,
+      binDefinition: binDefinitionManifestStoredSchema.parse(
+        entry.binDefinition,
       ),
     };
   });
@@ -1026,35 +1026,32 @@ function validateExtensionScope(
   | { readonly ok: false; readonly failure: ArchiveSearchOperation<never> }
   | {
       readonly ok: true;
-      readonly requestedRelations: ReadonlyMap<
-        string,
-        SourceAdapterSearchRelation
-      >;
+      readonly requestedRelations: ReadonlyMap<string, BinSearchRelation>;
     } {
   const extensions = input.extensions;
   const distribution =
     input.distribution?.by === "extension" ? input.distribution : undefined;
   const related = input.related;
-  const sourceAdapterId =
-    extensions?.sourceAdapterId ??
-    distribution?.sourceAdapterId ??
-    related?.sourceAdapterId;
-  if (sourceAdapterId === undefined) {
+  const binDefinitionId =
+    extensions?.binDefinitionId ??
+    distribution?.binDefinitionId ??
+    related?.binDefinitionId;
+  if (binDefinitionId === undefined) {
     return { ok: true, requestedRelations: new Map() };
   }
-  const adapterPath =
+  const binDefinitionPath =
     extensions !== undefined
-      ? (["extensions", "sourceAdapterId"] as const)
+      ? (["extensions", "binDefinitionId"] as const)
       : distribution !== undefined
-        ? (["distribution", "sourceAdapterId"] as const)
-        : (["related", "sourceAdapterId"] as const);
+        ? (["distribution", "binDefinitionId"] as const)
+        : (["related", "binDefinitionId"] as const);
   const bins = extensionScopeBins(value);
   if (bins.length === 0) {
     return {
       ok: false,
       failure: invalidInput(
-        "No configured bin uses the selected source adapter.",
-        [...adapterPath],
+        "No configured bin uses the selected bin definition.",
+        [...binDefinitionPath],
       ),
     };
   }
@@ -1062,36 +1059,33 @@ function validateExtensionScope(
     return {
       ok: false,
       failure: invalidInput(
-        "Every selected bin must exist and use the declared source adapter.",
+        "Every selected bin must exist and use the declared bin definition.",
         ["bins"],
       ),
     };
   }
 
-  const firstRelatedDeclarations = new Map<
-    string,
-    SourceAdapterSearchRelation
-  >();
+  const firstRelatedDeclarations = new Map<string, BinSearchRelation>();
   for (const bin of bins) {
-    if (bin.sourceAdapter.id !== sourceAdapterId) {
+    if (bin.binDefinition.id !== binDefinitionId) {
       return {
         ok: false,
         failure: invalidInput(
-          "Extension operations require bins from the declared source adapter only.",
+          "Extension operations require bins from the declared bin definition only.",
           ["bins"],
         ),
       };
     }
     const discovery = {
-      sourceAdapterId: bin.sourceAdapter.id,
-      sourceAdapterVersion: bin.sourceAdapter.version,
+      binDefinitionId: bin.binDefinition.id,
+      binDefinitionVersion: bin.binDefinition.version,
       binId: bin.binId,
     };
     if (extensions !== undefined || distribution !== undefined) {
-      const fields = discoverSourceAdapterExtensionFields({
-        sourceAdapterId: bin.sourceAdapter.id,
-        sourceAdapterVersion: bin.sourceAdapter.version,
-        extensionsSchema: bin.sourceAdapter.extensionsSchema,
+      const fields = discoverBinExtensionFields({
+        binDefinitionId: bin.binDefinition.id,
+        binDefinitionVersion: bin.binDefinition.version,
+        extensionsSchema: bin.binDefinition.extensionsSchema,
       }).fields;
       if (extensions !== undefined) {
         for (const [fieldName, filter] of Object.entries(extensions.filters)) {
@@ -1101,7 +1095,7 @@ function validateExtensionScope(
             return {
               ok: false,
               failure: invalidInput(
-                `The selected adapter does not declare the top-level extension field "${fieldName}".`,
+                `The selected bin definition does not declare the top-level extension field "${fieldName}".`,
                 path,
                 { discovery },
               ),
@@ -1153,7 +1147,7 @@ function validateExtensionScope(
           return {
             ok: false,
             failure: invalidInput(
-              `The selected adapter does not declare the top-level extension field "${distribution.field}".`,
+              `The selected bin definition does not declare the top-level extension field "${distribution.field}".`,
               path,
               { discovery },
             ),
@@ -1172,7 +1166,7 @@ function validateExtensionScope(
       }
     }
     if (related !== undefined) {
-      const declaredRelations = bin.sourceAdapter.searchRelations ?? {};
+      const declaredRelations = bin.binDefinition.searchRelations ?? {};
       const allowedRoles = Object.keys(declaredRelations).sort();
       for (const [index, role] of related.include.entries()) {
         const declaration = declaredRelations[role];
@@ -1180,7 +1174,7 @@ function validateExtensionScope(
           return {
             ok: false,
             failure: invalidInput(
-              `Source adapter "${sourceAdapterId}" does not declare search relation "${role}".`,
+              `Bin definition "${binDefinitionId}" does not declare search relation "${role}".`,
               ["related", "include", index],
               {
                 ...(allowedRoles.length > 0
@@ -1201,7 +1195,7 @@ function validateExtensionScope(
           return {
             ok: false,
             failure: invalidInput(
-              `Bin "${bin.binId}" declares an incompatible search relation "${role}" for source adapter "${sourceAdapterId}".`,
+              `Bin "${bin.binId}" declares an incompatible search relation "${role}" for bin definition "${binDefinitionId}".`,
               ["bins"],
             ),
           };
@@ -1259,14 +1253,14 @@ function pageQuery(
         ? inArray(binConfigurations.id, input.bins!)
         : sql`false`
       : input.bins === undefined
-        ? sql`${binConfigurations.sourceAdapter}->>'id' = ${input.extensions.sourceAdapterId}`
+        ? sql`${binConfigurations.binDefinition}->>'id' = ${input.extensions.binDefinitionId}`
         : inArray(binConfigurations.id, input.bins);
   const extensionScopeBins = database.$with("extension_scope_bins").as(
     database
       .select({
         id: sql`${binConfigurations.id}`.as("id"),
-        source_adapter: sql`${binConfigurations.sourceAdapter}`.as(
-          "source_adapter",
+        bin_definition: sql`${binConfigurations.binDefinition}`.as(
+          "bin_definition",
         ),
       })
       .from(binConfigurations)
@@ -1279,7 +1273,7 @@ function pageQuery(
           jsonb_agg(
             jsonb_build_object(
               'binId', ${extensionScopeBins.id},
-              'sourceAdapter', ${extensionScopeBins.source_adapter}
+              'binDefinition', ${extensionScopeBins.bin_definition}
             ) ORDER BY ${extensionScopeBins.id} COLLATE "C" ASC
           ),
           '[]'::jsonb
@@ -1549,16 +1543,16 @@ function pageQuery(
       .from(selectedViews)
       .innerJoin(selected, eq(selected.item_id, selectedViews.item_id)),
   );
-  const matchedBinAdapters = database.$with("matched_bin_adapters").as(
+  const matchedBinDefinitions = database.$with("matched_bin_definitions").as(
     database
       .select({
-        adapters: sql`coalesce(
+        binDefinitions: sql`coalesce(
           jsonb_object_agg(
             ${matchedBinIds.bin_id},
-            ${binConfigurations.sourceAdapter}
-          ) FILTER (WHERE ${binConfigurations.sourceAdapter} IS NOT NULL),
+            ${binConfigurations.binDefinition}
+          ) FILTER (WHERE ${binConfigurations.binDefinition} IS NOT NULL),
           '{}'::jsonb
-        )`.as("adapters"),
+        )`.as("binDefinitions"),
       })
       .from(matchedBinIds)
       .leftJoin(
@@ -1624,7 +1618,7 @@ function pageQuery(
       selected,
       selectedMatches,
       matchedBinIds,
-      matchedBinAdapters,
+      matchedBinDefinitions,
       page,
       timeSummary,
       ...distributionCtes.queries,
@@ -1637,8 +1631,8 @@ function pageQuery(
       snapshotMode: sql`${fixedSnapshot.mode}`.as("snapshotMode"),
       invalidSnapshot: sql`${fixedSnapshot.invalid}`.as("invalidSnapshot"),
       results: sql`${page.results}`.as("results"),
-      matchedBinAdapters: sql`${matchedBinAdapters.adapters}`.as(
-        "matchedBinAdapters",
+      matchedBinDefinitions: sql`${matchedBinDefinitions.binDefinitions}`.as(
+        "matchedBinDefinitions",
       ),
       extensionBins: sql`${extensionScope.bins}`.as("extensionBins"),
       certainItems: sql`${timeSummary.certain_items}`.as("certainItems"),
@@ -1654,7 +1648,7 @@ function pageQuery(
     })
     .from(fixedSnapshot)
     .crossJoin(page)
-    .crossJoin(matchedBinAdapters)
+    .crossJoin(matchedBinDefinitions)
     .crossJoin(extensionScope)
     .crossJoin(timeSummary)
     .crossJoin(distributionResult);
@@ -1805,12 +1799,9 @@ function parseMatchedBinSummaryFields(
     readonly ArchiveExtensionSummaryFieldDiscovery[]
   >();
   for (const [binId, rawManifest] of Object.entries(decoded)) {
-    const parsed = sourceAdapterManifestStoredSchema.safeParse(rawManifest);
+    const parsed = binDefinitionManifestStoredSchema.safeParse(rawManifest);
     if (!parsed.success) continue;
-    summaryFieldsByBin.set(
-      binId,
-      resolveSourceAdapterSummaryFields(parsed.data),
-    );
+    summaryFieldsByBin.set(binId, resolveBinSummaryFields(parsed.data));
   }
   return summaryFieldsByBin;
 }
@@ -2045,7 +2036,7 @@ export function createArchiveSearchOperation(
                 : null
               : null;
         const summaryFieldsByBin = parseMatchedBinSummaryFields(
-          row.matchedBinAdapters,
+          row.matchedBinDefinitions,
         );
         const pageRows = selectedRows.map((result) => {
           if (
@@ -2205,7 +2196,7 @@ export function createArchiveSearchOperation(
                   : distribution.by === "extension"
                     ? {
                         by: distribution.by,
-                        sourceAdapterId: distribution.sourceAdapterId,
+                        binDefinitionId: distribution.binDefinitionId,
                         field: distribution.field,
                       }
                     : { by: distribution.by }),
