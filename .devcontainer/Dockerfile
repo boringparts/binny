@@ -1,4 +1,4 @@
-FROM node:26.13.1-bookworm-slim
+FROM node:26.14.0-bookworm-slim
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Keep both image users' global tool directories on PATH for non-interactive commands.
