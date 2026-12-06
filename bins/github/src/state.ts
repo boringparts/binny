@@ -52,6 +52,7 @@ const releaseScopeStateSchema = z
 const commitScopeStateSchema = z
   .object({
     initializedAt: z.string().min(1),
+    baselineEstablished: z.boolean().default(false),
     resolvedBranch: z.string().min(1),
     headSha: z.string().nullable(),
     recentArchivedShas: z.record(z.string(), z.literal(true)).default({}),

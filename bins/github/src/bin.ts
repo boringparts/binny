@@ -15,6 +15,13 @@ import {
 import type { GitHubBinConfig } from "./config.ts";
 import { configSchema } from "./config.ts";
 import type { CollectionProblem, UnconfirmedGap } from "./problems.ts";
+import {
+  fetchRepositoryDetails,
+  encodeRepositoryPath,
+  splitRepository,
+} from "./repository.ts";
+import { collectCommits, syncCommits } from "./scopes/commits.ts";
+import { collectDocuments, syncDocuments } from "./scopes/documents.ts";
 import { collectOrgs, syncOrgs } from "./scopes/orgs.ts";
 import { collectReleases, syncReleases } from "./scopes/releases.ts";
 import { githubPersistentStateSchema, loadGitHubState } from "./state.ts";
@@ -127,9 +134,18 @@ const collectParamsSchema = z
   .object({
     orgs: z
       .object({
-        repositories: z.array(z.string().min(1)).min(1).max(50),
+        repositories: z.array(z.string().min(1)).min(1).max(50).optional(),
+        organizations: z.array(z.string().min(1)).min(1).max(50).optional(),
       })
       .strict()
+      .refine(
+        (value) =>
+          value.repositories !== undefined || value.organizations !== undefined,
+        {
+          message:
+            "Specify repositories, organizations, or both for organization collection.",
+        },
+      )
       .optional(),
     releases: z
       .object({
@@ -147,6 +163,68 @@ const collectParamsSchema = z
           .max(100)
           .optional(),
         urls: z.array(z.string().min(1)).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+    commits: z
+      .object({
+        targets: z
+          .array(
+            z
+              .object({
+                repository: z.string().min(1),
+                branch: z.string().trim().min(1).max(256).optional(),
+                limit: z.number().int().min(1).max(100).optional(),
+              })
+              .strict(),
+          )
+          .max(100)
+          .optional(),
+        shas: z
+          .array(
+            z
+              .object({
+                repository: z.string().min(1),
+                sha: z
+                  .string()
+                  .regex(
+                    /^[0-9a-f]{7,40}$/iu,
+                    "A commit SHA must be hexadecimal.",
+                  )
+                  .transform((value) => value.toLowerCase()),
+              })
+              .strict(),
+          )
+          .max(100)
+          .optional(),
+        urls: z.array(z.string().min(1)).max(100).optional(),
+      })
+      .strict()
+      .refine(
+        (value) =>
+          value.targets !== undefined ||
+          value.shas !== undefined ||
+          value.urls !== undefined,
+        {
+          message:
+            "Specify commit targets, commit SHAs, commit URLs, or a combination.",
+        },
+      )
+      .optional(),
+    documents: z
+      .object({
+        targets: z
+          .array(
+            z
+              .object({
+                repository: z.string().min(1),
+                path: z.string().min(1),
+                branch: z.string().trim().min(1).max(256).optional(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(100),
       })
       .strict()
       .optional(),
@@ -429,39 +507,51 @@ async function checkGitHub(context: GitHubBinContext) {
     }
   }
 
-  const repositories = new Map<string, string>();
+  type RepositoryCheckGroup = {
+    readonly repository: string;
+    readonly commits: GitHubBinConfig["commits"][number][];
+    readonly documents: GitHubBinConfig["documents"][number][];
+  };
+  const repositories = new Map<string, RepositoryCheckGroup>();
+  const ensureRepository = (repository: string): RepositoryCheckGroup => {
+    const key = repository.toLowerCase();
+    const existing = repositories.get(key);
+    if (existing !== undefined) return existing;
+    const group: RepositoryCheckGroup = {
+      repository,
+      commits: [],
+      documents: [],
+    };
+    repositories.set(key, group);
+    return group;
+  };
   for (const target of context.config.releases) {
     scopes.push(`releases:${target.repository}`);
-    repositories.set(target.repository.toLowerCase(), target.repository);
+    ensureRepository(target.repository);
   }
   for (const target of context.config.commits) {
-    scopes.push(`commits:${target.repository}`);
-    repositories.set(target.repository.toLowerCase(), target.repository);
+    scopes.push(
+      target.branch === null
+        ? `commits:${target.repository}`
+        : `commits:${target.repository}@${target.branch}`,
+    );
+    ensureRepository(target.repository).commits.push(target);
   }
   for (const target of context.config.documents) {
     scopes.push(`documents:${target.repository}:${target.path}`);
-    repositories.set(target.repository.toLowerCase(), target.repository);
+    ensureRepository(target.repository).documents.push(target);
   }
 
-  for (const repository of repositories.values()) {
-    const [owner, repo] = repository.split("/");
+  for (const group of repositories.values()) {
+    const repository = group.repository;
+    const { owner, repo } = splitRepository(repository);
+    let details: Record<string, unknown> | undefined;
     try {
-      const response = await client.requestJson(
-        `repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repo!)}`,
-        { stage: "checking-repository", allowStatuses: [404] },
+      details = await fetchRepositoryDetails(
+        client,
+        repository,
+        "checking-repository",
       );
-      if (response.status === 404) {
-        problems.push(
-          checkProblem({
-            code: "github_target_not_found",
-            message: `GitHub repository ${repository} was not found.`,
-            impact:
-              "This repository scope cannot be collected until it exists.",
-            path: ["repositories", repository],
-          }),
-        );
-        noteSeverity("unavailable");
-      }
     } catch (error) {
       const status = errorStatus(error);
       problems.push(
@@ -476,6 +566,134 @@ async function checkGitHub(context: GitHubBinContext) {
         }),
       );
       noteSeverity(severityForStatus(status));
+      continue;
+    }
+    if (details === undefined) {
+      problems.push(
+        checkProblem({
+          code: "github_target_not_found",
+          message: `GitHub repository ${repository} was not found.`,
+          impact: "This repository scope cannot be collected until it exists.",
+          path: ["repositories", repository],
+        }),
+      );
+      noteSeverity("unavailable");
+      continue;
+    }
+    const defaultBranchValue = details.default_branch;
+    const defaultBranch =
+      typeof defaultBranchValue === "string" &&
+      defaultBranchValue.trim().length > 0
+        ? defaultBranchValue.trim()
+        : undefined;
+
+    for (const target of group.commits) {
+      const branch = target.branch ?? defaultBranch;
+      if (branch === undefined) {
+        problems.push(
+          checkProblem({
+            code: "github_target_unavailable",
+            message: `Repository ${repository} has no default branch for commit tracking.`,
+            impact:
+              "This commit scope cannot be verified until the repository has a branch.",
+            path: ["commits", repository],
+          }),
+        );
+        noteSeverity("unavailable");
+        continue;
+      }
+      try {
+        const response = await client.requestJson(
+          `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits?sha=${encodeURIComponent(branch)}&per_page=1`,
+          { stage: "checking-commit-branch", allowStatuses: [404, 409] },
+        );
+        if (response.status === 404) {
+          problems.push(
+            checkProblem({
+              code: "github_target_not_found",
+              message: `Branch ${branch} was not found in ${repository}.`,
+              impact:
+                "This commit scope cannot be collected until the branch exists.",
+              path: ["commits", repository, branch],
+            }),
+          );
+          noteSeverity("unavailable");
+        } else if (response.status === 409) {
+          problems.push(
+            checkProblem({
+              code: "github_target_unavailable",
+              message: `Repository ${repository} has no commits on ${branch}.`,
+              impact:
+                "This commit scope remains empty until the branch receives its first commit.",
+              path: ["commits", repository, branch],
+            }),
+          );
+          noteSeverity("unavailable");
+        }
+      } catch (error) {
+        const status = errorStatus(error);
+        problems.push(
+          checkProblem({
+            code: "github_target_unavailable",
+            message:
+              error instanceof Error
+                ? client.sanitize(error.message)
+                : `Branch ${branch} in ${repository} could not be checked.`,
+            impact: "This commit scope could not be verified in this run.",
+            path: ["commits", repository, branch],
+          }),
+        );
+        noteSeverity(severityForStatus(status));
+      }
+    }
+
+    for (const target of group.documents) {
+      const branch = target.branch ?? defaultBranch;
+      if (branch === undefined) {
+        problems.push(
+          checkProblem({
+            code: "github_target_unavailable",
+            message: `Repository ${repository} has no default branch for document tracking.`,
+            impact:
+              "This document scope cannot be verified until the repository has a branch.",
+            path: ["documents", repository, target.path],
+          }),
+        );
+        noteSeverity("unavailable");
+        continue;
+      }
+      try {
+        const response = await client.requestJson(
+          `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodeRepositoryPath(target.path)}?ref=${encodeURIComponent(branch)}`,
+          { stage: "checking-document", allowStatuses: [404] },
+        );
+        if (response.status === 404) {
+          problems.push(
+            checkProblem({
+              code: "github_target_not_found",
+              message: `Document ${target.path} was not found in ${repository} on ${branch}.`,
+              impact:
+                "This document scope cannot be collected until the path exists on the branch.",
+              path: ["documents", repository, target.path],
+            }),
+          );
+          noteSeverity("unavailable");
+        }
+      } catch (error) {
+        const status = errorStatus(error);
+        problems.push(
+          checkProblem({
+            code: "github_target_unavailable",
+            message:
+              error instanceof Error
+                ? client.sanitize(error.message)
+                : `Document ${target.path} in ${repository} could not be checked.`,
+            impact: "This document scope could not be verified in this run.",
+            path: ["documents", repository, target.path],
+          }),
+        );
+        noteSeverity(severityForStatus(status));
+      }
     }
   }
 
@@ -487,7 +705,7 @@ async function checkGitHub(context: GitHubBinContext) {
     availability,
     authenticated,
     scope: scopes,
-    basis: `${authenticated ? "Authenticated GitHub access using GITHUB_TOKEN." : "Anonymous GitHub access."} ${rateLimitBasis} Checked ${String(context.config.orgs.length)} organization(s) and ${String(repositories.size)} repository target(s).`,
+    basis: `${authenticated ? "Authenticated GitHub access using GITHUB_TOKEN." : "Anonymous GitHub access."} ${rateLimitBasis} Checked ${String(context.config.orgs.length)} organization(s), ${String(repositories.size)} repository target(s), ${String(context.config.commits.length)} commit branch(es), and ${String(context.config.documents.length)} document path(s).`,
     rateLimit,
     problems,
   };
@@ -505,16 +723,19 @@ function failureFromProblems(
       ? `, plus ${String(problems.length - examples.length)} more issues`
       : "";
   const completed = unique(completedScopes);
+  const affected = unique(problems.map((problem) => problem.scope));
   const completedText =
     completed.length === 0
       ? ""
       : `Successful scopes were retained: ${completed.join(", ")}. `;
+  const affectedText =
+    affected.length === 0 ? "" : `Affected targets: ${affected.join(", ")}. `;
   const first = problems[0];
   return binActionError(
     {
       code: "github_collection_incomplete",
       message: `GitHub collection was incomplete: ${examples.join("; ")}${more}`,
-      impact: `${completedText}Previously submitted material remains archived. Affected targets can be retried with an explicit collect request.`,
+      impact: `${completedText}${affectedText}Previously submitted material remains archived. Affected targets can be retried with an explicit collect request.`,
       ...(first?.path === undefined ? {} : { path: [...first.path] }),
       ...(first?.stage === undefined ? {} : { stage: first.stage }),
       ...(first?.target === undefined ? {} : { target: first.target }),
@@ -553,7 +774,26 @@ async function executeSync(context: GitHubBinContext) {
     completedScopes,
     initializedScopes,
   });
+  const commitResult = await syncCommits({
+    context,
+    config: context.config,
+    client,
+    state,
+    problems,
+    completedScopes,
+    initializedScopes,
+  });
+  const documentResult = await syncDocuments({
+    context,
+    config: context.config,
+    client,
+    state,
+    problems,
+    completedScopes,
+    initializedScopes,
+  });
   unconfirmedGaps.push(...releaseResult.unconfirmedGaps);
+  unconfirmedGaps.push(...commitResult.unconfirmedGaps);
 
   if (problems.length > 0) {
     throw failureFromProblems(problems, completedScopes);
@@ -563,8 +803,50 @@ async function executeSync(context: GitHubBinContext) {
     ...(initializedScopes.length === 0
       ? {}
       : { initializedScopes: unique(initializedScopes) }),
-    archivedCount: releaseResult.archivedCount + orgResult.archivedCount,
+    archivedCount:
+      releaseResult.archivedCount +
+      orgResult.archivedCount +
+      commitResult.archivedCount +
+      documentResult.archivedCount,
     ...(unconfirmedGaps.length === 0 ? {} : { unconfirmedGaps }),
+  };
+}
+
+function defaultCollectParams(config: GitHubBinConfig): CollectParams {
+  return {
+    ...(config.orgs.length === 0
+      ? {}
+      : { orgs: { organizations: config.orgs.map((target) => target.org) } }),
+    ...(config.releases.length === 0
+      ? {}
+      : {
+          releases: {
+            repositories: config.releases.map((target) => target.repository),
+            perRepositoryLimit: 1,
+          },
+        }),
+    ...(config.commits.length === 0
+      ? {}
+      : {
+          commits: {
+            targets: config.commits.map((target) => ({
+              repository: target.repository,
+              ...(target.branch === null ? {} : { branch: target.branch }),
+              limit: 1,
+            })),
+          },
+        }),
+    ...(config.documents.length === 0
+      ? {}
+      : {
+          documents: {
+            targets: config.documents.map((target) => ({
+              repository: target.repository,
+              path: target.path,
+              ...(target.branch === null ? {} : { branch: target.branch }),
+            })),
+          },
+        }),
   };
 }
 
@@ -578,34 +860,75 @@ async function executeCollect(
   const completedScopes: string[] = [];
   const initializedScopes: string[] = [];
   const unconfirmedGaps: UnconfirmedGap[] = [];
+  const hasExplicitSelector =
+    params.orgs !== undefined ||
+    params.releases !== undefined ||
+    params.commits !== undefined ||
+    params.documents !== undefined;
+  const plan = hasExplicitSelector
+    ? params
+    : defaultCollectParams(context.config);
+  let archivedCount = 0;
 
-  const releaseResult = await collectReleases({
-    context,
-    config: context.config,
-    client,
-    state,
-    problems,
-    completedScopes,
-    initializedScopes,
-    params: params.releases ?? {},
-  });
-  const orgResult = await collectOrgs({
-    context,
-    config: context.config,
-    client,
-    state,
-    problems,
-    completedScopes,
-    initializedScopes,
-    params: params.orgs ?? {},
-  });
+  if (plan.releases !== undefined) {
+    const result = await collectReleases({
+      context,
+      config: context.config,
+      client,
+      state,
+      problems,
+      completedScopes,
+      initializedScopes,
+      params: plan.releases,
+    });
+    archivedCount += result.archivedCount;
+  }
+  if (plan.orgs !== undefined) {
+    const result = await collectOrgs({
+      context,
+      config: context.config,
+      client,
+      state,
+      problems,
+      completedScopes,
+      initializedScopes,
+      params: plan.orgs,
+    });
+    archivedCount += result.archivedCount;
+  }
+  if (plan.commits !== undefined) {
+    const result = await collectCommits({
+      context,
+      config: context.config,
+      client,
+      state,
+      problems,
+      completedScopes,
+      initializedScopes,
+      params: plan.commits,
+    });
+    archivedCount += result.archivedCount;
+  }
+  if (plan.documents !== undefined) {
+    const result = await collectDocuments({
+      context,
+      config: context.config,
+      client,
+      state,
+      problems,
+      completedScopes,
+      initializedScopes,
+      params: plan.documents,
+    });
+    archivedCount += result.archivedCount;
+  }
 
   if (problems.length > 0) {
     throw failureFromProblems(problems, completedScopes);
   }
   return {
     completedScopes: unique(completedScopes),
-    archivedCount: releaseResult.archivedCount + orgResult.archivedCount,
+    archivedCount,
     ...(unconfirmedGaps.length === 0 ? {} : { unconfirmedGaps }),
   };
 }
@@ -614,7 +937,7 @@ export const binDefinition = defineBin({
   id: "github",
   version: "0.1.0",
   description:
-    "Track GitHub organization repositories and formal releases with repository-scoped titles and archived media.",
+    "Track GitHub organization repositories, releases, branch commits, and ongoing Markdown documents with repository-scoped titles and archived media.",
   environment: {
     browser: { required: false, profileReuseAfterRestart: false },
   },
@@ -624,21 +947,21 @@ export const binDefinition = defineBin({
   actions: {
     check: defineBinAction(configSchema, extensionsSchema, {
       description:
-        "Check GitHub authentication, rate limit quota, and configured organization and repository reachability.",
+        "Check GitHub authentication, rate limit quota, configured organization and repository reachability, tracked commit branches, and document paths.",
       params: emptyParamsSchema,
       output: checkOutputSchema,
       execute: checkGitHub,
     }),
     sync: defineBinAction(configSchema, extensionsSchema, {
       description:
-        "Sync new public organization repositories and new or revised formal releases. The first release sync establishes a baseline.",
+        "Sync new public organization repositories, new or revised formal releases, new branch commits, and changed Markdown documents. The first sync for each scope establishes a baseline.",
       params: emptyParamsSchema,
       output: syncOutputSchema,
       execute: executeSync,
     }),
     collect: defineBinAction(configSchema, extensionsSchema, {
       description:
-        "Explicitly archive selected releases or organization repositories by repository, tag, or release URL.",
+        "Explicitly archive selected organization repositories, releases, commits, or documents. Empty parameters collect one representative item from every configured scope.",
       params: collectParamsSchema,
       output: collectOutputSchema,
       execute: executeCollect,

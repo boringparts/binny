@@ -616,16 +616,27 @@ export async function collectReleases(
     let failed = false;
 
     if (target.latest !== undefined) {
+      const wanted = target.latest;
+      const perPage = Math.max(1, Math.min(input.config.perPage, wanted + 1));
       try {
-        const page = await fetchReleasePage({
-          client,
-          repository: target.repository,
-          page: 1,
-          perPage: target.latest,
-        });
-        releases.push(
-          ...selectReleases(page, includePrereleases).slice(0, target.latest),
-        );
+        for (let page = 1; page <= 100; page += 1) {
+          const items = await fetchReleasePage({
+            client,
+            repository: target.repository,
+            page,
+            perPage,
+          });
+          for (const release of items) {
+            if (release.draft) continue;
+            if (!includePrereleases && release.prerelease) continue;
+            if (releases.some((existing) => existing.id === release.id)) {
+              continue;
+            }
+            releases.push(release);
+            if (releases.length >= wanted) break;
+          }
+          if (releases.length >= wanted || items.length < perPage) break;
+        }
       } catch (error) {
         if (context.signal.aborted) throw context.signal.reason ?? error;
         failed = true;

@@ -60,6 +60,7 @@ type GitHubReadme = z.output<typeof readmeSchema>;
 
 export type OrgCollectParams = {
   readonly repositories?: readonly string[] | undefined;
+  readonly organizations?: readonly string[] | undefined;
 };
 
 type OrgCollectionInput = {
@@ -659,6 +660,102 @@ async function syncOrg(
   return archivedCount;
 }
 
+async function fetchFirstOrgRepoPage(input: {
+  readonly client: GitHubClient;
+  readonly org: string;
+  readonly page: number;
+  readonly perPage: number;
+}): Promise<GitHubRepo[]> {
+  const orgResponse = await input.client.requestJson(
+    `orgs/${encodeURIComponent(input.org)}/repos?type=public&sort=created&direction=desc&per_page=${String(input.perPage)}&page=${String(input.page)}`,
+    {
+      stage: "listing-organization-repositories",
+      allowStatuses: [404],
+    },
+  );
+  if (orgResponse.status === 404) {
+    return await fetchOrgReposPage({
+      client: input.client,
+      org: input.org,
+      page: input.page,
+      perPage: input.perPage,
+      endpoint: "users",
+    });
+  }
+  const parsed = z.array(repoSchema).safeParse(orgResponse.data);
+  if (!parsed.success) {
+    throw new Error("GitHub returned an unexpected repository list.");
+  }
+  return parsed.data;
+}
+
+/**
+ * Explicitly archives the newest non-empty public repository for an
+ * organization, which is the representative item used by empty `collect`
+ * parameters.
+ */
+async function collectLatestOrgRepository(
+  input: OrgCollectionInput,
+  org: string,
+): Promise<{ readonly completed: boolean; readonly archived: boolean }> {
+  const { context, client, state, problems } = input;
+  const scope = `orgs:${org}`;
+  const stateKey = org.toLowerCase();
+  let scopeState = state.orgs[stateKey];
+  if (scopeState === undefined) {
+    scopeState = {
+      initializedAt: context.referenceTime,
+      baselineEstablished: false,
+      newestCreatedAt: null,
+      archivedRepos: {},
+      pendingEmptyRepos: {},
+    };
+    state.orgs[stateKey] = scopeState;
+  }
+  const excludePattern =
+    input.config.orgs.find(
+      (target) => target.org.toLowerCase() === org.toLowerCase(),
+    )?.excludeRepoPattern ?? null;
+
+  try {
+    for (let page = 1; page <= 100; page += 1) {
+      const repos = await fetchFirstOrgRepoPage({
+        client,
+        org,
+        page,
+        perPage: input.config.perPage,
+      });
+      for (const repo of repos) {
+        if (shouldSkipRepo(repo, excludePattern)) continue;
+        const decision = await decideRepo(client, repo, repo.full_name);
+        if (decision.kind === "pending") continue;
+        const archived = await archiveRepo({
+          collection: input,
+          scopeState,
+          repo,
+          readme: decision.readme,
+          scope,
+        });
+        return { completed: archived, archived };
+      }
+      if (repos.length < input.config.perPage) break;
+    }
+    return { completed: true, archived: false };
+  } catch (error) {
+    if (context.signal.aborted) throw context.signal.reason ?? error;
+    problems.push(
+      problemFromError({
+        scope,
+        stage: "reading-repository",
+        target: client.apiUrl(`orgs/${org}/repos`),
+        error,
+        sanitize: (message) => client.sanitize(message),
+      }),
+    );
+    return { completed: false, archived: false };
+  }
+}
+
 export async function syncOrgs(
   input: OrgCollectionInput,
 ): Promise<{ readonly archivedCount: number }> {
@@ -756,5 +853,26 @@ export async function collectOrgs(
     }
     if (!failed) input.completedScopes.push(scope);
   }
+
+  const organizations = [
+    ...new Set(
+      (input.params.organizations ?? []).map((organization) =>
+        organization.trim().toLowerCase(),
+      ),
+    ),
+  ];
+  for (const organizationKey of organizations) {
+    if (context.signal.aborted) throw context.signal.reason;
+    const configured = input.config.orgs.find(
+      (target) => target.org.toLowerCase() === organizationKey,
+    );
+    const organization = configured?.org ?? organizationKey;
+    const result = await collectLatestOrgRepository(input, organization);
+    if (result.archived) archivedCount += 1;
+    if (result.completed) {
+      input.completedScopes.push(`orgs:${organization}`);
+    }
+  }
+
   return { archivedCount };
 }
