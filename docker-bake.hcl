@@ -55,6 +55,10 @@ variable "BINNY_ARXIV_IMAGE" {
   default = "binny/bin-arxiv:test"
 }
 
+variable "BINNY_GITHUB_IMAGE" {
+  default = "binny/bin-github:test"
+}
+
 variable "BINNY_GITHUB_RELEASES_IMAGE" {
   default = "binny/bin-github-releases:test"
 }
@@ -216,6 +220,20 @@ target "bin-arxiv" {
     runtime-lightweight = "target:runtime-lightweight"
   }
   tags = [BINNY_ARXIV_IMAGE]
+}
+
+target "bin-github" {
+  inherits   = ["_common"]
+  dockerfile = "bins/github/Dockerfile"
+  args = {
+    RUNTIME_LIGHTWEIGHT_IMAGE = "runtime-lightweight"
+  }
+  contexts = {
+    node-bookworm-slim  = "docker-image://node:${node_version()}-bookworm-slim"
+    pnpm-release        = "docker-image://ghcr.io/pnpm/pnpm:${pnpm_version()}"
+    runtime-lightweight = "target:runtime-lightweight"
+  }
+  tags = [BINNY_GITHUB_IMAGE]
 }
 
 target "bin-github-releases" {
